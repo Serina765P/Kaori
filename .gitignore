@@ -1,1 +1,12 @@
 .commandcode/
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+node_modules/
+**/node_modules/
+.DS_Store
+Thumbs.db
