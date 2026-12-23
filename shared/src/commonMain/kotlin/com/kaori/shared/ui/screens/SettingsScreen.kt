@@ -1,0 +1,495 @@
+package com.kaori.shared.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.kaori.shared.state.KaoriAppController
+import com.kaori.shared.state.KaoriUiState
+import com.kaori.shared.theme.AppAccents
+import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.theme.LocalKaoriResolvedTheme
+import com.kaori.shared.theme.ThemeMode
+import com.kaori.shared.theme.generated.KaoriPalette
+import com.kaori.shared.theme.generated.KaoriPalettes
+import com.kaori.shared.theme.isDynamicColorAvailable
+import com.kaori.shared.ui.components.Badge
+import com.kaori.shared.ui.components.KaoriCard
+import com.kaori.shared.ui.components.PrimaryButton
+import com.kaori.shared.ui.components.ProgressBar
+import com.kaori.shared.ui.components.SectionHeader
+import com.kaori.shared.ui.components.rememberLiquidGlassAvailable
+import com.kaori.shared.ui.icons.KaoriIcons
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    val resolved = LocalKaoriResolvedTheme.current
+    val scheme = MaterialTheme.colorScheme
+    val dynamicAvailable = remember { isDynamicColorAvailable() }
+    val glassAvailable = rememberLiquidGlassAvailable()
+    val appearance = state.appearance
+    val fillHex = resolved.scheme.primaryFixedDim.toHexString()
+    val glassBottomActive = appearance.glassBottomBarEnabled && glassAvailable
+    val glassPanelsActive = appearance.glassPanelsEnabled && glassAvailable
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column {
+            Text(
+                text = "设置",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = "外观修改会立即生效，无需重启应用。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        SectionHeader(title = "外观", subtitle = "配色引擎、明暗模式与液态玻璃")
+        AppearancePreviewCard(
+            fillHex = fillHex,
+            dynamicActive = resolved.usingDynamicColor,
+            amoledActive = resolved.amoledApplied,
+            darkTheme = resolved.darkTheme,
+            paletteName = "${resolved.palette.displayName} · ${resolved.palette.localizedName}",
+            onPreviewPlay = controller::togglePlayback,
+        )
+
+        KaoriCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Text(
+                text = "显示模式",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(10.dp))
+            ThemeModeSelector(
+                selected = appearance.themeMode,
+                onSelect = controller::setThemeMode,
+            )
+        }
+
+        KaoriCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Text(
+                text = "内置配色",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = if (resolved.usingDynamicColor) {
+                    "动态取色开启中；关闭动态取色后可从下方 13 套配色中选择。"
+                } else {
+                    "色块展示各配色的固定填充色 primaryFixedDim，深浅模式保持一致。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 3.dp, bottom = 14.dp),
+            )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val columns = (maxWidth.value / 82f).toInt().coerceIn(4, KaoriPalettes.all.size)
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    KaoriPalettes.all.chunked(columns).forEach { rowPalettes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowPalettes.forEach { palette ->
+                                PaletteSwatch(
+                                    palette = palette,
+                                    selected = palette.id == appearance.paletteId,
+                                    enabled = !resolved.usingDynamicColor,
+                                    onClick = { controller.selectPalette(palette.id) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(columns - rowPalettes.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        KaoriCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            SettingSwitchRow(
+                title = "动态取色",
+                subtitle = if (dynamicAvailable) {
+                    "Android 12+ 从系统壁纸生成完整配色方案"
+                } else {
+                    "仅 Android 12+ 支持，当前平台不可用"
+                },
+                checked = appearance.dynamicColorEnabled && dynamicAvailable,
+                enabled = dynamicAvailable,
+                onCheckedChange = controller::setDynamicColorEnabled,
+            )
+            SettingsDivider()
+            SettingSwitchRow(
+                title = "AMOLED 纯黑",
+                subtitle = "仅深色模式生效：页面 #000000 · 卡片 #171717 · 内嵌 #101010 · 模态 #1F1F1F",
+                checked = appearance.amoledPureBlack,
+                enabled = true,
+                onCheckedChange = controller::setAmoledPureBlack,
+            )
+            SettingsDivider()
+            SettingSwitchRow(
+                title = "液态玻璃底栏",
+                subtitle = if (glassAvailable) {
+                    "窄屏悬浮底栏支持拖动切换；关闭后平滑降级为不透明 Material 表面"
+                } else {
+                    "当前设备不支持实时着色器，已自动使用不透明 Material 表面"
+                },
+                checked = glassBottomActive,
+                enabled = glassAvailable,
+                onCheckedChange = controller::setGlassBottomBarEnabled,
+            )
+            SettingsDivider()
+            SettingSwitchRow(
+                title = "液态玻璃面板",
+                subtitle = if (glassAvailable) {
+                    "迷你播放条、宽屏播放栏与播放队列面板；关闭后平滑降级"
+                } else {
+                    "当前设备不支持实时着色器，已自动使用不透明 Material 表面"
+                },
+                checked = glassPanelsActive,
+                enabled = glassAvailable,
+                onCheckedChange = controller::setGlassPanelsEnabled,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun AppearancePreviewCard(
+    fillHex: String,
+    dynamicActive: Boolean,
+    amoledActive: Boolean,
+    darkTheme: Boolean,
+    paletteName: String,
+    onPreviewPlay: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    KaoriCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(AppAccents.fill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Palette,
+                    contentDescription = null,
+                    tint = AppAccents.onFill,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = paletteName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
+                val modeText = buildString {
+                    append(if (darkTheme) "深色" else "浅色")
+                    if (amoledActive) append(" · AMOLED 纯黑")
+                    if (dynamicActive) append(" · 动态取色")
+                }
+                Text(
+                    text = "$modeText · 固定填充 $fillHex",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Badge(text = if (dynamicActive) "动态" else "固定")
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PrimaryButton(
+                text = "主按钮",
+                onClick = onPreviewPlay,
+                leadingIcon = {
+                    Icon(
+                        imageVector = KaoriIcons.Play,
+                        contentDescription = null,
+                        tint = AppAccents.onFill,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(AppAccents.fill)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = "选中胶囊",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = AppAccents.onFill,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "强调文字 / 进度",
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.width(12.dp))
+            ProgressBar(progress = 0.62f, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ThemeModeSelector(
+    selected: ThemeMode,
+    onSelect: (ThemeMode) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val containerShape = RoundedCornerShape(22.dp)
+    val itemShape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(AppSurfaces.insetContainerColor)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ThemeMode.entries.forEach { mode ->
+            val isSelected = mode == selected
+            val container by animateColorAsState(
+                targetValue = if (isSelected) scheme.primaryFixedDim else Color.Transparent,
+                label = "ThemeModeContainer",
+            )
+            val content by animateColorAsState(
+                targetValue = if (isSelected) scheme.onPrimaryFixed else scheme.onSurfaceVariant,
+                label = "ThemeModeContent",
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(itemShape)
+                    .background(container, itemShape)
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(mode) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = content,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaletteSwatch(
+    palette: KaoriPalette,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val swatchShape = RoundedCornerShape(18.dp)
+    val fill = palette.light.primaryFixedDim
+    val onFill = palette.light.onPrimaryFixed
+    val borderColor = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.5f)
+
+    Column(
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.48f)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(swatchShape)
+                .background(fill, swatchShape)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = borderColor,
+                    shape = swatchShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = KaoriIcons.Check,
+                    contentDescription = "已选择",
+                    tint = onFill,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = palette.localizedName,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) scheme.primary else scheme.onSurface,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+        Text(
+            text = palette.displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .alpha(if (enabled) 1f else 0.55f),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            colors = AppAccents.switchColors(),
+        )
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        thickness = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    )
+}
+
+private fun Color.toHexString(): String {
+    fun part(value: Float): String =
+        (value.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255).toString(16).uppercase().padStart(2, '0')
+    return "#" + part(red) + part(green) + part(blue)
+}

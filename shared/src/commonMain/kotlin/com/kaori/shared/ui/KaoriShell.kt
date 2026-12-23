@@ -1,0 +1,351 @@
+package com.kaori.shared.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kaori.shared.state.KaoriAppController
+import com.kaori.shared.state.KaoriDemoData
+import com.kaori.shared.state.KaoriTab
+import com.kaori.shared.state.KaoriUiState
+import com.kaori.shared.theme.AppAccents
+import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.theme.usesDarkSurfaces
+import com.kaori.shared.ui.components.LiquidBottomBar
+import com.kaori.shared.ui.components.PlayerBar
+import com.kaori.shared.ui.components.QueuePanel
+import com.kaori.shared.ui.icons.KaoriIcons
+import com.kaori.shared.ui.icons.icon
+import com.kaori.shared.ui.screens.HomeScreen
+import com.kaori.shared.ui.screens.LibraryScreen
+import com.kaori.shared.ui.screens.SearchScreen
+import com.kaori.shared.ui.screens.SettingsScreen
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+
+private val WideBreakpoint = 840.dp
+
+@Composable
+fun KaoriShell(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    val backdrop = rememberLayerBackdrop()
+    val glassBottomBar = state.appearance.glassBottomBarEnabled
+    val glassPanels = state.appearance.glassPanelsEnabled
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wide = maxWidth >= WideBreakpoint
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop),
+        ) {
+            DecorativeBackdrop(modifier = Modifier.matchParentSize())
+            if (wide) {
+                WideScaffold(state = state, controller = controller)
+            } else {
+                NarrowScaffold(state = state, controller = controller)
+            }
+        }
+
+        val queueVisible = state.queueOpen
+        if (wide) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    )
+                    .padding(start = 104.dp, end = 22.dp, bottom = 12.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AnimatedVisibility(
+                        visible = queueVisible,
+                        enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
+                        exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
+                    ) {
+                        QueuePanel(
+                            tracks = KaoriDemoData.tracks,
+                            currentTrack = state.currentTrack,
+                            isPlaying = state.isPlaying,
+                            backdrop = backdrop,
+                            glassEnabled = glassPanels,
+                            onClose = controller::closeQueue,
+                            onSelectTrack = controller::playTrack,
+                            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+                        )
+                    }
+                    PlayerBar(
+                        track = state.currentTrack,
+                        isPlaying = state.isPlaying,
+                        backdrop = backdrop,
+                        glassEnabled = glassPanels,
+                        expanded = true,
+                        queueOpen = queueVisible,
+                        onPlayToggle = controller::togglePlayback,
+                        onPrevious = controller::previousTrack,
+                        onNext = controller::nextTrack,
+                        onQueueToggle = controller::toggleQueue,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    )
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = queueVisible,
+                    enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
+                    exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
+                ) {
+                    QueuePanel(
+                        tracks = KaoriDemoData.tracks,
+                        currentTrack = state.currentTrack,
+                        isPlaying = state.isPlaying,
+                        backdrop = backdrop,
+                        glassEnabled = glassPanels,
+                        onClose = controller::closeQueue,
+                        onSelectTrack = controller::playTrack,
+                    )
+                }
+                PlayerBar(
+                    track = state.currentTrack,
+                    isPlaying = state.isPlaying,
+                    backdrop = backdrop,
+                    glassEnabled = glassPanels,
+                    expanded = false,
+                    queueOpen = queueVisible,
+                    onPlayToggle = controller::togglePlayback,
+                    onPrevious = controller::previousTrack,
+                    onNext = controller::nextTrack,
+                    onQueueToggle = controller::toggleQueue,
+                )
+                LiquidBottomBar(
+                    selectedTab = state.selectedTab,
+                    onTabSelected = controller::selectTab,
+                    backdrop = backdrop,
+                    glassEnabled = glassBottomBar,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NarrowScaffold(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp, bottom = 154.dp),
+    ) {
+        ScreenContent(state = state, controller = controller)
+    }
+}
+
+@Composable
+private fun WideScaffold(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    Row(modifier = Modifier.fillMaxSize()) {
+        NavigationRail(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(96.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+                .padding(vertical = 12.dp),
+            containerColor = Color.Transparent,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            header = {
+                BrandMark()
+            },
+        ) {
+            KaoriTab.entries.forEach { tab ->
+                val selected = tab == state.selectedTab
+                NavigationRailItem(
+                    selected = selected,
+                    onClick = { controller.selectTab(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryFixed,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryFixedDim,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom),
+                )
+                .padding(start = 8.dp, end = 22.dp, top = 14.dp, bottom = 118.dp),
+        ) {
+            ScreenContent(state = state, controller = controller)
+        }
+    }
+}
+
+@Composable
+private fun BrandMark() {
+    val scheme = MaterialTheme.colorScheme
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(AppAccents.fill, RoundedCornerShape(15.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = KaoriIcons.MusicNote,
+                contentDescription = "Kaori",
+                tint = AppAccents.onFill,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Kaori",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun ScreenContent(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    Crossfade(
+        targetState = state.selectedTab,
+        animationSpec = tween(220),
+        label = "ScreenContent",
+    ) { tab ->
+        when (tab) {
+            KaoriTab.Home -> HomeScreen(state = state, controller = controller)
+            KaoriTab.Library -> LibraryScreen(state = state, controller = controller)
+            KaoriTab.Search -> SearchScreen(state = state, controller = controller)
+            KaoriTab.Settings -> SettingsScreen(state = state, controller = controller)
+        }
+    }
+}
+
+@Composable
+private fun DecorativeBackdrop(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.usesDarkSurfaces()
+    val page = AppSurfaces.pageContainerColor(scheme)
+    val primaryBlob = scheme.primary.copy(alpha = if (dark) 0.26f else 0.14f)
+    val tertiaryBlob = scheme.tertiary.copy(alpha = if (dark) 0.20f else 0.12f)
+    val secondaryBlob = scheme.secondary.copy(alpha = if (dark) 0.18f else 0.10f)
+
+    Box(modifier = modifier.background(page)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryBlob, Color.Transparent),
+                    center = Offset(w * 0.86f, h * 0.06f),
+                    radius = w * 0.58f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(tertiaryBlob, Color.Transparent),
+                    center = Offset(w * 0.06f, h * 0.82f),
+                    radius = w * 0.66f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryBlob, Color.Transparent),
+                    center = Offset(w * 0.52f, h * 0.48f),
+                    radius = w * 0.46f,
+                ),
+            )
+        }
+    }
+}
