@@ -21,19 +21,19 @@
 - 13 套内置柔和配色生成（`@material/material-color-utilities` 2025 `SchemeTonalSpot` + 6 个校准参数）
 - `AppSurfaces`、`AppAccents`、`NaviGlassTheme` 与基础自适应壳
 
-### Phase 1 — OpenSubsonic 协议层与基础数据流 ✅（待提交基线）
+### Phase 1 — OpenSubsonic 协议层与基础数据流 ✅
 - `OpenSubsonicClient`（扩展探测、ping、ID3 接口、search3、lyrics fallback、star/unstar、40/44 不重试）
 - `ServerConfig` 持久化（Android SharedPreferences / Desktop `~/.kaori/settings.json` 原子写入）
 - 6 个 `commonTest` 单元与 MockEngine 测试
 
-### Phase 1.5 — 实际可用性修复与基线收口（进行中）
+### Phase 1.5 — 实际可用性修复与基线收口 ✅
 - 清理本机配置中密码末尾误入的 `\n`（不回显凭据）
 - 修复 `ServerTextField` 与搜索框过滤 `\r`/`\n`，增加密码 / API Key 显隐切换与首尾空白提醒
 - 主页/曲库/搜索在错误码 `40`/`44` 时提供“前往设置”引导，避免误点“重试”触发 Navidrome 限流
 - 真实服务器模式下清除演示队列/`KaoriDemoData` 混入，移除写死 `0.34f` 假进度
 - `CLIENT_NAME` 修正为 `"Kaori"`；`coverArtUrl` 支持会话级稳定 salt 以命中 Coil 缓存；`KaoriAppController` 提供 `close()` 释放协程作用域
 
-### Phase 2 — 对齐 BiliTools 设计语言与全页面重构（下一阶段）
+### Phase 2 — 对齐 BiliTools 设计语言与全页面重构 ✅
 - **2A. 设计原语移植**（高精度，由主协调子代理完成）：
   - 移除 `DecorativeBackdrop` 径向光斑，恢复纯净 `AppSurfaces.pageContainerColor`
   - 新增 `SegmentedListShapes`、`animateSegmentShape`、`pressFeedback`、`AppDialogDefaults`（深色 `0.48f` 遮罩 + `outlineVariant` 边框）
