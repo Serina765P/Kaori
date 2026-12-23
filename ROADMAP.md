@@ -49,7 +49,7 @@
   - `AlbumDetailScreen`：无边框平铺曲目列表 + 细分割线 + 音质徽章 + 播放/收藏操作
 - **2C. 桌面端实跑截图验收**：对比 BiliTools 截图检查浅色、深色、AMOLED 纯黑与玻璃降级态。
 
-### Phase 3 — 跨平台音频引擎与真实播放控制
+### Phase 3 — 跨平台音频引擎与真实播放控制 ✅
 - 定义 `expect/actual` `AudioPlayerEngine`（Play/Pause/Seek/Volume/Queue/StateFlow）
 - Android：`media3-exoplayer` + `media3-session`（后台播放、通知栏控制、耳机线控）
 - Desktop JVM：`libmpv`（优先探测本机 mpv / 评估跨平台打包方案）
