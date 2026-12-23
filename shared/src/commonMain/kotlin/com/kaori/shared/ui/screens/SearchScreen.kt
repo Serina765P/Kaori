@@ -37,6 +37,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.state.KaoriAppController
@@ -46,6 +47,7 @@ import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
+import com.kaori.shared.ui.components.Badge
 import com.kaori.shared.ui.components.KaoriCard
 import com.kaori.shared.ui.components.LoadingCard
 import com.kaori.shared.ui.components.MainCollapsingTopBar
@@ -66,6 +68,10 @@ fun SearchScreen(
     val query = state.searchQuery
     val trimmed = query.trim()
     val result = state.searchResult
+    val creditMatches = state.creditSearchMatches
+    val creditMatchesById = creditMatches.associateBy { it.track.id }
+    val allTracks = result.tracks + creditMatches.map { it.track }
+    val hasResults = !result.isEmpty || creditMatches.isNotEmpty()
     val genres = if (state.hasActiveServer) state.libraryGenres.map { it.name } else emptyList()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
@@ -153,7 +159,7 @@ fun SearchScreen(
                     }
                 }
 
-                result.isEmpty -> {
+                !hasResults -> {
                     item(key = "noResult") {
                         Box(modifier = Modifier.padding(top = 16.dp)) {
                             MessageCard(title = "没有找到“$trimmed”", body = "")
@@ -162,25 +168,31 @@ fun SearchScreen(
                 }
 
                 else -> {
-                    if (result.tracks.isNotEmpty()) {
+                    if (allTracks.isNotEmpty()) {
                         item(key = "tracksHeader") {
                             Box(modifier = Modifier.padding(top = 16.dp)) {
                                 SectionHeader(
                                     title = "歌曲",
-                                    subtitle = result.tracks.size.toString(),
+                                    subtitle = allTracks.size.toString(),
                                 )
                             }
                         }
                         itemsIndexed(
-                            items = result.tracks,
+                            items = allTracks,
                             key = { index, track -> "${track.id}-$index" },
                         ) { _, track ->
+                            val match = creditMatchesById[track.id]
                             TrackRow(
                                 track = track,
                                 active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
                                 showDivider = true,
-                                onClick = { controller.playTrack(track, result.tracks) },
+                                onClick = { controller.playTrack(track, allTracks) },
+                                trailing = if (match != null) {
+                                    { CreditRoleBadge(roles = match.matchedRoles) }
+                                } else {
+                                    null
+                                },
                             )
                         }
                     }
@@ -306,6 +318,22 @@ private fun SearchField(
             }
         }
     }
+}
+
+@Composable
+private fun CreditRoleBadge(roles: Set<String>) {
+    val label = creditRoleLabel(roles) ?: return
+    Badge(text = label)
+}
+
+private fun creditRoleLabel(roles: Set<String>): String? = when {
+    ContributorIndex.ROLE_COMPOSER in roles -> "作曲"
+    ContributorIndex.ROLE_LYRICIST in roles -> "作词"
+    ContributorIndex.ROLE_ARRANGER in roles -> "编曲"
+    ContributorIndex.ROLE_PERFORMER in roles -> "声优"
+    ContributorIndex.ROLE_IDOL in roles -> "歌手"
+    ContributorIndex.ROLE_OTHER in roles -> "其他"
+    else -> null
 }
 
 @Composable

@@ -31,11 +31,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.Album
+import com.kaori.shared.core.model.AlbumDiscSection
+import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.model.formatTotalDuration
 import com.kaori.shared.core.model.qualityBadges
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
+import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.Badge
 import com.kaori.shared.ui.components.LoadingCard
@@ -150,49 +153,154 @@ fun AlbumDetailScreen(
                     }
 
                     else -> {
-                        val multiDisc = album.tracks.any { (it.discNumber ?: 1) > 1 }
-                        itemsIndexed(
-                            items = album.tracks,
-                            key = { index, track -> "${track.id}-$index" },
-                        ) { index, track ->
-                            val disc = track.discNumber ?: 1
-                            val number = track.trackNumber ?: (index + 1)
-                            val indexLabel = if (multiDisc) "$disc-$number" else number.toString()
-                            TrackRow(
-                                track = track,
-                                active = state.currentTrack?.id == track.id,
-                                isPlaying = state.isPlaying,
-                                showArtwork = false,
-                                indexLabel = indexLabel,
-                                showDivider = true,
-                                onClick = { controller.playTrack(track, album.tracks) },
-                                trailing = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .clickable { controller.toggleTrackStar(track) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = if (track.starred) {
-                                                KaoriIcons.Star
-                                            } else {
-                                                KaoriIcons.StarOutline
-                                            },
-                                            contentDescription = if (track.starred) "取消收藏" else "收藏歌曲",
-                                            tint = if (track.starred) scheme.primary else scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                },
-                            )
+                        val multiDisc = album.isMultiDisc
+                        val sections = album.discSections()
+                        if (multiDisc) {
+                            sections.forEach { section ->
+                                item(key = "disc-${section.discNumber}") {
+                                    DiscHeader(
+                                        section = section,
+                                        onPlay = {
+                                            val first = section.tracks.firstOrNull()
+                                            if (first != null) {
+                                                controller.playTrack(first, section.tracks)
+                                            }
+                                        },
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = section.tracks,
+                                    key = { index, track -> "d${section.discNumber}-${track.id}-$index" },
+                                ) { index, track ->
+                                    val number = track.trackNumber ?: (index + 1)
+                                    AlbumTrackRow(
+                                        track = track,
+                                        indexLabel = number.toString().padStart(2, '0'),
+                                        state = state,
+                                        controller = controller,
+                                        queueContext = album.tracks,
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = album.tracks,
+                                key = { index, track -> "${track.id}-$index" },
+                            ) { index, track ->
+                                val number = track.trackNumber ?: (index + 1)
+                                AlbumTrackRow(
+                                    track = track,
+                                    indexLabel = number.toString().padStart(2, '0'),
+                                    state = state,
+                                    controller = controller,
+                                    queueContext = album.tracks,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DiscHeader(
+    section: AlbumDiscSection,
+    onPlay: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!section.artworkUrl.isNullOrBlank()) {
+            ArtworkCover(
+                artworkUrl = section.artworkUrl,
+                contentDescription = "${section.title} 封面",
+                size = 44.dp,
+                cornerRadius = 10.dp,
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = section.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${section.tracks.size} 首",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        AccentChip(
+            label = "播放本碟",
+            selected = false,
+            onClick = onPlay,
+        )
+    }
+}
+
+@Composable
+private fun AlbumTrackRow(
+    track: Track,
+    indexLabel: String,
+    state: KaoriUiState,
+    controller: KaoriAppController,
+    queueContext: List<Track>,
+) {
+    val scheme = MaterialTheme.colorScheme
+    TrackRow(
+        track = track,
+        active = state.currentTrack?.id == track.id,
+        isPlaying = state.isPlaying,
+        showArtwork = false,
+        indexLabel = indexLabel,
+        showDivider = true,
+        onClick = { controller.playTrack(track, queueContext) },
+        trailing = {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { controller.toggleTrackStar(track) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (track.starred) {
+                        KaoriIcons.Star
+                    } else {
+                        KaoriIcons.StarOutline
+                    },
+                    contentDescription = if (track.starred) "取消收藏" else "收藏歌曲",
+                    tint = if (track.starred) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { controller.openCredits(track) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.MoreHoriz,
+                    contentDescription = "查看演职员",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+    )
 }
 
 @Composable

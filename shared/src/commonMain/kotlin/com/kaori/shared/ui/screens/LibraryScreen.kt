@@ -1,5 +1,6 @@
 package com.kaori.shared.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -60,6 +65,7 @@ fun LibraryScreen(
     val section = state.librarySection
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+    var showCreatePlaylist by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gridColumns = if (maxWidth >= 640.dp) GridCells.Fixed(4) else GridCells.Fixed(2)
@@ -103,6 +109,7 @@ fun LibraryScreen(
                     LibraryHeader(
                         state = state,
                         controller = controller,
+                        onCreatePlaylist = { showCreatePlaylist = true },
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
                 }
@@ -137,6 +144,7 @@ fun LibraryScreen(
                                 PlaylistRow(
                                     playlist = playlist,
                                     showDivider = index < state.libraryPlaylists.lastIndex,
+                                    onClick = { controller.openPlaylist(playlist.id) },
                                 )
                             }
                         }
@@ -163,7 +171,11 @@ fun LibraryScreen(
                     key = "header",
                     span = { GridItemSpan(maxLineSpan) },
                 ) {
-                    LibraryHeader(state = state, controller = controller)
+                    LibraryHeader(
+                        state = state,
+                        controller = controller,
+                        onCreatePlaylist = { showCreatePlaylist = true },
+                    )
                 }
                 val loading = section in state.loadingLibrarySections
                 val error = state.libraryError
@@ -223,7 +235,10 @@ fun LibraryScreen(
                                         items = state.libraryArtists,
                                         key = { it.id },
                                     ) { artist ->
-                                        ArtistCard(artist = artist)
+                                        ArtistCard(
+                                            artist = artist,
+                                            onClick = { controller.searchByCreditPerson(artist.name) },
+                                        )
                                     }
                                 }
                                 LibrarySection.Genres -> {
@@ -231,7 +246,13 @@ fun LibraryScreen(
                                         items = state.libraryGenres,
                                         key = { it.name },
                                     ) { genre ->
-                                        GenreCard(genre = genre)
+                                        GenreCard(
+                                            genre = genre,
+                                            onClick = {
+                                                controller.selectTab(KaoriTab.Search)
+                                                controller.setSearchQuery(genre.name)
+                                            },
+                                        )
                                     }
                                 }
                                 LibrarySection.Playlists -> Unit
@@ -250,12 +271,26 @@ fun LibraryScreen(
                 .align(Alignment.TopStart),
         )
     }
+
+    if (showCreatePlaylist) {
+        PlaylistNameDialog(
+            title = "新建歌单",
+            initialName = "",
+            confirmLabel = "创建",
+            onConfirm = { name ->
+                controller.createPlaylist(name)
+                showCreatePlaylist = false
+            },
+            onDismiss = { showCreatePlaylist = false },
+        )
+    }
 }
 
 @Composable
 private fun LibraryHeader(
     state: KaoriUiState,
     controller: KaoriAppController,
+    onCreatePlaylist: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val section = state.librarySection
@@ -273,6 +308,13 @@ private fun LibraryHeader(
             title = section.label,
             subtitle = libraryCountLabel(state, section),
             trailing = {
+                if (section == LibrarySection.Playlists) {
+                    AccentChip(
+                        label = "新建",
+                        selected = false,
+                        onClick = onCreatePlaylist,
+                    )
+                }
                 AccentChip(
                     label = "刷新",
                     selected = false,
@@ -318,10 +360,15 @@ private fun emptyTitle(section: LibrarySection): String = when (section) {
 }
 
 @Composable
-private fun ArtistCard(artist: Artist) {
+private fun ArtistCard(
+    artist: Artist,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     KaoriCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
         contentPadding = PaddingValues(14.dp),
     ) {
         Column(
@@ -354,10 +401,15 @@ private fun ArtistCard(artist: Artist) {
 }
 
 @Composable
-private fun GenreCard(genre: Genre) {
+private fun GenreCard(
+    genre: Genre,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     KaoriCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
         contentPadding = PaddingValues(14.dp),
     ) {
         Text(
@@ -381,12 +433,14 @@ private fun GenreCard(genre: Genre) {
 private fun PlaylistRow(
     playlist: Playlist,
     showDivider: Boolean,
+    onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(onClick = onClick)
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -408,6 +462,10 @@ private fun PlaylistRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (playlist.readonly) {
+                        Spacer(Modifier.width(8.dp))
+                        Badge(text = "只读")
+                    }
                     if (playlist.isPublic) {
                         Spacer(Modifier.width(8.dp))
                         Badge(text = "公开")

@@ -6,6 +6,8 @@ import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.data.toPersisted
 import com.kaori.shared.core.index.ContributorIndex
+import com.kaori.shared.core.index.ContributorIndexStats
+import com.kaori.shared.core.index.CreditMatch
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.model.Genre
@@ -127,10 +129,19 @@ data class KaoriUiState(
     val albumDetailLoading: Boolean = false,
     val albumDetailError: String? = null,
     val albumDetailErrorIsCredential: Boolean = false,
+    val playlistDetailId: String? = null,
+    val playlistDetail: Playlist? = null,
+    val playlistDetailLoading: Boolean = false,
+    val playlistDetailError: String? = null,
+    val playlistDetailErrorIsCredential: Boolean = false,
     val searchResult: SearchResult = SearchResult(),
+    val creditSearchMatches: List<CreditMatch> = emptyList(),
     val searchLoading: Boolean = false,
     val searchError: String? = null,
     val searchErrorIsCredential: Boolean = false,
+    val indexStats: ContributorIndexStats = ContributorIndexStats(),
+    val indexSyncing: Boolean = false,
+    val indexSyncProgress: String? = null,
     val playback: PlaybackSnapshot = PlaybackSnapshot(),
     val repeatMode: RepeatMode = RepeatMode.Off,
     val shuffleEnabled: Boolean = false,
@@ -181,7 +192,9 @@ class KaoriAppController(
     private var homeJob: Job? = null
     private val libraryJobs = mutableMapOf<LibrarySection, Job>()
     private var albumJob: Job? = null
+    private var playlistJob: Job? = null
     private var searchJob: Job? = null
+    private var indexSyncJob: Job? = null
     private var testConnectionJob: Job? = null
     private var engineJob: Job? = null
     private var probeJob: Job? = null
@@ -301,6 +314,7 @@ class KaoriAppController(
             _state.update {
                 it.copy(
                     searchResult = SearchResult(tracks = demoTracksForQuery(query)),
+                    creditSearchMatches = emptyList(),
                     searchLoading = false,
                     searchError = null,
                     searchErrorIsCredential = false,
@@ -313,6 +327,7 @@ class KaoriAppController(
             _state.update {
                 it.copy(
                     searchResult = SearchResult(),
+                    creditSearchMatches = emptyList(),
                     searchLoading = false,
                     searchError = null,
                     searchErrorIsCredential = false,
@@ -320,16 +335,44 @@ class KaoriAppController(
             }
             return
         }
-        _state.update { it.copy(searchLoading = true, searchError = null, searchErrorIsCredential = false) }
+        _state.update {
+            it.copy(
+                creditSearchMatches = emptyList(),
+                searchLoading = true,
+                searchError = null,
+                searchErrorIsCredential = false,
+            )
+        }
         searchJob = scope.launch {
             delay(350)
             try {
                 val result = client.search3(trimmed)
                 if (activeClient !== client || _state.value.searchQuery.trim() != trimmed) return@launch
-                indexTracks(_state.value.activeServerId, result.tracks)
+                val serverId = _state.value.activeServerId
+                indexTracks(serverId, result.tracks)
+                val remoteIds = result.tracks.mapTo(HashSet()) { it.id }
+                val localMatches = if (serverId.isNullOrBlank()) {
+                    emptyList()
+                } else {
+                    runCatching { contributorIndex?.searchByQuery(serverId, trimmed).orEmpty() }
+                        .getOrDefault(emptyList())
+                }
+                val creditMatches = localMatches
+                    .filter { it.track.id !in remoteIds }
+                    .map { match ->
+                        val artwork = match.track.coverArtId
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { client.coverArtUrl(it, 200) }
+                        if (artwork != null && artwork != match.track.artworkUrl) {
+                            match.copy(track = match.track.copy(artworkUrl = artwork))
+                        } else {
+                            match
+                        }
+                    }
                 _state.update {
                     it.copy(
                         searchResult = result,
+                        creditSearchMatches = creditMatches,
                         searchLoading = false,
                         searchError = null,
                         searchErrorIsCredential = false,
@@ -342,6 +385,7 @@ class KaoriAppController(
                     _state.update {
                         it.copy(
                             searchResult = SearchResult(),
+                            creditSearchMatches = emptyList(),
                             searchLoading = false,
                             searchError = e.userMessage(),
                             searchErrorIsCredential = e.isCredentialError(),
@@ -479,6 +523,459 @@ class KaoriAppController(
                 albumDetailErrorIsCredential = false,
             )
         }
+    }
+
+    fun openPlaylist(playlistId: String) {
+        playlistJob?.cancel()
+        val cached = findPlaylist(playlistId)
+        _state.update {
+            it.copy(
+                playlistDetailId = playlistId,
+                playlistDetail = cached,
+                playlistDetailLoading = true,
+                playlistDetailError = null,
+                playlistDetailErrorIsCredential = false,
+            )
+        }
+        val client = activeClient
+        if (client == null) {
+            _state.update {
+                it.copy(
+                    playlistDetailLoading = false,
+                    playlistDetailError = "未连接服务器",
+                    playlistDetailErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        playlistJob = scope.launch {
+            try {
+                val fresh = client.getPlaylist(playlistId)
+                if (activeClient !== client || _state.value.playlistDetailId != playlistId) return@launch
+                val unchanged = cached != null &&
+                    cached.tracks.isNotEmpty() &&
+                    cached.changed == fresh.changed
+                val resolved = if (unchanged) cached else fresh
+                if (!unchanged) {
+                    indexTracks(_state.value.activeServerId, fresh.tracks)
+                }
+                _state.update { state ->
+                    state.copy(
+                        playlistDetail = resolved,
+                        playlistDetailLoading = false,
+                        playlistDetailError = null,
+                        playlistDetailErrorIsCredential = false,
+                        libraryPlaylists = state.libraryPlaylists.map { existing ->
+                            if (existing.id == playlistId && !unchanged) {
+                                existing.copy(
+                                    name = fresh.name,
+                                    comment = fresh.comment,
+                                    owner = fresh.owner,
+                                    songCount = fresh.songCount,
+                                    durationSeconds = fresh.durationSeconds,
+                                    isPublic = fresh.isPublic,
+                                    coverArtId = fresh.coverArtId,
+                                    artworkUrl = fresh.artworkUrl,
+                                    changed = fresh.changed,
+                                    readonly = fresh.readonly,
+                                )
+                            } else {
+                                existing
+                            }
+                        },
+                    )
+                }
+                refreshIndexStats()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client || _state.value.playlistDetailId != playlistId) return@launch
+                _state.update {
+                    it.copy(
+                        playlistDetailLoading = false,
+                        playlistDetailError = e.userMessage(),
+                        playlistDetailErrorIsCredential = e.isCredentialError(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun closePlaylist() {
+        playlistJob?.cancel()
+        playlistJob = null
+        _state.update {
+            it.copy(
+                playlistDetailId = null,
+                playlistDetail = null,
+                playlistDetailLoading = false,
+                playlistDetailError = null,
+                playlistDetailErrorIsCredential = false,
+            )
+        }
+    }
+
+    fun createPlaylist(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val client = activeClient
+        if (client == null) {
+            _state.update {
+                it.copy(libraryError = "未连接服务器", libraryErrorIsCredential = false)
+            }
+            return
+        }
+        val tempId = "local-${Random.nextLong().toString().replace("-", "")}"
+        val optimistic = Playlist(id = tempId, name = trimmed, readonly = false)
+        _state.update { state ->
+            state.copy(
+                libraryPlaylists = state.libraryPlaylists + optimistic,
+                libraryError = null,
+                libraryErrorIsCredential = false,
+            )
+        }
+        scope.launch {
+            try {
+                val created = client.createPlaylist(trimmed)
+                if (activeClient !== client) return@launch
+                _state.update { state ->
+                    val next = if (created != null) {
+                        state.libraryPlaylists.map { if (it.id == tempId) created else it }
+                    } else {
+                        state.libraryPlaylists.filterNot { it.id == tempId }
+                    }
+                    state.copy(libraryPlaylists = next)
+                }
+                refreshPlaylistsAfterMutation(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client) return@launch
+                _state.update { state ->
+                    state.copy(
+                        libraryPlaylists = state.libraryPlaylists.filterNot { it.id == tempId },
+                        libraryError = e.userMessage(),
+                        libraryErrorIsCredential = e.isCredentialError(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun renamePlaylist(playlist: Playlist, newName: String) {
+        if (playlist.readonly) return
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == playlist.name) return
+        val client = activeClient
+        val detailContext = _state.value.playlistDetailId == playlist.id || _state.value.playlistDetail?.id == playlist.id
+        if (client == null) {
+            val message = "未连接服务器"
+            _state.update { state ->
+                if (detailContext) {
+                    state.copy(playlistDetailError = message, playlistDetailErrorIsCredential = false)
+                } else {
+                    state.copy(libraryError = message, libraryErrorIsCredential = false)
+                }
+            }
+            return
+        }
+        _state.update { state ->
+            state.copy(
+                libraryPlaylists = state.libraryPlaylists.map {
+                    if (it.id == playlist.id) it.copy(name = trimmed) else it
+                },
+                playlistDetail = state.playlistDetail?.let {
+                    if (it.id == playlist.id) it.copy(name = trimmed) else it
+                },
+                playlistDetailError = if (detailContext) null else state.playlistDetailError,
+                playlistDetailErrorIsCredential = if (detailContext) false else state.playlistDetailErrorIsCredential,
+                libraryError = if (!detailContext) null else state.libraryError,
+                libraryErrorIsCredential = if (!detailContext) false else state.libraryErrorIsCredential,
+            )
+        }
+        scope.launch {
+            try {
+                client.updatePlaylist(playlist.id, name = trimmed)
+                if (activeClient !== client) return@launch
+                refreshPlaylistsAfterMutation(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client) return@launch
+                val message = e.userMessage()
+                val credential = e.isCredentialError()
+                _state.update { state ->
+                    state.copy(
+                        libraryPlaylists = state.libraryPlaylists.map {
+                            if (it.id == playlist.id) it.copy(name = playlist.name) else it
+                        },
+                        playlistDetail = state.playlistDetail?.let {
+                            if (it.id == playlist.id) it.copy(name = playlist.name) else it
+                        },
+                        playlistDetailError = if (detailContext) message else state.playlistDetailError,
+                        playlistDetailErrorIsCredential = if (detailContext) credential else state.playlistDetailErrorIsCredential,
+                        libraryError = if (!detailContext) message else state.libraryError,
+                        libraryErrorIsCredential = if (!detailContext) credential else state.libraryErrorIsCredential,
+                    )
+                }
+            }
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        if (playlistId.isBlank()) return
+        val before = _state.value
+        val target = before.libraryPlaylists.firstOrNull { it.id == playlistId }
+            ?: before.playlistDetail?.takeIf { it.id == playlistId }
+        if (target?.readonly == true) return
+        val client = activeClient
+        val detailContext = before.playlistDetailId == playlistId || before.playlistDetail?.id == playlistId
+        if (client == null) {
+            val message = "未连接服务器"
+            _state.update { state ->
+                if (detailContext) {
+                    state.copy(playlistDetailError = message, playlistDetailErrorIsCredential = false)
+                } else {
+                    state.copy(libraryError = message, libraryErrorIsCredential = false)
+                }
+            }
+            return
+        }
+        val previousList = before.libraryPlaylists
+        val previousIndex = previousList.indexOfFirst { it.id == playlistId }
+        val previousDetailId = before.playlistDetailId
+        val previousDetail = before.playlistDetail
+        val previousLoading = before.playlistDetailLoading
+        if (detailContext) {
+            playlistJob?.cancel()
+            playlistJob = null
+        }
+        _state.update { state ->
+            state.copy(
+                libraryPlaylists = state.libraryPlaylists.filterNot { it.id == playlistId },
+                playlistDetailId = if (state.playlistDetailId == playlistId) null else state.playlistDetailId,
+                playlistDetail = if (state.playlistDetail?.id == playlistId) null else state.playlistDetail,
+                playlistDetailLoading = if (state.playlistDetailId == playlistId) false else state.playlistDetailLoading,
+                playlistDetailError = if (state.playlistDetailId == playlistId) null else state.playlistDetailError,
+                playlistDetailErrorIsCredential = if (state.playlistDetailId == playlistId) {
+                    false
+                } else {
+                    state.playlistDetailErrorIsCredential
+                },
+                libraryError = null,
+                libraryErrorIsCredential = false,
+            )
+        }
+        scope.launch {
+            try {
+                client.deletePlaylist(playlistId)
+                if (activeClient !== client) return@launch
+                refreshPlaylistsAfterMutation(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client) return@launch
+                val message = e.userMessage()
+                val credential = e.isCredentialError()
+                val restoreEntry = target ?: previousDetail
+                _state.update { state ->
+                    val restoredList = if (
+                        restoreEntry != null &&
+                        previousIndex >= 0 &&
+                        state.libraryPlaylists.none { it.id == playlistId }
+                    ) {
+                        val mutable = state.libraryPlaylists.toMutableList()
+                        mutable.add(previousIndex.coerceAtMost(mutable.size), restoreEntry)
+                        mutable.toList()
+                    } else {
+                        state.libraryPlaylists
+                    }
+                    state.copy(
+                        libraryPlaylists = restoredList,
+                        playlistDetailId = if (detailContext && state.playlistDetailId == null) {
+                            previousDetailId
+                        } else {
+                            state.playlistDetailId
+                        },
+                        playlistDetail = if (detailContext && state.playlistDetail == null) {
+                            previousDetail
+                        } else {
+                            state.playlistDetail
+                        },
+                        playlistDetailLoading = if (detailContext && state.playlistDetail == null) {
+                            previousLoading
+                        } else {
+                            state.playlistDetailLoading
+                        },
+                        playlistDetailError = if (detailContext) message else state.playlistDetailError,
+                        playlistDetailErrorIsCredential = if (detailContext) {
+                            credential
+                        } else {
+                            state.playlistDetailErrorIsCredential
+                        },
+                        libraryError = if (!detailContext) message else state.libraryError,
+                        libraryErrorIsCredential = if (!detailContext) {
+                            credential
+                        } else {
+                            state.libraryErrorIsCredential
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlist: Playlist, index: Int) {
+        if (playlist.readonly) return
+        val detailBefore = _state.value.playlistDetail?.takeIf { it.id == playlist.id }
+        val base = detailBefore ?: playlist
+        if (index !in base.tracks.indices) return
+        val removed = base.tracks[index]
+        val client = activeClient
+        if (client == null) {
+            _state.update {
+                it.copy(playlistDetailError = "未连接服务器", playlistDetailErrorIsCredential = false)
+            }
+            return
+        }
+        val previousDetail = detailBefore
+        val previousListEntry = _state.value.libraryPlaylists.firstOrNull { it.id == playlist.id }
+        val updatedTracks = base.tracks.toMutableList().also { it.removeAt(index) }
+        val updatedDetail = base.copy(
+            tracks = updatedTracks,
+            songCount = (base.songCount - 1).coerceAtLeast(0),
+            durationSeconds = (base.durationSeconds - removed.durationSeconds).coerceAtLeast(0),
+        )
+        _state.update { state ->
+            state.copy(
+                playlistDetail = if (state.playlistDetail?.id == playlist.id) updatedDetail else state.playlistDetail,
+                libraryPlaylists = state.libraryPlaylists.map {
+                    if (it.id == playlist.id) {
+                        it.copy(
+                            songCount = updatedDetail.songCount,
+                            durationSeconds = updatedDetail.durationSeconds,
+                        )
+                    } else {
+                        it
+                    }
+                },
+                playlistDetailError = null,
+                playlistDetailErrorIsCredential = false,
+            )
+        }
+        scope.launch {
+            try {
+                client.updatePlaylist(playlist.id, songIndexesToRemove = listOf(index))
+                if (activeClient !== client) return@launch
+                refreshPlaylistsAfterMutation(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client) return@launch
+                _state.update { state ->
+                    state.copy(
+                        playlistDetail = if (previousDetail != null && state.playlistDetail?.id == playlist.id) {
+                            previousDetail
+                        } else {
+                            state.playlistDetail
+                        },
+                        libraryPlaylists = state.libraryPlaylists.map { existing ->
+                            if (existing.id == playlist.id && previousListEntry != null) {
+                                previousListEntry
+                            } else {
+                                existing
+                            }
+                        },
+                        playlistDetailError = e.userMessage(),
+                        playlistDetailErrorIsCredential = e.isCredentialError(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncLibraryIndex() {
+        val client = activeClient ?: return
+        val index = contributorIndex ?: return
+        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
+        if (indexSyncJob?.isActive == true) return
+        _state.update { it.copy(indexSyncing = true, indexSyncProgress = null) }
+        refreshIndexStats()
+        indexSyncJob = scope.launch {
+            try {
+                val albums = mutableListOf<Album>()
+                val seen = HashSet<String>()
+                var offset = 0
+                while (true) {
+                    val batch = client.getAlbumList2(
+                        AlbumListType.AlphabeticalByName,
+                        size = 500,
+                        offset = offset,
+                    )
+                    if (batch.isEmpty()) break
+                    var added = 0
+                    batch.forEach { album ->
+                        if (album.id.isNotBlank() && seen.add(album.id)) {
+                            albums += album
+                            added++
+                        }
+                    }
+                    if (added == 0 || batch.size < 500) break
+                    offset += batch.size
+                }
+                if (activeClient !== client) return@launch
+                val indexedIds = runCatching { index.stats(serverId).indexedAlbumIds }
+                    .getOrDefault(emptySet())
+                val pending = albums.filter { it.id !in indexedIds }
+                if (pending.isEmpty()) {
+                    refreshIndexStats()
+                    return@launch
+                }
+                _state.update { it.copy(indexSyncProgress = "0 / ${pending.size}") }
+                var processed = 0
+                for ((position, album) in pending.withIndex()) {
+                    if (activeClient !== client) return@launch
+                    if (position > 0) delay(80L)
+                    val detail = try {
+                        client.getAlbum(album.id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (e.isCredentialError()) throw e
+                        continue
+                    }
+                    if (activeClient !== client) return@launch
+                    index.upsertTracks(serverId, detail.tracks)
+                    index.markAlbumIndexed(serverId, album.id)
+                    processed++
+                    val stats = runCatching { index.stats(serverId) }.getOrNull()
+                    _state.update { state ->
+                        state.copy(
+                            indexStats = stats ?: state.indexStats,
+                            indexSyncProgress = "$processed / ${pending.size}",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                if (activeClient === client) {
+                    _state.update { it.copy(indexSyncing = false, indexSyncProgress = null) }
+                    refreshIndexStats()
+                }
+                if (coroutineContext[Job] === indexSyncJob) {
+                    indexSyncJob = null
+                }
+            }
+        }
+    }
+
+    fun cancelIndexSync() {
+        indexSyncJob?.cancel()
+        indexSyncJob = null
+        _state.update { it.copy(indexSyncing = false, indexSyncProgress = null) }
+        refreshIndexStats()
     }
 
     fun toggleAlbumStar(album: Album) {
@@ -645,6 +1142,8 @@ class KaoriAppController(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         albumJob?.cancel()
+        playlistJob?.cancel()
+        playlistJob = null
         _state.update {
             it.copy(
                 creditsTrack = null,
@@ -655,6 +1154,11 @@ class KaoriAppController(
                 albumDetailLoading = false,
                 albumDetailError = null,
                 albumDetailErrorIsCredential = false,
+                playlistDetailId = null,
+                playlistDetail = null,
+                playlistDetailLoading = false,
+                playlistDetailError = null,
+                playlistDetailErrorIsCredential = false,
                 selectedTab = KaoriTab.Search,
             )
         }
@@ -699,6 +1203,10 @@ class KaoriAppController(
             }
             current.queueOpen -> {
                 closeQueue()
+                true
+            }
+            current.playlistDetailId != null -> {
+                closePlaylist()
                 true
             }
             current.albumDetailId != null -> {
@@ -824,7 +1332,7 @@ class KaoriAppController(
         when (val action = StreamSeekStrategy.resolveSeek(positionMillis, durationMillis, acceptRanges)) {
             is SeekAction.Direct -> audioEngine.seekTo(action.positionMillis)
             is SeekAction.ReloadWithTimeOffset -> {
-                val url = client.streamUrl(track.id, timeOffsetSeconds = action.offsetSeconds)
+                val url = streamUrlFor(client, track.id, timeOffsetSeconds = action.offsetSeconds)
                 audioEngine.load(
                     PlaybackRequest(
                         track = track,
@@ -946,11 +1454,7 @@ class KaoriAppController(
         }
         currentLoadedTrackId = track.id
         applyEffectiveVolume(track, lastTrackSameAlbumTransition)
-        val url = if (timeOffsetSeconds != null) {
-            client.streamUrl(id = track.id, timeOffsetSeconds = timeOffsetSeconds)
-        } else {
-            client.streamUrl(id = track.id)
-        }
+        val url = streamUrlFor(client, track.id, timeOffsetSeconds)
         audioEngine.load(
             PlaybackRequest(
                 track = track,
@@ -973,7 +1477,8 @@ class KaoriAppController(
         probeJob?.cancel()
         probeJob = scope.launch {
             try {
-                val info = client.probeStream(track.id)
+                val maxBitRate = _state.value.playbackPreferences.effectiveTranscodeMaxBitRate
+                val info = client.probeStream(track.id, maxBitRate = maxBitRate)
                 if (activeClient === client) {
                     streamAcceptRangesCache[track.id] = info.acceptRanges
                 }
@@ -1094,6 +1599,23 @@ class KaoriAppController(
 
     private fun hasRealPlayback(track: Track): Boolean =
         activeClient != null && !isDemoTrack(track)
+
+    private fun streamUrlFor(
+        client: OpenSubsonicClient,
+        trackId: String,
+        timeOffsetSeconds: Int?,
+    ): String {
+        val maxBitRate = _state.value.playbackPreferences.effectiveTranscodeMaxBitRate
+        return if (timeOffsetSeconds != null) {
+            client.streamUrl(
+                id = trackId,
+                timeOffsetSeconds = timeOffsetSeconds,
+                maxBitRate = maxBitRate,
+            )
+        } else {
+            client.streamUrl(id = trackId, maxBitRate = maxBitRate)
+        }
+    }
 
     private fun effectiveDurationMillis(track: Track, playback: PlaybackSnapshot): Long {
         val playbackDuration = playback.durationMillis
@@ -1389,10 +1911,19 @@ class KaoriAppController(
                 albumDetailLoading = false,
                 albumDetailError = null,
                 albumDetailErrorIsCredential = false,
+                playlistDetailId = null,
+                playlistDetail = null,
+                playlistDetailLoading = false,
+                playlistDetailError = null,
+                playlistDetailErrorIsCredential = false,
                 searchResult = SearchResult(),
+                creditSearchMatches = emptyList(),
                 searchLoading = false,
                 searchError = null,
                 searchErrorIsCredential = false,
+                indexStats = ContributorIndexStats(),
+                indexSyncing = false,
+                indexSyncProgress = null,
                 playback = PlaybackSnapshot(),
                 playbackError = null,
                 nowPlayingOpen = false,
@@ -1404,6 +1935,7 @@ class KaoriAppController(
         }
         val boundClient = activeClient
         if (config != null && boundClient != null) {
+            refreshIndexStats()
             launchScrobbleFlush(boundClient, config.id)
         }
         if (config != null && refresh) {
@@ -1424,8 +1956,12 @@ class KaoriAppController(
         libraryJobs.clear()
         albumJob?.cancel()
         albumJob = null
+        playlistJob?.cancel()
+        playlistJob = null
         searchJob?.cancel()
         searchJob = null
+        indexSyncJob?.cancel()
+        indexSyncJob = null
         testConnectionJob?.cancel()
         testConnectionJob = null
     }
@@ -1469,6 +2005,20 @@ class KaoriAppController(
                         },
                     )
                 },
+                playlistDetail = state.playlistDetail?.let { playlist ->
+                    playlist.copy(
+                        tracks = playlist.tracks.map {
+                            if (it.id == trackId) it.copy(starred = starred) else it
+                        },
+                    )
+                },
+                creditSearchMatches = state.creditSearchMatches.map { match ->
+                    if (match.track.id == trackId) {
+                        match.copy(track = match.track.copy(starred = starred))
+                    } else {
+                        match
+                    }
+                },
             )
         }
     }
@@ -1480,6 +2030,44 @@ class KaoriAppController(
             ?: state.homeFeed.random.firstOrNull { it.id == albumId }
             ?: state.libraryAlbums.firstOrNull { it.id == albumId }
             ?: state.searchResult.albums.firstOrNull { it.id == albumId }
+    }
+
+    private fun findPlaylist(playlistId: String): Playlist? {
+        val state = _state.value
+        return state.libraryPlaylists.firstOrNull { it.id == playlistId }
+            ?: state.playlistDetail?.takeIf { it.id == playlistId }
+    }
+
+    private fun refreshIndexStats() {
+        val index = contributorIndex ?: return
+        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
+        val stats = runCatching { index.stats(serverId) }.getOrNull() ?: return
+        _state.update { it.copy(indexStats = stats) }
+    }
+
+    private suspend fun refreshPlaylistsAfterMutation(client: OpenSubsonicClient) {
+        try {
+            val items = client.getPlaylists()
+            if (activeClient !== client) return
+            indexTracks(_state.value.activeServerId, items.flatMap { it.tracks })
+            _state.update { state ->
+                val next = if (items.isEmpty() && state.libraryPlaylists.isNotEmpty()) {
+                    state.libraryPlaylists
+                } else {
+                    items
+                }
+                state.copy(
+                    libraryPlaylists = next,
+                    loadedLibrarySections = state.loadedLibrarySections + LibrarySection.Playlists,
+                    loadingLibrarySections = state.loadingLibrarySections - LibrarySection.Playlists,
+                    libraryError = null,
+                    libraryErrorIsCredential = false,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     private fun demoTracksForQuery(query: String): List<Track> {
@@ -1517,6 +2105,7 @@ class KaoriAppController(
                 index.markAlbumIndexed(resolvedServerId, albumId)
             }
         }
+        refreshIndexStats()
     }
 
     private fun generateServerId(): String =

@@ -47,9 +47,9 @@ data class CreditMatch(
 )
 
 data class ContributorIndexStats(
-    val trackCount: Int,
-    val personCount: Int,
-    val indexedAlbumIds: Set<String>,
+    val trackCount: Int = 0,
+    val personCount: Int = 0,
+    val indexedAlbumIds: Set<String> = emptySet(),
 )
 
 @Serializable

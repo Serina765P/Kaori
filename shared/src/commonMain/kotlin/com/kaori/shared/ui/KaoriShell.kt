@@ -65,6 +65,7 @@ import com.kaori.shared.ui.screens.AlbumDetailScreen
 import com.kaori.shared.ui.screens.HomeScreen
 import com.kaori.shared.ui.screens.LibraryScreen
 import com.kaori.shared.ui.screens.NowPlayingScreen
+import com.kaori.shared.ui.screens.PlaylistDetailScreen
 import com.kaori.shared.ui.screens.SearchScreen
 import com.kaori.shared.ui.screens.SettingsScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -84,6 +85,7 @@ fun KaoriShell(
     val hasOverlay = state.creditsTrack != null ||
         state.nowPlayingOpen ||
         state.queueOpen ||
+        state.playlistDetailId != null ||
         state.albumDetailId != null
     KaoriBackHandler(enabled = hasOverlay) {
         controller.handleBack()
@@ -389,6 +391,10 @@ private fun ScreenContent(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
+    if (state.playlistDetailId != null) {
+        PlaylistDetailScreen(state = state, controller = controller)
+        return
+    }
     if (state.albumDetailId != null) {
         AlbumDetailScreen(state = state, controller = controller)
         return
