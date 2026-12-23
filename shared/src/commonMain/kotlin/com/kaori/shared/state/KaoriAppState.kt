@@ -1,8 +1,11 @@
 package com.kaori.shared.state
 
+import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
+import com.kaori.shared.core.cache.getAvailableStorageBytes
 import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.data.toPersisted
+import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.model.Genre
@@ -29,6 +32,8 @@ import com.kaori.shared.core.playback.SeekAction
 import com.kaori.shared.core.playback.StreamSeekStrategy
 import com.kaori.shared.core.playback.currentEpochMillis
 import com.kaori.shared.core.playback.shouldScrobble
+import com.kaori.shared.core.settings.PlaybackPreferences
+import com.kaori.shared.core.settings.toPlaybackPreferences
 import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPaletteId
@@ -146,6 +151,7 @@ class KaoriAppController(
     private val clientFactory: OpenSubsonicClientFactory = OpenSubsonicClientFactory(),
     private val audioEngine: AudioPlayerEngine = NoOpAudioPlayerEngine(),
     private val scrobbleQueue: ScrobbleQueue? = null,
+    private val contributorIndex: ContributorIndex? = null,
 ) {
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
@@ -164,8 +170,10 @@ class KaoriAppController(
     private var scrobbledSessionId: String? = null
     private var endedHandled: Boolean = false
     private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
+    private var playbackPreferences: PlaybackPreferences = PlaybackPreferences()
 
     init {
+        contributorIndex?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
         engineJob = scope.launch {
             audioEngine.state.collect { snapshot ->
                 onPlaybackSnapshot(snapshot)
@@ -174,6 +182,17 @@ class KaoriAppController(
         val repository = settingsRepository
         if (repository != null) {
             val persisted = repository.load()
+            val resolvedCacheLimit = if (persisted.audioCacheLimitBytes > 0L) {
+                persisted.audioCacheLimitBytes
+            } else {
+                defaultAudioCacheLimitBytes(getAvailableStorageBytes())
+            }
+            playbackPreferences = persisted.toPlaybackPreferences().copy(
+                audioCacheLimitBytes = resolvedCacheLimit,
+            )
+            if (persisted.audioCacheLimitBytes <= 0L) {
+                runCatching { repository.save(playbackPreferences.applyTo(persisted)) }
+            }
             val activeId = persisted.activeServerId
                 ?.takeIf { id -> persisted.servers.any { it.id == id } }
                 ?: persisted.servers.firstOrNull()?.id
@@ -275,6 +294,7 @@ class KaoriAppController(
             try {
                 val result = client.search3(trimmed)
                 if (activeClient !== client || _state.value.searchQuery.trim() != trimmed) return@launch
+                indexTracks(_state.value.activeServerId, result.tracks)
                 _state.update {
                     it.copy(
                         searchResult = result,
@@ -392,6 +412,7 @@ class KaoriAppController(
             try {
                 val album = client.getAlbum(albumId)
                 if (activeClient !== client || _state.value.albumDetailId != albumId) return@launch
+                indexTracks(_state.value.activeServerId, album.tracks, albumId = album.id)
                 _state.update {
                     it.copy(
                         albumDetail = album,
@@ -1006,6 +1027,7 @@ class KaoriAppController(
                     }
                     LibrarySection.Playlists -> {
                         val items = client.getPlaylists()
+                        indexTracks(_state.value.activeServerId, items.flatMap { it.tracks })
                         applyLibrarySuccess(client, section) { it.copy(libraryPlaylists = items) }
                     }
                     LibrarySection.Genres -> {
@@ -1187,12 +1209,26 @@ class KaoriAppController(
         val repository = settingsRepository ?: return
         val state = _state.value
         repository.save(
-            PersistedSettings(
-                appearance = state.appearance.toPersisted(),
-                servers = state.servers,
-                activeServerId = state.activeServerId,
+            playbackPreferences.applyTo(
+                PersistedSettings(
+                    appearance = state.appearance.toPersisted(),
+                    servers = state.servers,
+                    activeServerId = state.activeServerId,
+                ),
             ),
         )
+    }
+
+    private fun indexTracks(serverId: String?, tracks: List<Track>, albumId: String? = null) {
+        val index = contributorIndex ?: return
+        val resolvedServerId = serverId?.takeIf { it.isNotBlank() } ?: return
+        if (tracks.isEmpty()) return
+        runCatching {
+            index.upsertTracks(resolvedServerId, tracks)
+            if (!albumId.isNullOrBlank()) {
+                index.markAlbumIndexed(resolvedServerId, albumId)
+            }
+        }
     }
 
     private fun generateServerId(): String =

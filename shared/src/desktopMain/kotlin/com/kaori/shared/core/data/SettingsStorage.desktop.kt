@@ -8,7 +8,7 @@ actual fun createPlatformSettingsStorage(): KaoriSettingsStorage = DesktopSettin
 
 actual fun createScrobbleQueueStorage(): KaoriSettingsStorage = DesktopSettingsStorage(defaultScrobbleQueueFile())
 
-private fun kaoriDataDir(): File {
+internal fun kaoriDataDir(): File {
     val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() } ?: "."
     return File(home, ".kaori")
 }
@@ -17,7 +17,7 @@ private fun defaultSettingsFile(): File = File(kaoriDataDir(), "settings.json")
 
 private fun defaultScrobbleQueueFile(): File = File(kaoriDataDir(), "scrobble_queue.json")
 
-private class DesktopSettingsStorage(
+internal class DesktopSettingsStorage(
     private val file: File,
 ) : KaoriSettingsStorage {
     override fun read(): String? {

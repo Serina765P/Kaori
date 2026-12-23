@@ -2,6 +2,7 @@ package com.kaori.shared.core.data
 
 import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.network.KaoriJson
+import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPaletteId
@@ -60,6 +61,12 @@ data class PersistedSettings(
     val appearance: PersistedAppearance = PersistedAppearance(),
     val servers: List<ServerConfig> = emptyList(),
     val activeServerId: String? = null,
+    val replayGainMode: String = ReplayGainMode.Smart.name,
+    val replayGainPreAmpDb: Double = 0.0,
+    val replayGainPreventClipping: Boolean = true,
+    val audioCacheLimitBytes: Long = 0L,
+    val artworkDynamicColorEnabled: Boolean = true,
+    val transcodeMaxBitRate: Int = 0,
 )
 
 class KaoriSettingsRepository(

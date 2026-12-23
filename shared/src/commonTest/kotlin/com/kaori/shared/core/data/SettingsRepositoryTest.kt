@@ -2,6 +2,9 @@ package com.kaori.shared.core.data
 
 import com.kaori.shared.core.model.AuthMode
 import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.core.playback.ReplayGainMode
+import com.kaori.shared.core.settings.PlaybackPreferences
+import com.kaori.shared.core.settings.toPlaybackPreferences
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPaletteId
 import kotlin.test.Test
@@ -84,5 +87,85 @@ class SettingsRepositoryTest {
         assertEquals(ThemeMode.System, appearance.themeMode)
         assertEquals(KaoriPaletteId.Periwinkle, appearance.paletteId)
         assertFalse(appearance.glassBottomBarEnabled)
+    }
+
+    @Test
+    fun legacySettingsJsonWithoutPlaybackFieldsFallsBackToDefaults() {
+        val legacyJson = """
+            {
+              "appearance": {
+                "themeMode": "Dark",
+                "paletteId": "Sakura",
+                "dynamicColorEnabled": true,
+                "amoledPureBlack": false,
+                "glassBottomBarEnabled": true,
+                "glassPanelsEnabled": false
+              },
+              "servers": [],
+              "activeServerId": null
+            }
+        """.trimIndent()
+
+        val loaded = KaoriSettingsRepository(InMemorySettingsStorage(legacyJson)).load()
+
+        assertEquals("Dark", loaded.appearance.themeMode)
+        assertEquals("Sakura", loaded.appearance.paletteId)
+        assertEquals(ReplayGainMode.Smart.name, loaded.replayGainMode)
+        assertEquals(0.0, loaded.replayGainPreAmpDb)
+        assertTrue(loaded.replayGainPreventClipping)
+        assertEquals(0L, loaded.audioCacheLimitBytes)
+        assertTrue(loaded.artworkDynamicColorEnabled)
+        assertEquals(0, loaded.transcodeMaxBitRate)
+
+        val preferences = loaded.toPlaybackPreferences()
+        assertEquals(ReplayGainMode.Smart, preferences.replayGainMode)
+        assertEquals(0.0, preferences.replayGainPreAmpDb)
+        assertTrue(preferences.replayGainPreventClipping)
+        assertEquals(0L, preferences.audioCacheLimitBytes)
+        assertTrue(preferences.artworkDynamicColorEnabled)
+        assertEquals(null, preferences.effectiveTranscodeMaxBitRate)
+        assertTrue(preferences.toReplayGainSettings().preventClipping)
+    }
+
+    @Test
+    fun playbackPreferencesRoundTripAndInvalidModesFallBackSafely() {
+        val storage = InMemorySettingsStorage()
+        val repository = KaoriSettingsRepository(storage)
+        val preferences = PlaybackPreferences(
+            replayGainMode = ReplayGainMode.Album,
+            replayGainPreAmpDb = -2.5,
+            replayGainPreventClipping = false,
+            audioCacheLimitBytes = 2L * 1024 * 1024 * 1024,
+            artworkDynamicColorEnabled = false,
+            transcodeMaxBitRate = 256,
+        )
+
+        assertTrue(repository.save(preferences.applyTo(PersistedSettings())))
+        val loaded = repository.load()
+
+        assertEquals("Album", loaded.replayGainMode)
+        assertEquals(-2.5, loaded.replayGainPreAmpDb)
+        assertFalse(loaded.replayGainPreventClipping)
+        assertEquals(2L * 1024 * 1024 * 1024, loaded.audioCacheLimitBytes)
+        assertFalse(loaded.artworkDynamicColorEnabled)
+        assertEquals(256, loaded.transcodeMaxBitRate)
+
+        val restored = loaded.toPlaybackPreferences()
+        assertEquals(ReplayGainMode.Album, restored.replayGainMode)
+        assertEquals(256, restored.effectiveTranscodeMaxBitRate)
+        val replayGainSettings = restored.toReplayGainSettings(fallbackPreAmpDb = 1.0)
+        assertEquals(ReplayGainMode.Album, replayGainSettings.mode)
+        assertEquals(-2.5, replayGainSettings.preAmpDb)
+        assertEquals(1.0, replayGainSettings.fallbackPreAmpDb)
+        assertFalse(replayGainSettings.preventClipping)
+
+        assertEquals(
+            ReplayGainMode.Smart,
+            PersistedSettings(replayGainMode = "FutureMode").toPlaybackPreferences().replayGainMode,
+        )
+        assertEquals(
+            null,
+            PersistedSettings(transcodeMaxBitRate = 999).toPlaybackPreferences().effectiveTranscodeMaxBitRate,
+        )
     }
 }

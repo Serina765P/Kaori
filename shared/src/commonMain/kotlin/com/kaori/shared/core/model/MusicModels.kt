@@ -1,10 +1,14 @@
 package com.kaori.shared.core.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class ArtistRef(
     val id: String = "",
     val name: String,
 )
 
+@Serializable
 data class Contributor(
     val role: String,
     val name: String,
@@ -12,6 +16,7 @@ data class Contributor(
     val subRole: String? = null,
 )
 
+@Serializable
 data class ReplayGainInfo(
     val trackGain: Double? = null,
     val albumGain: Double? = null,

@@ -1,8 +1,13 @@
 package com.kaori.shared.core.data
 
 import android.content.Context
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 private var kaoriApplicationContext: Context? = null
+
+internal fun kaoriAndroidApplicationContext(): Context? = kaoriApplicationContext
 
 private const val PREFERENCES_NAME = "kaori_settings"
 private const val KEY_SETTINGS = "kaori_settings_v1"
@@ -42,5 +47,35 @@ private class AndroidSettingsStorage(
 
     override fun write(value: String) {
         preferences.edit().putString(key, value).apply()
+    }
+}
+
+internal class AndroidAtomicFileSettingsStorage(
+    private val file: File,
+) : KaoriSettingsStorage {
+    override fun read(): String? {
+        if (!file.exists()) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    override fun write(value: String) {
+        val parent = file.parentFile ?: error("Settings file has no parent directory")
+        if (!parent.exists()) parent.mkdirs()
+        val tempFile = File(parent, "${file.name}.tmp")
+        tempFile.writeText(value, Charsets.UTF_8)
+        try {
+            Files.move(
+                tempFile.toPath(),
+                file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: Exception) {
+            Files.move(
+                tempFile.toPath(),
+                file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
     }
 }

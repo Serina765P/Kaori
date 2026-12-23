@@ -6,9 +6,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import coil3.SingletonImageLoader
+import com.kaori.shared.core.cache.buildKaoriImageLoader
 import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.createPlatformSettingsStorage
 import com.kaori.shared.core.data.createScrobbleQueueStorage
+import com.kaori.shared.core.index.ContributorIndex
+import com.kaori.shared.core.index.createContributorIndexStorage
 import com.kaori.shared.core.playback.ScrobbleQueue
 import com.kaori.shared.core.playback.createPlatformAudioPlayerEngine
 import com.kaori.shared.state.KaoriAppController
@@ -21,15 +25,22 @@ fun KaoriApp(
     initialState: KaoriUiState = KaoriUiState(),
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
+    remember {
+        runCatching {
+            SingletonImageLoader.setSafe { context -> buildKaoriImageLoader(context) }
+        }
+    }
     val settingsRepository = remember { KaoriSettingsRepository(createPlatformSettingsStorage()) }
+    val contributorIndex = remember { ContributorIndex(createContributorIndexStorage()) }
     val audioEngine = remember { createPlatformAudioPlayerEngine() }
     val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage()) }
-    val controller = remember(initialState, audioEngine, scrobbleQueue) {
+    val controller = remember(initialState, audioEngine, scrobbleQueue, contributorIndex) {
         KaoriAppController(
             initialState = initialState,
             settingsRepository = settingsRepository,
             audioEngine = audioEngine,
             scrobbleQueue = scrobbleQueue,
+            contributorIndex = contributorIndex,
         )
     }
     DisposableEffect(controller) {
