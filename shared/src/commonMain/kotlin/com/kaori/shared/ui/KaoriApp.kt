@@ -1,6 +1,7 @@
 package com.kaori.shared.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,6 +21,9 @@ fun KaoriApp(
     val settingsRepository = remember { KaoriSettingsRepository(createPlatformSettingsStorage()) }
     val controller = remember(initialState) {
         KaoriAppController(initialState = initialState, settingsRepository = settingsRepository)
+    }
+    DisposableEffect(controller) {
+        onDispose { controller.close() }
     }
     val state by controller.state.collectAsState()
 

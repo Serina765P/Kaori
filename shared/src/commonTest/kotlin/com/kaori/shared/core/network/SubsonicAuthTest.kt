@@ -108,5 +108,21 @@ class SubsonicAuthTest {
             "请填写 API Key",
             ServerConfig(baseUrl = "http://localhost:4533", authMode = AuthMode.ApiKey).validationError(),
         )
+        assertEquals(
+            "请填写密码",
+            ServerConfig(
+                baseUrl = "http://localhost:4533",
+                username = "demo",
+                password = "\r\n",
+            ).validationError(),
+        )
+        assertEquals(
+            "请填写 API Key",
+            ServerConfig(
+                baseUrl = "http://localhost:4533",
+                authMode = AuthMode.ApiKey,
+                apiKey = "\r\n",
+            ).validationError(),
+        )
     }
 }

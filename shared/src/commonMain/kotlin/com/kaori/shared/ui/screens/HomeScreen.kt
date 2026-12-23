@@ -84,58 +84,60 @@ fun HomeScreen(
             )
         }
 
-        KaoriCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ArtworkTile(
-                    track = current,
-                    size = 92.dp,
-                    cornerRadius = 24.dp,
-                )
-                Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "继续聆听",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.primary,
-                        fontWeight = FontWeight.SemiBold,
+        if (current != null) {
+            KaoriCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ArtworkTile(
+                        track = current,
+                        size = 92.dp,
+                        cornerRadius = 24.dp,
                     )
-                    Text(
-                        text = current.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    Text(
-                        text = current.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PrimaryButton(
-                            text = if (state.isPlaying) "暂停" else "播放",
-                            onClick = controller::togglePlayback,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (state.isPlaying) KaoriIcons.Pause else KaoriIcons.Play,
-                                    contentDescription = null,
-                                    tint = AppAccents.onFill,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "继续聆听",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.primary,
+                            fontWeight = FontWeight.SemiBold,
                         )
-                        AccentChip(
-                            label = if (state.queueOpen) "收起队列" else "队列 ${state.queue.size}",
-                            selected = state.queueOpen,
-                            onClick = controller::toggleQueue,
+                        Text(
+                            text = current.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            modifier = Modifier.padding(top = 2.dp),
                         )
+                        Text(
+                            text = current.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PrimaryButton(
+                                text = if (state.isPlaying) "暂停" else "播放",
+                                onClick = controller::togglePlayback,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (state.isPlaying) KaoriIcons.Pause else KaoriIcons.Play,
+                                        contentDescription = null,
+                                        tint = AppAccents.onFill,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                            AccentChip(
+                                label = if (state.queueOpen) "收起队列" else "队列 ${state.queue.size}",
+                                selected = state.queueOpen,
+                                onClick = controller::toggleQueue,
+                            )
+                        }
                     }
                 }
             }
@@ -151,11 +153,16 @@ fun HomeScreen(
         } else {
             when {
                 state.homeError != null && feed.isEmpty -> {
+                    val credentialError = state.homeErrorIsCredential
                     MessageCard(
-                        title = "无法载入主页",
+                        title = if (credentialError) "凭据校验失败" else "无法载入主页",
                         body = state.homeError,
-                        actionLabel = "重试",
-                        onAction = controller::refreshHome,
+                        actionLabel = if (credentialError) "前往设置" else "重试",
+                        onAction = if (credentialError) {
+                            { controller.selectTab(KaoriTab.Settings) }
+                        } else {
+                            controller::refreshHome
+                        },
                         isError = true,
                     )
                 }
@@ -219,11 +226,16 @@ fun HomeScreen(
                     }
 
                     if (state.homeError != null) {
+                        val credentialError = state.homeErrorIsCredential
                         MessageCard(
-                            title = "刷新失败",
+                            title = if (credentialError) "刷新失败 · 凭据校验失败" else "刷新失败",
                             body = state.homeError,
-                            actionLabel = "重试",
-                            onAction = controller::refreshHome,
+                            actionLabel = if (credentialError) "前往设置" else "重试",
+                            onAction = if (credentialError) {
+                                { controller.selectTab(KaoriTab.Settings) }
+                            } else {
+                                controller::refreshHome
+                            },
                             isError = true,
                         )
                     }

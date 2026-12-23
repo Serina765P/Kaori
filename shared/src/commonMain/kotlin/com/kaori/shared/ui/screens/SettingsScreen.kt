@@ -3,6 +3,7 @@ package com.kaori.shared.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -391,26 +392,32 @@ private fun ServerSettingsSection(
                     )
                     Spacer(Modifier.height(10.dp))
                     FieldLabel("密码")
-                    ServerTextField(
+                    SecretTextField(
                         value = password,
                         onValueChange = {
                             password = it
                             formError = null
                         },
                         placeholder = "仅保存在本机，不会写入日志",
-                        visualTransformation = PasswordVisualTransformation(),
+                        resetKey = editingId,
                     )
+                    if (password != password.trim()) {
+                        CredentialWhitespaceHint(modifier = Modifier.padding(top = 6.dp))
+                    }
                 } else {
                     FieldLabel("API Key")
-                    ServerTextField(
+                    SecretTextField(
                         value = apiKey,
                         onValueChange = {
                             apiKey = it
                             formError = null
                         },
                         placeholder = "nds_...",
-                        visualTransformation = PasswordVisualTransformation(),
+                        resetKey = editingId,
                     )
+                    if (apiKey != apiKey.trim()) {
+                        CredentialWhitespaceHint(modifier = Modifier.padding(top = 6.dp))
+                    }
                     Text(
                         text = "使用 Navidrome API Key（通常以 nds_ 开头），认证时仅发送 apiKey 参数。",
                         style = MaterialTheme.typography.bodySmall,
@@ -613,37 +620,95 @@ private fun ServerTextField(
     placeholder: String,
     modifier: Modifier = Modifier,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(18.dp)
     BasicTextField(
         value = value,
-        onValueChange = onValueChange,
+        onValueChange = { raw -> onValueChange(raw.filterNot { it == '\r' || it == '\n' }) },
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
         visualTransformation = visualTransformation,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
         cursorBrush = SolidColor(scheme.primary),
         decorationBox = { innerTextField ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(AppSurfaces.insetContainerColor)
-                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), shape)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = scheme.onSurfaceVariant,
-                    )
+            val field: @Composable () -> Unit = {
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    innerTextField()
                 }
-                innerTextField()
+            }
+            val containerModifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(AppSurfaces.insetContainerColor)
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), shape)
+                .padding(horizontal = 14.dp, vertical = 11.dp)
+            if (trailing == null) {
+                Box(modifier = containerModifier, contentAlignment = Alignment.CenterStart) {
+                    field()
+                }
+            } else {
+                Row(modifier = containerModifier, verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        field()
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    trailing()
+                }
             }
         },
+    )
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun SecretTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    resetKey: Any? = null,
+) {
+    var visible by remember(resetKey) { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    ServerTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailing = {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { visible = !visible }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (visible) "隐藏" else "显示",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun CredentialWhitespaceHint(modifier: Modifier = Modifier) {
+    Text(
+        text = "检测到首尾空白，请确认是否误输入；可点击显隐检查。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.tertiary,
+        modifier = modifier,
     )
 }
 

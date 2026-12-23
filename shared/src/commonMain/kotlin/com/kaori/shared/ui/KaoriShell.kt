@@ -90,51 +90,55 @@ fun KaoriShell(
             }
         }
 
-        val queueVisible = state.queueOpen
+        val currentTrack = state.currentTrack
+        val queueVisible = state.queueOpen && currentTrack != null
         if (wide) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                    )
-                    .padding(start = 104.dp, end = 22.dp, bottom = 12.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Column(
-                    modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth(),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            if (currentTrack != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                        )
+                        .padding(start = 104.dp, end = 22.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    AnimatedVisibility(
-                        visible = queueVisible,
-                        enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
-                        exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
+                    Column(
+                        modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth(),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        QueuePanel(
-                            tracks = state.queue,
-                            currentTrack = state.currentTrack,
+                        AnimatedVisibility(
+                            visible = state.queueOpen,
+                            enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
+                            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
+                        ) {
+                            QueuePanel(
+                                tracks = state.queue,
+                                currentTrack = currentTrack,
+                                isPlaying = state.isPlaying,
+                                backdrop = backdrop,
+                                glassEnabled = glassPanels,
+                                onClose = controller::closeQueue,
+                                onSelectTrack = { index -> controller.playTrack(index) },
+                                modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+                            )
+                        }
+                        PlayerBar(
+                            track = currentTrack,
                             isPlaying = state.isPlaying,
                             backdrop = backdrop,
                             glassEnabled = glassPanels,
-                            onClose = controller::closeQueue,
-                            onSelectTrack = { index -> controller.playTrack(index) },
-                            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+                            expanded = true,
+                            queueOpen = state.queueOpen,
+                            onPlayToggle = controller::togglePlayback,
+                            onPrevious = controller::previousTrack,
+                            onNext = controller::nextTrack,
+                            onQueueToggle = controller::toggleQueue,
+                            progress = 0f,
                         )
                     }
-                    PlayerBar(
-                        track = state.currentTrack,
-                        isPlaying = state.isPlaying,
-                        backdrop = backdrop,
-                        glassEnabled = glassPanels,
-                        expanded = true,
-                        queueOpen = queueVisible,
-                        onPlayToggle = controller::togglePlayback,
-                        onPrevious = controller::previousTrack,
-                        onNext = controller::nextTrack,
-                        onQueueToggle = controller::toggleQueue,
-                    )
                 }
             }
         } else {
@@ -149,33 +153,36 @@ fun KaoriShell(
                     .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AnimatedVisibility(
-                    visible = queueVisible,
-                    enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
-                    exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
-                ) {
-                    QueuePanel(
-                        tracks = state.queue,
-                        currentTrack = state.currentTrack,
+                if (currentTrack != null) {
+                    AnimatedVisibility(
+                        visible = queueVisible,
+                        enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
+                        exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
+                    ) {
+                        QueuePanel(
+                            tracks = state.queue,
+                            currentTrack = currentTrack,
+                            isPlaying = state.isPlaying,
+                            backdrop = backdrop,
+                            glassEnabled = glassPanels,
+                            onClose = controller::closeQueue,
+                            onSelectTrack = { index -> controller.playTrack(index) },
+                        )
+                    }
+                    PlayerBar(
+                        track = currentTrack,
                         isPlaying = state.isPlaying,
                         backdrop = backdrop,
                         glassEnabled = glassPanels,
-                        onClose = controller::closeQueue,
-                        onSelectTrack = { index -> controller.playTrack(index) },
+                        expanded = false,
+                        queueOpen = queueVisible,
+                        onPlayToggle = controller::togglePlayback,
+                        onPrevious = controller::previousTrack,
+                        onNext = controller::nextTrack,
+                        onQueueToggle = controller::toggleQueue,
+                        progress = 0f,
                     )
                 }
-                PlayerBar(
-                    track = state.currentTrack,
-                    isPlaying = state.isPlaying,
-                    backdrop = backdrop,
-                    glassEnabled = glassPanels,
-                    expanded = false,
-                    queueOpen = queueVisible,
-                    onPlayToggle = controller::togglePlayback,
-                    onPrevious = controller::previousTrack,
-                    onNext = controller::nextTrack,
-                    onQueueToggle = controller::toggleQueue,
-                )
                 LiquidBottomBar(
                     selectedTab = state.selectedTab,
                     onTabSelected = controller::selectTab,
@@ -192,12 +199,13 @@ private fun NarrowScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
+    val bottomPadding = if (state.currentTrack != null) 154.dp else 80.dp
     Box(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 154.dp),
+            .padding(top = 8.dp, bottom = bottomPadding),
     ) {
         ScreenContent(state = state, controller = controller)
     }
@@ -208,6 +216,7 @@ private fun WideScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
+    val bottomPadding = if (state.currentTrack != null) 118.dp else 24.dp
     Row(modifier = Modifier.fillMaxSize()) {
         NavigationRail(
             modifier = Modifier
@@ -258,7 +267,7 @@ private fun WideScaffold(
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom),
                 )
-                .padding(start = 8.dp, end = 22.dp, top = 14.dp, bottom = 118.dp),
+                .padding(start = 8.dp, end = 22.dp, top = 14.dp, bottom = bottomPadding),
         ) {
             ScreenContent(state = state, controller = controller)
         }

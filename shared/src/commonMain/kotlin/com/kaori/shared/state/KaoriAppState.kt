@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +84,7 @@ data class KaoriUiState(
     val homeFeed: HomeFeed = HomeFeed(),
     val homeLoading: Boolean = false,
     val homeError: String? = null,
+    val homeErrorIsCredential: Boolean = false,
     val librarySection: LibrarySection = LibrarySection.Albums,
     val libraryAlbums: List<Album> = emptyList(),
     val libraryArtists: List<Artist> = emptyList(),
@@ -91,13 +93,16 @@ data class KaoriUiState(
     val loadedLibrarySections: Set<LibrarySection> = emptySet(),
     val loadingLibrarySections: Set<LibrarySection> = emptySet(),
     val libraryError: String? = null,
+    val libraryErrorIsCredential: Boolean = false,
     val albumDetailId: String? = null,
     val albumDetail: Album? = null,
     val albumDetailLoading: Boolean = false,
     val albumDetailError: String? = null,
+    val albumDetailErrorIsCredential: Boolean = false,
     val searchResult: SearchResult = SearchResult(),
     val searchLoading: Boolean = false,
     val searchError: String? = null,
+    val searchErrorIsCredential: Boolean = false,
 ) {
     val activeServer: ServerConfig?
         get() = servers.firstOrNull { it.id == activeServerId }
@@ -105,8 +110,8 @@ data class KaoriUiState(
     val hasActiveServer: Boolean
         get() = activeServerId != null && activeServer != null
 
-    val currentTrack: Track
-        get() = queue.getOrElse(currentTrackIndex) { KaoriDemoData.tracks.first() }
+    val currentTrack: Track?
+        get() = queue.getOrNull(currentTrackIndex)
 
     val libraryTracks: List<Track>
         get() = if (libraryFilter == "全部") {
@@ -167,6 +172,11 @@ class KaoriAppController(
         }
     }
 
+    fun close() {
+        cancelDataJobs()
+        scope.cancel()
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         _state.update { it.copy(appearance = it.appearance.copy(themeMode = mode)) }
         persistSettings()
@@ -207,22 +217,37 @@ class KaoriAppController(
                     searchResult = SearchResult(tracks = demoTracksForQuery(query)),
                     searchLoading = false,
                     searchError = null,
+                    searchErrorIsCredential = false,
                 )
             }
             return
         }
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            _state.update { it.copy(searchResult = SearchResult(), searchLoading = false, searchError = null) }
+            _state.update {
+                it.copy(
+                    searchResult = SearchResult(),
+                    searchLoading = false,
+                    searchError = null,
+                    searchErrorIsCredential = false,
+                )
+            }
             return
         }
-        _state.update { it.copy(searchLoading = true, searchError = null) }
+        _state.update { it.copy(searchLoading = true, searchError = null, searchErrorIsCredential = false) }
         searchJob = scope.launch {
             delay(350)
             try {
                 val result = client.search3(trimmed)
                 if (activeClient !== client || _state.value.searchQuery.trim() != trimmed) return@launch
-                _state.update { it.copy(searchResult = result, searchLoading = false, searchError = null) }
+                _state.update {
+                    it.copy(
+                        searchResult = result,
+                        searchLoading = false,
+                        searchError = null,
+                        searchErrorIsCredential = false,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -232,6 +257,7 @@ class KaoriAppController(
                             searchResult = SearchResult(),
                             searchLoading = false,
                             searchError = e.userMessage(),
+                            searchErrorIsCredential = e.isCredentialError(),
                         )
                     }
                 }
@@ -256,10 +282,17 @@ class KaoriAppController(
         homeJob?.cancel()
         val client = activeClient
         if (client == null) {
-            _state.update { it.copy(homeFeed = HomeFeed(), homeLoading = false, homeError = null) }
+            _state.update {
+                it.copy(
+                    homeFeed = HomeFeed(),
+                    homeLoading = false,
+                    homeError = null,
+                    homeErrorIsCredential = false,
+                )
+            }
             return
         }
-        _state.update { it.copy(homeLoading = true, homeError = null) }
+        _state.update { it.copy(homeLoading = true, homeError = null, homeErrorIsCredential = false) }
         homeJob = scope.launch {
             try {
                 val newest = client.getAlbumList2(AlbumListType.Newest, size = 12)
@@ -275,13 +308,20 @@ class KaoriAppController(
                         ),
                         homeLoading = false,
                         homeError = null,
+                        homeErrorIsCredential = false,
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (activeClient !== client) return@launch
-                _state.update { it.copy(homeLoading = false, homeError = e.userMessage()) }
+                _state.update {
+                    it.copy(
+                        homeLoading = false,
+                        homeError = e.userMessage(),
+                        homeErrorIsCredential = e.isCredentialError(),
+                    )
+                }
             }
         }
     }
@@ -295,12 +335,17 @@ class KaoriAppController(
                 albumDetail = cached,
                 albumDetailLoading = true,
                 albumDetailError = null,
+                albumDetailErrorIsCredential = false,
             )
         }
         val client = activeClient
         if (client == null) {
             _state.update {
-                it.copy(albumDetailLoading = false, albumDetailError = "尚未配置服务器，请先在设置中连接 Navidrome。")
+                it.copy(
+                    albumDetailLoading = false,
+                    albumDetailError = "尚未配置服务器，请先在设置中连接 Navidrome。",
+                    albumDetailErrorIsCredential = false,
+                )
             }
             return
         }
@@ -309,13 +354,24 @@ class KaoriAppController(
                 val album = client.getAlbum(albumId)
                 if (activeClient !== client || _state.value.albumDetailId != albumId) return@launch
                 _state.update {
-                    it.copy(albumDetail = album, albumDetailLoading = false, albumDetailError = null)
+                    it.copy(
+                        albumDetail = album,
+                        albumDetailLoading = false,
+                        albumDetailError = null,
+                        albumDetailErrorIsCredential = false,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (activeClient !== client || _state.value.albumDetailId != albumId) return@launch
-                _state.update { it.copy(albumDetailLoading = false, albumDetailError = e.userMessage()) }
+                _state.update {
+                    it.copy(
+                        albumDetailLoading = false,
+                        albumDetailError = e.userMessage(),
+                        albumDetailErrorIsCredential = e.isCredentialError(),
+                    )
+                }
             }
         }
     }
@@ -328,6 +384,7 @@ class KaoriAppController(
                 albumDetail = null,
                 albumDetailLoading = false,
                 albumDetailError = null,
+                albumDetailErrorIsCredential = false,
             )
         }
     }
@@ -336,7 +393,7 @@ class KaoriAppController(
         val client = activeClient ?: return
         if (album.id.isBlank()) return
         val target = !album.starred
-        _state.update { it.copy(albumDetailError = null) }
+        _state.update { it.copy(albumDetailError = null, albumDetailErrorIsCredential = false) }
         scope.launch {
             try {
                 if (target) {
@@ -350,7 +407,12 @@ class KaoriAppController(
                 throw e
             } catch (e: Exception) {
                 if (activeClient === client) {
-                    _state.update { it.copy(albumDetailError = e.userMessage()) }
+                    _state.update {
+                        it.copy(
+                            albumDetailError = e.userMessage(),
+                            albumDetailErrorIsCredential = e.isCredentialError(),
+                        )
+                    }
                 }
             }
         }
@@ -360,7 +422,7 @@ class KaoriAppController(
         val client = activeClient ?: return
         if (track.id.isBlank()) return
         val target = !track.starred
-        _state.update { it.copy(albumDetailError = null) }
+        _state.update { it.copy(albumDetailError = null, albumDetailErrorIsCredential = false) }
         scope.launch {
             try {
                 if (target) {
@@ -374,19 +436,23 @@ class KaoriAppController(
                 throw e
             } catch (e: Exception) {
                 if (activeClient === client) {
-                    _state.update { it.copy(albumDetailError = e.userMessage()) }
+                    _state.update {
+                        it.copy(
+                            albumDetailError = e.userMessage(),
+                            albumDetailErrorIsCredential = e.isCredentialError(),
+                        )
+                    }
                 }
             }
         }
     }
 
     fun saveServer(config: ServerConfig, activate: Boolean = true): Boolean {
-        val normalized = config.copy(
+        val normalized = config.sanitizedCredentials().copy(
             id = config.id.ifBlank { generateServerId() },
             name = config.name.trim(),
             baseUrl = config.normalizedBaseUrl,
             username = config.username.trim(),
-            apiKey = config.apiKey.trim(),
         )
         if (normalized.validationError() != null) return false
         val updated = _state.value.servers.toMutableList()
@@ -442,10 +508,9 @@ class KaoriAppController(
             return
         }
         testConnectionJob?.cancel()
-        val candidate = config.copy(
+        val candidate = config.sanitizedCredentials().copy(
             baseUrl = config.normalizedBaseUrl,
             username = config.username.trim(),
-            apiKey = config.apiKey.trim(),
         )
         _state.update { it.copy(connectionTest = ConnectionTestState.Testing) }
         testConnectionJob = scope.launch {
@@ -468,10 +533,12 @@ class KaoriAppController(
     }
 
     fun togglePlayback() {
+        if (_state.value.queue.isEmpty()) return
         _state.update { it.copy(isPlaying = !it.isPlaying) }
     }
 
     fun toggleQueue() {
+        if (_state.value.queue.isEmpty()) return
         _state.update { it.copy(queueOpen = !it.queueOpen) }
     }
 
@@ -480,29 +547,34 @@ class KaoriAppController(
     }
 
     fun playTrack(index: Int) {
-        val count = _state.value.queue.size.coerceAtLeast(1)
-        _state.update { it.copy(currentTrackIndex = index.mod(count), isPlaying = true) }
+        val queueSize = _state.value.queue.size
+        if (queueSize == 0) return
+        _state.update { it.copy(currentTrackIndex = index.mod(queueSize), isPlaying = true) }
     }
 
     fun playTrack(track: Track, context: List<Track> = listOf(track)) {
         val queue = if (context.any { it.id == track.id }) context else listOf(track)
+        if (queue.isEmpty()) return
         val index = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         _state.update { it.copy(queue = queue, currentTrackIndex = index, isPlaying = true) }
     }
 
     fun selectTrack(index: Int) {
-        val count = _state.value.queue.size.coerceAtLeast(1)
-        _state.update { it.copy(currentTrackIndex = index.mod(count)) }
+        val queueSize = _state.value.queue.size
+        if (queueSize == 0) return
+        _state.update { it.copy(currentTrackIndex = index.mod(queueSize)) }
     }
 
     fun nextTrack() {
-        val count = _state.value.queue.size.coerceAtLeast(1)
-        _state.update { it.copy(currentTrackIndex = (it.currentTrackIndex + 1).mod(count)) }
+        val queueSize = _state.value.queue.size
+        if (queueSize == 0) return
+        _state.update { it.copy(currentTrackIndex = (it.currentTrackIndex + 1).mod(queueSize)) }
     }
 
     fun previousTrack() {
-        val count = _state.value.queue.size.coerceAtLeast(1)
-        _state.update { it.copy(currentTrackIndex = (it.currentTrackIndex - 1 + count).mod(count)) }
+        val queueSize = _state.value.queue.size
+        if (queueSize == 0) return
+        _state.update { it.copy(currentTrackIndex = (it.currentTrackIndex - 1 + queueSize).mod(queueSize)) }
     }
 
     private fun ensureLibrarySectionLoaded(section: LibrarySection, force: Boolean = false) {
@@ -512,7 +584,13 @@ class KaoriAppController(
             return
         }
         libraryJobs[section]?.cancel()
-        _state.update { it.copy(loadingLibrarySections = it.loadingLibrarySections + section, libraryError = null) }
+        _state.update {
+            it.copy(
+                loadingLibrarySections = it.loadingLibrarySections + section,
+                libraryError = null,
+                libraryErrorIsCredential = false,
+            )
+        }
         libraryJobs[section] = scope.launch {
             try {
                 when (section) {
@@ -541,6 +619,7 @@ class KaoriAppController(
                     it.copy(
                         loadingLibrarySections = it.loadingLibrarySections - section,
                         libraryError = e.userMessage(),
+                        libraryErrorIsCredential = e.isCredentialError(),
                     )
                 }
             }
@@ -559,6 +638,7 @@ class KaoriAppController(
                 loadedLibrarySections = state.loadedLibrarySections + section,
                 loadingLibrarySections = state.loadingLibrarySections - section,
                 libraryError = null,
+                libraryErrorIsCredential = false,
             )
         }
     }
@@ -568,12 +648,26 @@ class KaoriAppController(
         val config = _state.value.servers.firstOrNull { it.id == serverId }
         activeClient = config?.let { clientFactory.create(it) }
         _state.update { state ->
+            val clearDemoQueue = config != null &&
+                state.queue.isNotEmpty() &&
+                state.queue.all { track -> KaoriDemoData.tracks.any { it.id == track.id } }
+            val queue = if (clearDemoQueue) emptyList() else state.queue
+            val currentTrackIndex = when {
+                queue.isEmpty() -> -1
+                state.currentTrackIndex !in queue.indices -> 0
+                else -> state.currentTrackIndex
+            }
             state.copy(
                 activeServerId = config?.id,
+                queue = queue,
+                currentTrackIndex = currentTrackIndex,
+                isPlaying = if (queue.isEmpty()) false else state.isPlaying,
+                queueOpen = if (clearDemoQueue || queue.isEmpty()) false else state.queueOpen,
                 connectionTest = ConnectionTestState.Idle,
                 homeFeed = HomeFeed(),
                 homeLoading = false,
                 homeError = null,
+                homeErrorIsCredential = false,
                 libraryAlbums = emptyList(),
                 libraryArtists = emptyList(),
                 libraryPlaylists = emptyList(),
@@ -581,13 +675,16 @@ class KaoriAppController(
                 loadedLibrarySections = emptySet(),
                 loadingLibrarySections = emptySet(),
                 libraryError = null,
+                libraryErrorIsCredential = false,
                 albumDetailId = null,
                 albumDetail = null,
                 albumDetailLoading = false,
                 albumDetailError = null,
+                albumDetailErrorIsCredential = false,
                 searchResult = SearchResult(),
                 searchLoading = false,
                 searchError = null,
+                searchErrorIsCredential = false,
             )
         }
         if (config != null && refresh) {
@@ -685,6 +782,8 @@ class KaoriAppController(
 
     private fun generateServerId(): String =
         "srv-${Random.nextLong().toString().replace("-", "")}"
+
+    private fun Throwable.isCredentialError(): Boolean = (this as? SubsonicException)?.isCredentialError == true
 
     private fun Throwable.userMessage(): String = when (this) {
         is SubsonicException -> message ?: "请求失败。"

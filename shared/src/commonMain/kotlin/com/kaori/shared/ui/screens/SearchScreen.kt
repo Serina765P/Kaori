@@ -60,10 +60,10 @@ fun SearchScreen(
     val query = state.searchQuery
     val trimmed = query.trim()
     val result = state.searchResult
-    val genres = if (state.libraryGenres.isNotEmpty()) {
-        state.libraryGenres.map { it.name }
-    } else {
-        KaoriDemoData.genres
+    val genres = when {
+        state.libraryGenres.isNotEmpty() -> state.libraryGenres.map { it.name }
+        state.hasActiveServer -> emptyList()
+        else -> KaoriDemoData.genres
     }
 
     Column(
@@ -110,7 +110,9 @@ fun SearchScreen(
             Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = query,
-                onValueChange = controller::setSearchQuery,
+                onValueChange = { raw ->
+                    controller.setSearchQuery(raw.filterNot { it == '\r' || it == '\n' })
+                },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
@@ -189,11 +191,16 @@ fun SearchScreen(
             }
 
             state.searchError != null -> {
+                val credentialError = state.searchErrorIsCredential
                 MessageCard(
-                    title = "搜索失败",
+                    title = if (credentialError) "凭据校验失败" else "搜索失败",
                     body = state.searchError,
-                    actionLabel = "重试",
-                    onAction = { controller.setSearchQuery(query) },
+                    actionLabel = if (credentialError) "前往设置" else "重试",
+                    onAction = if (credentialError) {
+                        { controller.selectTab(KaoriTab.Settings) }
+                    } else {
+                        { controller.setSearchQuery(query) }
+                    },
                     isError = true,
                 )
             }
@@ -218,7 +225,7 @@ fun SearchScreen(
                         result.tracks.forEach { track ->
                             TrackRow(
                                 track = track,
-                                active = state.currentTrack.id == track.id,
+                                active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
                                 onClick = { controller.playTrack(track, result.tracks) },
                             )

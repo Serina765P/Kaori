@@ -5,6 +5,7 @@ import com.kaori.shared.theme.generated.KaoriPaletteId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KaoriAppControllerTest {
@@ -54,18 +55,44 @@ class KaoriAppControllerTest {
         assertEquals(KaoriTab.Library, controller.state.value.selectedTab)
 
         controller.playTrack(2)
-        assertEquals("Low Tide", controller.state.value.currentTrack.title)
+        assertEquals("Low Tide", controller.state.value.currentTrack?.title)
         assertTrue(controller.state.value.isPlaying)
 
         controller.nextTrack()
-        assertEquals("Paper Moon", controller.state.value.currentTrack.title)
+        assertEquals("Paper Moon", controller.state.value.currentTrack?.title)
         controller.previousTrack()
         controller.previousTrack()
-        assertEquals("Glass Garden", controller.state.value.currentTrack.title)
+        assertEquals("Glass Garden", controller.state.value.currentTrack?.title)
 
         controller.toggleQueue()
         assertTrue(controller.state.value.queueOpen)
         controller.closeQueue()
         assertFalse(controller.state.value.queueOpen)
+    }
+
+    @Test
+    fun emptyQueueNavigationAndPlaybackAreNoOps() {
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(queue = emptyList(), currentTrackIndex = -1),
+        )
+        assertFalse(controller.state.value.isPlaying)
+
+        controller.togglePlayback()
+        assertFalse(controller.state.value.isPlaying)
+
+        controller.toggleQueue()
+        assertFalse(controller.state.value.queueOpen)
+
+        controller.playTrack(0)
+        controller.selectTrack(2)
+        controller.nextTrack()
+        controller.previousTrack()
+
+        val state = controller.state.value
+        assertEquals(-1, state.currentTrackIndex)
+        assertNull(state.currentTrack)
+        assertFalse(state.isPlaying)
+        assertFalse(state.queueOpen)
+        controller.close()
     }
 }

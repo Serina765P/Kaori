@@ -35,7 +35,7 @@ class OpenSubsonicClientTest {
         val request = server.requests.single()
         assertEquals("/rest/ping", request.url.encodedPath)
         assertEquals("1.16.1", request.url.parameters["v"])
-        assertEquals("NaviGlass", request.url.parameters["c"])
+        assertEquals("Kaori", request.url.parameters["c"])
         assertEquals("json", request.url.parameters["f"])
         assertEquals("demo", request.url.parameters["u"])
         assertEquals("c19b2d", request.url.parameters["s"])
@@ -64,9 +64,32 @@ class OpenSubsonicClientTest {
         assertTrue(coverUrl.contains("size=300"))
         assertTrue(coverUrl.contains("apiKey=nds_test_key"))
         assertTrue(coverUrl.contains("v=1.16.1"))
-        assertTrue(coverUrl.contains("c=NaviGlass"))
+        assertTrue(coverUrl.contains("c=Kaori"))
         assertTrue(coverUrl.contains("f=json"))
         assertNull(server.client.coverArtUrl("  "))
+    }
+
+    @Test
+    fun clientNameIsKaori() {
+        assertEquals("Kaori", OpenSubsonicClient.CLIENT_NAME)
+    }
+
+    @Test
+    fun coverArtUrlReusesStableSessionSaltAcrossCalls() = runTest {
+        var generated = 0
+        val server = RecordedClient(
+            auth = SubsonicAuth.Password("demo", "sesame"),
+            saltProvider = { "session-salt-${generated++}" },
+        ) { _ ->
+            HttpStatusCode.OK to envelope()
+        }
+
+        val first = assertNotNull(server.client.coverArtUrl("cover-1", 300))
+        val second = assertNotNull(server.client.coverArtUrl("cover-1", 300))
+
+        assertEquals(first, second)
+        assertTrue(first.contains("s=session-salt-0"))
+        assertEquals(1, generated)
     }
 
     @Test
@@ -400,7 +423,7 @@ class OpenSubsonicClientTest {
         assertEquals("/rest/getOpenSubsonicExtensions", probe.url.encodedPath)
         assertEquals("/rest/ping", ping.url.encodedPath)
         assertEquals("1.16.1", probe.url.parameters["v"])
-        assertEquals("NaviGlass", probe.url.parameters["c"])
+        assertEquals("Kaori", probe.url.parameters["c"])
         assertEquals("json", probe.url.parameters["f"])
         assertNull(probe.url.parameters["apiKey"])
         assertNull(probe.url.parameters["u"])
@@ -445,6 +468,7 @@ class OpenSubsonicClientTest {
 private class RecordedClient(
     auth: SubsonicAuth = SubsonicAuth.Password("demo", "secret"),
     salt: String = "test-salt",
+    saltProvider: (() -> String)? = null,
     private val handler: (HttpRequestData) -> Pair<HttpStatusCode, String>,
 ) {
     val requests = mutableListOf<HttpRequestData>()
@@ -463,7 +487,7 @@ private class RecordedClient(
         baseUrl = "http://localhost:4533",
         auth = auth,
         httpClient = HttpClient(engine),
-        saltProvider = { salt },
+        saltProvider = saltProvider ?: { salt },
     )
 }
 

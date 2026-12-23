@@ -32,6 +32,7 @@ import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.formatTotalDuration
 import com.kaori.shared.core.model.qualityBadges
 import com.kaori.shared.state.KaoriAppController
+import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.components.AccentChip
@@ -102,13 +103,29 @@ fun AlbumDetailScreen(
         }
 
         if (error != null) {
+            val credentialError = state.albumDetailErrorIsCredential
             MessageCard(
-                title = if (album == null) "无法打开专辑" else "操作失败",
+                title = when {
+                    credentialError -> "凭据校验失败"
+                    album == null -> "无法打开专辑"
+                    else -> "操作失败"
+                },
                 body = error,
-                actionLabel = if (album == null) "重试" else "重新载入",
-                onAction = {
-                    val albumId = state.albumDetailId
-                    if (albumId != null) controller.openAlbum(albumId)
+                actionLabel = when {
+                    credentialError -> "前往设置"
+                    album == null -> "重试"
+                    else -> "重新载入"
+                },
+                onAction = if (credentialError) {
+                    {
+                        controller.closeAlbum()
+                        controller.selectTab(KaoriTab.Settings)
+                    }
+                } else {
+                    {
+                        val albumId = state.albumDetailId
+                        if (albumId != null) controller.openAlbum(albumId)
+                    }
                 },
                 isError = true,
             )
@@ -148,7 +165,7 @@ fun AlbumDetailScreen(
                             val indexLabel = if (multiDisc) "$disc-$number" else number.toString()
                             TrackRow(
                                 track = track,
-                                active = state.currentTrack.id == track.id,
+                                active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
                                 showArtwork = false,
                                 indexLabel = indexLabel,

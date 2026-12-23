@@ -111,11 +111,16 @@ fun LibraryScreen(
         val error = state.libraryError
 
         if (error != null) {
+            val credentialError = state.libraryErrorIsCredential
             MessageCard(
-                title = "加载${section.label}失败",
+                title = if (credentialError) "凭据校验失败" else "加载${section.label}失败",
                 body = error,
-                actionLabel = "重试",
-                onAction = { controller.refreshLibrarySection(section) },
+                actionLabel = if (credentialError) "前往设置" else "重试",
+                onAction = if (credentialError) {
+                    { controller.selectTab(KaoriTab.Settings) }
+                } else {
+                    { controller.refreshLibrarySection(section) }
+                },
                 isError = true,
             )
         }

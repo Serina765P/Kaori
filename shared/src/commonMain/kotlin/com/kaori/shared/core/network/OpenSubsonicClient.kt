@@ -58,6 +58,7 @@ class OpenSubsonicClient(
     private val saltProvider: () -> String = { SubsonicAuth.generateSalt() },
 ) {
     private val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
+    private val coverArtSalt: String by lazy { saltProvider() }
 
     suspend fun getOpenSubsonicExtensions(): List<OpenSubsonicExtensionDto> =
         execute("getOpenSubsonicExtensions", authenticated = false).openSubsonicExtensions
@@ -233,7 +234,7 @@ class OpenSubsonicClient(
             add("id" to id)
             size?.let { add("size" to it.coerceAtLeast(1).toString()) }
         }
-        return buildUrl("getCoverArt", params, authenticated = true)
+        return buildUrl("getCoverArt", params, authenticated = true, overrideSaltProvider = { coverArtSalt })
     }
 
     private val coverUrlBuilder: CoverUrlBuilder = { id, size -> coverArtUrl(id, size) }
@@ -257,10 +258,11 @@ class OpenSubsonicClient(
         endpoint: String,
         extraParameters: List<Pair<String, String>> = emptyList(),
         authenticated: Boolean = true,
+        overrideSaltProvider: (() -> String)? = null,
     ): String {
         val builder = URLBuilder("$normalizedBaseUrl/rest/$endpoint")
         if (authenticated) {
-            SubsonicAuth.queryParameters(auth, saltProvider).forEach { (key, value) ->
+            SubsonicAuth.queryParameters(auth, overrideSaltProvider ?: saltProvider).forEach { (key, value) ->
                 builder.parameters.append(key, value)
             }
         }
@@ -318,7 +320,7 @@ class OpenSubsonicClient(
 
     companion object {
         const val API_VERSION = "1.16.1"
-        const val CLIENT_NAME = "NaviGlass"
+        const val CLIENT_NAME = "Kaori"
     }
 }
 
