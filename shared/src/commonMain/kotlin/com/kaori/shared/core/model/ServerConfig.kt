@@ -37,20 +37,20 @@ data class ServerConfig(
 
     fun validationError(): String? {
         val url = normalizedBaseUrl
-        if (url.isBlank()) return "请填写服务器地址"
+        if (url.isBlank()) return "请输入服务器地址"
         val lower = url.lowercase()
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            return "服务器地址需以 http:// 或 https:// 开头"
+            return "地址需以 http:// 或 https:// 开头"
         }
-        if (url.any { it.isWhitespace() }) return "服务器地址不能包含空格"
+        if (url.any { it.isWhitespace() }) return "地址不能含空格"
         val sanitized = sanitizedCredentials()
         return when (authMode) {
             AuthMode.Password -> when {
-                username.isBlank() -> "请填写用户名"
-                sanitized.password.isEmpty() -> "请填写密码"
+                username.isBlank() -> "请输入用户名"
+                sanitized.password.isEmpty() -> "请输入密码"
                 else -> null
             }
-            AuthMode.ApiKey -> if (sanitized.apiKey.isBlank()) "请填写 API Key" else null
+            AuthMode.ApiKey -> if (sanitized.apiKey.isBlank()) "请输入 API Key" else null
         }
     }
 

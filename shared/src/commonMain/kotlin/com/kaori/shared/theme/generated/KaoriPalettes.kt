@@ -6,18 +6,18 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 
 enum class KaoriPaletteId(val displayName: String, val localizedName: String) {
-    Periwinkle("Periwinkle", "蓝紫"),
+    Periwinkle("Periwinkle", "长春花"),
     Iris("Iris", "鸢尾"),
-    Sky("Sky", "天蓝"),
-    Lagoon("Lagoon", "湖蓝"),
-    Seafoam("Seafoam", "薄荷"),
-    Mint("Mint", "青苹"),
+    Sky("Sky", "晴空"),
+    Lagoon("Lagoon", "浅湾"),
+    Seafoam("Seafoam", "海沫"),
+    Mint("Mint", "薄荷"),
     Matcha("Matcha", "抹茶"),
-    Sand("Sand", "沙金"),
-    Apricot("Apricot", "蜜杏"),
+    Sand("Sand", "暖沙"),
+    Apricot("Apricot", "杏黄"),
     Coral("Coral", "珊瑚"),
     Sakura("Sakura", "樱粉"),
-    Orchid("Orchid", "藕荷"),
+    Orchid("Orchid", "兰紫"),
     Lilac("Lilac", "丁香"),
 }
 

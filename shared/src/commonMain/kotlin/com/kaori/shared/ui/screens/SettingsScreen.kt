@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -132,8 +131,8 @@ fun SettingsScreen(
     val dynamicAvailable = remember { isDynamicColorAvailable() }
     val glassAvailable = rememberLiquidGlassAvailable()
     val form = remember { ServerFormState() }
-    val topBarState = rememberTopAppBarState()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(topBarState)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val topBarState = scrollBehavior.state
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -180,6 +179,12 @@ fun SettingsScreen(
                             controller = controller,
                             resolved = resolved,
                             dynamicAvailable = dynamicAvailable,
+                        )
+                    }
+                    item(key = "glass") {
+                        GlassSettingsSection(
+                            state = state,
+                            controller = controller,
                             glassAvailable = glassAvailable,
                         )
                     }
@@ -238,7 +243,7 @@ private fun ServerSettingsSection(
     val scheme = MaterialTheme.colorScheme
     val addIndex = state.servers.size
 
-    SegmentedGroup(title = "Navidrome 服务器") {
+    SegmentedGroup(title = "服务器") {
         state.servers.forEachIndexed { index, config ->
             val active = config.id == state.activeServerId
             SegmentedCardItem(
@@ -306,12 +311,9 @@ private fun AppearanceSettingsSection(
     controller: KaoriAppController,
     resolved: ResolvedThemeInfo,
     dynamicAvailable: Boolean,
-    glassAvailable: Boolean,
 ) {
     val scheme = MaterialTheme.colorScheme
     val appearance = state.appearance
-    val glassBottomActive = appearance.glassBottomBarEnabled && glassAvailable
-    val glassPanelsActive = appearance.glassPanelsEnabled && glassAvailable
 
     SegmentedGroup(title = "外观") {
         SegmentedRowContainer(
@@ -395,7 +397,7 @@ private fun AppearanceSettingsSection(
 
         SegmentedSwitchItem(
             title = "动态取色",
-            subtitle = if (dynamicAvailable) "Android 12+ 从壁纸提取配色" else "当前平台不支持",
+            subtitle = if (dynamicAvailable) "Android 12+ 跟随壁纸取色" else "当前平台不支持",
             checked = appearance.dynamicColorEnabled && dynamicAvailable,
             enabled = dynamicAvailable,
             onCheckedChange = controller::setDynamicColorEnabled,
@@ -403,26 +405,40 @@ private fun AppearanceSettingsSection(
             isBottom = false,
         )
         SegmentedSwitchItem(
-            title = "AMOLED 纯黑",
-            subtitle = "深色模式下使用纯黑背景",
+            title = "纯黑背景",
+            subtitle = "深色模式下使用纯黑",
             checked = appearance.amoledPureBlack,
             enabled = true,
             onCheckedChange = controller::setAmoledPureBlack,
             isTop = false,
-            isBottom = false,
+            isBottom = true,
         )
+    }
+}
+
+@Composable
+private fun GlassSettingsSection(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+    glassAvailable: Boolean,
+) {
+    val appearance = state.appearance
+    val glassBottomActive = appearance.glassBottomBarEnabled && glassAvailable
+    val glassPanelsActive = appearance.glassPanelsEnabled && glassAvailable
+
+    SegmentedGroup(title = "液态玻璃") {
         SegmentedSwitchItem(
-            title = "液态玻璃底栏",
-            subtitle = "窄屏悬浮导航栏启用折射与拖拽效果",
+            title = "玻璃底栏",
+            subtitle = "底部导航启用玻璃效果",
             checked = glassBottomActive,
             enabled = glassAvailable,
             onCheckedChange = controller::setGlassBottomBarEnabled,
-            isTop = false,
+            isTop = true,
             isBottom = false,
         )
         SegmentedSwitchItem(
-            title = "液态玻璃面板",
-            subtitle = "播放条与队列面板启用折射效果",
+            title = "玻璃面板",
+            subtitle = "播放条与队列启用玻璃效果",
             checked = glassPanelsActive,
             enabled = glassAvailable,
             onCheckedChange = controller::setGlassPanelsEnabled,
@@ -533,12 +549,6 @@ private fun ServerFormCard(
             if (form.apiKey != form.apiKey.trim()) {
                 CredentialWhitespaceHint(modifier = Modifier.padding(top = 6.dp))
             }
-            Text(
-                text = "仅保存在本机，不会写入日志。",
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -569,7 +579,7 @@ private fun ServerFormCard(
                             form.reset()
                             controller.clearConnectionTest()
                         } else {
-                            form.formError = "保存失败，请检查输入。"
+                            form.formError = "请求失败"
                         }
                     }
                 },
@@ -622,28 +632,16 @@ private fun ConnectionTestStatus(state: ConnectionTestState) {
         }
         is ConnectionTestState.Success -> {
             val info = state.info
-            Column {
-                Text(
-                    text = "连接成功：${info.serverType.ifBlank { "OpenSubsonic" }} ${info.serverVersion}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.primary,
-                )
-                Text(
-                    text = buildString {
-                        append("协议 ${info.apiVersion} · ")
-                        append(if (info.openSubsonic) "OpenSubsonic 已启用" else "标准 Subsonic")
-                        if (info.extensions.isNotEmpty()) append(" · ${info.extensions.size} 项扩展")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
+            Text(
+                text = "已连接 · ${info.serverVersion}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary,
+            )
         }
         is ConnectionTestState.Failure -> {
             Text(
-                text = "连接失败：${state.message}",
+                text = state.message,
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.error,
             )
@@ -822,7 +820,7 @@ private fun SecretTextField(
 @Composable
 private fun CredentialWhitespaceHint(modifier: Modifier = Modifier) {
     Text(
-        text = "检测到首尾空白，请确认是否误输入；可点击显隐检查。",
+        text = "检测到首尾空格",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.tertiary,
         modifier = modifier,

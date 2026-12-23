@@ -10,14 +10,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,68 +45,233 @@ import com.kaori.shared.ui.components.Badge
 import com.kaori.shared.ui.components.KaoriCard
 import com.kaori.shared.ui.components.KaoriSegmentedControl
 import com.kaori.shared.ui.components.LoadingCard
+import com.kaori.shared.ui.components.MainCollapsingTopBar
+import com.kaori.shared.ui.components.MainTopBarExpandedHeight
 import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
+import com.kaori.shared.ui.components.collapsingTopBarOffset
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val section = state.librarySection
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val topBarState = scrollBehavior.state
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "曲库",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Badge(text = if (state.hasActiveServer) "已连接" else "未连接")
-            }
-            Text(
-                text = if (state.hasActiveServer) {
-                    "通过 ID3 标签浏览 ${state.activeServer?.displayName ?: "Navidrome"} 的专辑、艺人、歌单与流派。"
-                } else {
-                    "连接 Navidrome 后，这里会按专辑、艺人、歌单与流派展示你的曲库。"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val gridColumns = if (maxWidth >= 640.dp) GridCells.Fixed(4) else GridCells.Fixed(2)
 
         if (!state.hasActiveServer) {
-            MessageCard(
-                title = "尚未配置服务器",
-                body = "先添加一台 Navidrome 服务器，曲库会通过 getAlbumList2、getArtists 等 ID3 接口加载。",
-                actionLabel = "前往设置",
-                onAction = { controller.selectTab(KaoriTab.Settings) },
-            )
-            Spacer(Modifier.height(4.dp))
-            return@Column
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .collapsingTopBarOffset { topBarState.heightOffset }
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = MainTopBarExpandedHeight,
+                    bottom = 24.dp,
+                ),
+            ) {
+                item(key = "unconnected") {
+                    MessageCard(
+                        title = "未连接服务器",
+                        body = "",
+                        actionLabel = "去设置",
+                        onAction = { controller.selectTab(KaoriTab.Settings) },
+                    )
+                }
+            }
+        } else if (section == LibrarySection.Playlists) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .collapsingTopBarOffset { topBarState.heightOffset }
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = MainTopBarExpandedHeight,
+                    bottom = 24.dp,
+                ),
+            ) {
+                item(key = "header") {
+                    LibraryHeader(
+                        state = state,
+                        controller = controller,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                val loading = section in state.loadingLibrarySections
+                val error = state.libraryError
+                val empty = state.libraryPlaylists.isEmpty()
+                when {
+                    loading && empty -> {
+                        item(key = "loading") { LoadingCard("正在载入…") }
+                    }
+                    else -> {
+                        if (error != null) {
+                            item(key = "error") {
+                                LibraryErrorCard(
+                                    state = state,
+                                    section = section,
+                                    controller = controller,
+                                )
+                            }
+                        }
+                        if (empty) {
+                            if (error == null) {
+                                item(key = "empty") {
+                                    MessageCard(title = emptyTitle(section), body = "")
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = state.libraryPlaylists,
+                                key = { index, playlist -> "${playlist.id}-$index" },
+                            ) { index, playlist ->
+                                PlaylistRow(
+                                    playlist = playlist,
+                                    showDivider = index < state.libraryPlaylists.lastIndex,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = gridColumns,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .collapsingTopBarOffset { topBarState.heightOffset }
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = MainTopBarExpandedHeight,
+                    bottom = 24.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(
+                    key = "header",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    LibraryHeader(state = state, controller = controller)
+                }
+                val loading = section in state.loadingLibrarySections
+                val error = state.libraryError
+                val empty = when (section) {
+                    LibrarySection.Albums -> state.libraryAlbums.isEmpty()
+                    LibrarySection.Artists -> state.libraryArtists.isEmpty()
+                    LibrarySection.Genres -> state.libraryGenres.isEmpty()
+                    LibrarySection.Playlists -> state.libraryPlaylists.isEmpty()
+                }
+                when {
+                    loading && empty -> {
+                        item(
+                            key = "loading",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            LoadingCard("正在载入…")
+                        }
+                    }
+                    else -> {
+                        if (error != null) {
+                            item(
+                                key = "error",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                LibraryErrorCard(
+                                    state = state,
+                                    section = section,
+                                    controller = controller,
+                                )
+                            }
+                        }
+                        if (empty) {
+                            if (error == null) {
+                                item(
+                                    key = "empty",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    MessageCard(title = emptyTitle(section), body = "")
+                                }
+                            }
+                        } else {
+                            when (section) {
+                                LibrarySection.Albums -> {
+                                    gridItems(
+                                        items = state.libraryAlbums,
+                                        key = { it.id },
+                                    ) { album ->
+                                        AlbumCard(
+                                            album = album,
+                                            onClick = { controller.openAlbum(album.id) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                                LibrarySection.Artists -> {
+                                    gridItems(
+                                        items = state.libraryArtists,
+                                        key = { it.id },
+                                    ) { artist ->
+                                        ArtistCard(artist = artist)
+                                    }
+                                }
+                                LibrarySection.Genres -> {
+                                    gridItems(
+                                        items = state.libraryGenres,
+                                        key = { it.name },
+                                    ) { genre ->
+                                        GenreCard(genre = genre)
+                                    }
+                                }
+                                LibrarySection.Playlists -> Unit
+                            }
+                        }
+                    }
+                }
+            }
         }
 
+        MainCollapsingTopBar(
+            title = "曲库",
+            state = topBarState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopStart),
+        )
+    }
+}
+
+@Composable
+private fun LibraryHeader(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+    modifier: Modifier = Modifier,
+) {
+    val section = state.librarySection
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         KaoriSegmentedControl(
             options = LibrarySection.entries,
             selected = section,
             label = { it.label },
             onSelect = controller::selectLibrarySection,
         )
-
         SectionHeader(
             title = section.label,
-            subtitle = sectionSubtitle(state, section),
+            subtitle = libraryCountLabel(state, section),
             trailing = {
                 AccentChip(
                     label = "刷新",
@@ -106,189 +280,128 @@ fun LibraryScreen(
                 )
             },
         )
-
-        val loading = section in state.loadingLibrarySections
-        val error = state.libraryError
-
-        if (error != null) {
-            val credentialError = state.libraryErrorIsCredential
-            MessageCard(
-                title = if (credentialError) "凭据校验失败" else "加载${section.label}失败",
-                body = error,
-                actionLabel = if (credentialError) "前往设置" else "重试",
-                onAction = if (credentialError) {
-                    { controller.selectTab(KaoriTab.Settings) }
-                } else {
-                    { controller.refreshLibrarySection(section) }
-                },
-                isError = true,
-            )
-        }
-
-        when (section) {
-            LibrarySection.Albums -> {
-                if (loading && state.libraryAlbums.isEmpty()) {
-                    LoadingCard("正在加载专辑列表…")
-                } else if (state.libraryAlbums.isEmpty()) {
-                    MessageCard("暂无专辑", "服务器没有返回任何专辑。")
-                } else {
-                    AlbumGrid(
-                        albums = state.libraryAlbums,
-                        onAlbumClick = { controller.openAlbum(it.id) },
-                    )
-                }
-            }
-            LibrarySection.Artists -> {
-                if (loading && state.libraryArtists.isEmpty()) {
-                    LoadingCard("正在加载艺术家列表…")
-                } else if (state.libraryArtists.isEmpty()) {
-                    MessageCard("暂无艺术家", "服务器没有返回任何 ID3 艺术家。")
-                } else {
-                    ArtistGrid(artists = state.libraryArtists)
-                }
-            }
-            LibrarySection.Playlists -> {
-                if (loading && state.libraryPlaylists.isEmpty()) {
-                    LoadingCard("正在加载歌单列表…")
-                } else if (state.libraryPlaylists.isEmpty()) {
-                    MessageCard("暂无歌单", "当前账号下还没有可用歌单。")
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.libraryPlaylists.forEach { playlist ->
-                            PlaylistCard(playlist = playlist)
-                        }
-                    }
-                }
-            }
-            LibrarySection.Genres -> {
-                if (loading && state.libraryGenres.isEmpty()) {
-                    LoadingCard("正在加载流派列表…")
-                } else if (state.libraryGenres.isEmpty()) {
-                    MessageCard("暂无流派", "服务器没有返回任何流派信息。")
-                } else {
-                    GenreGrid(genres = state.libraryGenres)
-                }
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-    }
-}
-
-private fun sectionSubtitle(state: KaoriUiState, section: LibrarySection): String = when (section) {
-    LibrarySection.Albums -> "共 ${state.libraryAlbums.size} 张专辑 · getAlbumList2(alphabeticalByName)"
-    LibrarySection.Artists -> "共 ${state.libraryArtists.size} 位艺术家 · getArtists"
-    LibrarySection.Playlists -> "共 ${state.libraryPlaylists.size} 个歌单 · getPlaylists"
-    LibrarySection.Genres -> "共 ${state.libraryGenres.size} 个流派 · getGenres"
-}
-
-@Composable
-private fun AlbumGrid(
-    albums: List<Album>,
-    onAlbumClick: (Album) -> Unit,
-) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 680.dp) 4 else 2
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            albums.chunked(columns).forEach { rowAlbums ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    rowAlbums.forEach { album ->
-                        AlbumCard(
-                            album = album,
-                            onClick = { onAlbumClick(album) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    repeat(columns - rowAlbums.size) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
-private fun ArtistGrid(
-    artists: List<Artist>,
+private fun LibraryErrorCard(
+    state: KaoriUiState,
+    section: LibrarySection,
+    controller: KaoriAppController,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 680.dp) 4 else 2
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            artists.chunked(columns).forEach { rowArtists ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    rowArtists.forEach { artist ->
-                        KaoriCard(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(14.dp),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                ArtworkCover(
-                                    artworkUrl = artist.artworkUrl,
-                                    contentDescription = "${artist.name} 头像",
-                                    size = 76.dp,
-                                    cornerRadius = 38.dp,
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = artist.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${artist.albumCount} 张专辑",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                    repeat(columns - rowArtists.size) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
+    val credentialError = state.libraryErrorIsCredential
+    MessageCard(
+        title = if (credentialError) "账号验证失败" else "加载失败",
+        body = state.libraryError.orEmpty(),
+        actionLabel = if (credentialError) "去设置" else "重试",
+        onAction = if (credentialError) {
+            { controller.selectTab(KaoriTab.Settings) }
+        } else {
+            { controller.refreshLibrarySection(section) }
+        },
+        isError = true,
+    )
+}
+
+private fun libraryCountLabel(state: KaoriUiState, section: LibrarySection): String = when (section) {
+    LibrarySection.Albums -> "共 ${state.libraryAlbums.size} 张专辑"
+    LibrarySection.Artists -> "共 ${state.libraryArtists.size} 位艺人"
+    LibrarySection.Playlists -> "共 ${state.libraryPlaylists.size} 个歌单"
+    LibrarySection.Genres -> "共 ${state.libraryGenres.size} 个流派"
+}
+
+private fun emptyTitle(section: LibrarySection): String = when (section) {
+    LibrarySection.Albums -> "暂无专辑"
+    LibrarySection.Artists -> "暂无艺人"
+    LibrarySection.Playlists -> "暂无歌单"
+    LibrarySection.Genres -> "暂无流派"
 }
 
 @Composable
-private fun PlaylistCard(
-    playlist: Playlist,
-) {
+private fun ArtistCard(artist: Artist) {
     val scheme = MaterialTheme.colorScheme
     KaoriCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ArtworkCover(
+                artworkUrl = artist.artworkUrl,
+                contentDescription = "${artist.name} 头像",
+                size = 76.dp,
+                cornerRadius = 38.dp,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = artist.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${artist.albumCount} 张专辑",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GenreCard(genre: Genre) {
+    val scheme = MaterialTheme.colorScheme
+    KaoriCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Text(
+            text = genre.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "${genre.songCount} 首 · ${genre.albumCount} 张专辑",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlaylistRow(
+    playlist: Playlist,
+    showDivider: Boolean,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             ArtworkCover(
                 artworkUrl = playlist.artworkUrl,
                 contentDescription = "${playlist.name} 封面",
-                size = 64.dp,
-                cornerRadius = 18.dp,
+                size = 52.dp,
+                cornerRadius = 12.dp,
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = playlist.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
                         maxLines = 1,
@@ -301,8 +414,8 @@ private fun PlaylistCard(
                     }
                 }
                 val meta = listOfNotNull(
-                    playlist.owner,
-                    playlist.comment,
+                    playlist.owner?.takeIf { it.isNotBlank() },
+                    playlist.comment?.takeIf { it.isNotBlank() },
                 ).joinToString(" · ")
                 if (meta.isNotBlank()) {
                     Text(
@@ -311,60 +424,18 @@ private fun PlaylistCard(
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
                 Text(
                     text = "${playlist.songCount} 首 · ${playlist.durationLabel}",
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun GenreGrid(
-    genres: List<Genre>,
-) {
-    val scheme = MaterialTheme.colorScheme
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 680.dp) 4 else 2
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            genres.chunked(columns).forEach { rowGenres ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    rowGenres.forEach { genre ->
-                        KaoriCard(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(14.dp),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-                        ) {
-                            Text(
-                                text = genre.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${genre.songCount} 首 · ${genre.albumCount} 张专辑",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
-                    repeat(columns - rowGenres.size) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+        if (showDivider) {
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.35f))
         }
     }
 }

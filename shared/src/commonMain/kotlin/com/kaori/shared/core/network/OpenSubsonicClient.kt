@@ -96,9 +96,9 @@ class OpenSubsonicClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: SubsonicException) {
-            ConnectionTestResult.Failure(e.message ?: "连接失败", e.apiCode)
+            ConnectionTestResult.Failure(e.message ?: "无法连接服务器", e.apiCode)
         } catch (e: Exception) {
-            ConnectionTestResult.Failure(e.message ?: "连接失败")
+            ConnectionTestResult.Failure(e.message ?: "无法连接服务器")
         }
     }
 
@@ -129,13 +129,13 @@ class OpenSubsonicClient(
 
     suspend fun getArtist(id: String): Artist {
         val payload = execute("getArtist", listOf("id" to id))
-        val artist = payload.artist ?: throw SubsonicProtocolException("服务器未返回艺术家信息。")
+        val artist = payload.artist ?: throw SubsonicProtocolException()
         return artist.toDomain(coverUrlBuilder)
     }
 
     suspend fun getAlbum(id: String): Album {
         val payload = execute("getAlbum", listOf("id" to id))
-        val album = payload.album ?: throw SubsonicProtocolException("服务器未返回专辑信息。")
+        val album = payload.album ?: throw SubsonicProtocolException()
         return album.toDomain(coverUrlBuilder)
     }
 
@@ -151,7 +151,7 @@ class OpenSubsonicClient(
 
     suspend fun getPlaylist(id: String): Playlist {
         val payload = execute("getPlaylist", listOf("id" to id))
-        val playlist = payload.playlist ?: throw SubsonicProtocolException("服务器未返回歌单信息。")
+        val playlist = payload.playlist ?: throw SubsonicProtocolException()
         return playlist.toDomain(coverUrlBuilder)
     }
 

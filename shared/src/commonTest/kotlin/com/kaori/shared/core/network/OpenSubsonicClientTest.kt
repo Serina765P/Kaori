@@ -349,8 +349,8 @@ class OpenSubsonicClientTest {
     @Test
     fun credentialErrorsAreNotRetriedAndExposeFriendlyMessages() = runTest {
         val cases = listOf(
-            Triple(40, "用户名或密码错误", null),
-            Triple(44, "API Key 无效", "https://example.org/users/apiKey"),
+            Triple(40, "用户名或密码错误（40）", null),
+            Triple(44, "API Key 无效或已过期（44）", "https://example.org/users/apiKey"),
         )
         cases.forEach { (code, expected, helpUrl) ->
             val helpUrlField = helpUrl?.let { ""","helpUrl":"$it"""" } ?: ""
@@ -364,7 +364,7 @@ class OpenSubsonicClientTest {
             val error = assertFailsWith<SubsonicApiException> { server.client.ping() }
 
             assertEquals(code, error.code)
-            assertTrue(assertNotNull(error.message).contains(expected), error.message)
+            assertEquals(expected, error.message)
             assertTrue(error.isCredentialError)
             assertFalse(error.isAutoRetryAllowed)
             assertEquals(helpUrl, error.helpUrl)
@@ -385,7 +385,7 @@ class OpenSubsonicClientTest {
         val error = assertFailsWith<SubsonicApiException> { server.client.getAlbum("al-404") }
 
         assertEquals(70, error.code)
-        assertTrue(assertNotNull(error.message).contains("未找到"))
+        assertEquals("未找到内容（70）", error.message)
         assertFalse(error.isCredentialError)
         assertTrue(error.isAutoRetryAllowed)
         assertEquals(1, server.requests.size)

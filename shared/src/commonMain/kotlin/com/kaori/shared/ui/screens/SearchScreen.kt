@@ -3,7 +3,6 @@ package com.kaori.shared.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,26 +16,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.state.KaoriAppController
-import com.kaori.shared.state.KaoriDemoData
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppSurfaces
@@ -45,215 +48,263 @@ import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.KaoriCard
 import com.kaori.shared.ui.components.LoadingCard
+import com.kaori.shared.ui.components.MainCollapsingTopBar
+import com.kaori.shared.ui.components.MainTopBarExpandedHeight
 import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.TrackRow
+import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @Suppress("DEPRECATION")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val query = state.searchQuery
     val trimmed = query.trim()
     val result = state.searchResult
-    val genres = when {
-        state.libraryGenres.isNotEmpty() -> state.libraryGenres.map { it.name }
-        state.hasActiveServer -> emptyList()
-        else -> KaoriDemoData.genres
-    }
+    val genres = if (state.hasActiveServer) state.libraryGenres.map { it.name } else emptyList()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val topBarState = scrollBehavior.state
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Column {
-            Text(
-                text = "搜索",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface,
-            )
-            Text(
-                text = "通过 search3 在 Navidrome 中检索歌曲、专辑与艺术家。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-
-        Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(AppSurfaces.insetContainerColor)
-                .border(
-                    width = 1.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(22.dp),
-                )
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .collapsingTopBarOffset { topBarState.heightOffset }
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = MainTopBarExpandedHeight,
+                bottom = 24.dp,
+            ),
         ) {
-            Icon(
-                imageVector = KaoriIcons.Search,
-                contentDescription = null,
-                tint = if (trimmed.isEmpty()) scheme.onSurfaceVariant else scheme.primary,
-                modifier = Modifier.size(21.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = { raw ->
-                    controller.setSearchQuery(raw.filterNot { it == '\r' || it == '\n' })
-                },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-                cursorBrush = SolidColor(scheme.primary),
-                decorationBox = { innerTextField ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "搜索歌曲、艺人或专辑",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = scheme.onSurfaceVariant,
+            item(key = "searchField") {
+                SearchField(
+                    query = query,
+                    onQueryChange = controller::setSearchQuery,
+                    onClear = { controller.setSearchQuery("") },
+                )
+            }
+
+            if (state.hasActiveServer && trimmed.isEmpty() && genres.isNotEmpty()) {
+                item(key = "genres") {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(genres) { genre ->
+                            AccentChip(
+                                label = genre,
+                                selected = trimmed.equals(genre, ignoreCase = true),
+                                onClick = { controller.setSearchQuery(genre) },
                             )
                         }
-                        innerTextField()
                     }
-                },
-            )
-            if (query.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable { controller.setSearchQuery("") },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = KaoriIcons.Close,
-                        contentDescription = "清空搜索",
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
             }
-        }
 
-        if (genres.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                genres.forEach { genre ->
-                    AccentChip(
-                        label = genre,
-                        selected = trimmed.equals(genre, ignoreCase = true),
-                        onClick = { controller.setSearchQuery(genre) },
-                    )
+            when {
+                !state.hasActiveServer -> {
+                    item(key = "unconnected") {
+                        Box(modifier = Modifier.padding(top = 16.dp)) {
+                            MessageCard(
+                                title = "未连接服务器",
+                                body = "",
+                                actionLabel = "去设置",
+                                onAction = { controller.selectTab(KaoriTab.Settings) },
+                            )
+                        }
+                    }
                 }
-            }
-        }
 
-        when {
-            !state.hasActiveServer -> {
-                MessageCard(
-                    title = "连接服务器后开始搜索",
-                    body = "搜索依赖 OpenSubsonic 的 search3 接口，请先在设置中配置并启用一台服务器。",
-                    actionLabel = "前往设置",
-                    onAction = { controller.selectTab(KaoriTab.Settings) },
-                )
-            }
+                trimmed.isEmpty() -> Unit
 
-            trimmed.isEmpty() -> {
-                SectionHeader(
-                    title = "不妨试试",
-                    subtitle = "点击上方流派标签，或输入歌曲、专辑与艺术家名称",
-                )
-                MessageCard(
-                    title = "全局搜索",
-                    body = "输入关键词后会自动防抖检索；结果包含匹配的歌曲、专辑与艺术家。",
-                )
-            }
+                state.searchLoading -> {
+                    item(key = "loading") {
+                        Box(modifier = Modifier.padding(top = 16.dp)) {
+                            LoadingCard("正在搜索…")
+                        }
+                    }
+                }
 
-            state.searchLoading -> {
-                LoadingCard("正在搜索“$trimmed”…")
-            }
+                state.searchError != null -> {
+                    item(key = "error") {
+                        Box(modifier = Modifier.padding(top = 16.dp)) {
+                            val credentialError = state.searchErrorIsCredential
+                            MessageCard(
+                                title = if (credentialError) "账号验证失败" else "加载失败",
+                                body = state.searchError,
+                                actionLabel = if (credentialError) "去设置" else "重试",
+                                onAction = if (credentialError) {
+                                    { controller.selectTab(KaoriTab.Settings) }
+                                } else {
+                                    { controller.setSearchQuery(query) }
+                                },
+                                isError = true,
+                            )
+                        }
+                    }
+                }
 
-            state.searchError != null -> {
-                val credentialError = state.searchErrorIsCredential
-                MessageCard(
-                    title = if (credentialError) "凭据校验失败" else "搜索失败",
-                    body = state.searchError,
-                    actionLabel = if (credentialError) "前往设置" else "重试",
-                    onAction = if (credentialError) {
-                        { controller.selectTab(KaoriTab.Settings) }
-                    } else {
-                        { controller.setSearchQuery(query) }
-                    },
-                    isError = true,
-                )
-            }
+                result.isEmpty -> {
+                    item(key = "noResult") {
+                        Box(modifier = Modifier.padding(top = 16.dp)) {
+                            MessageCard(title = "没有找到“$trimmed”", body = "")
+                        }
+                    }
+                }
 
-            result.isEmpty -> {
-                MessageCard(
-                    title = "没有找到“$trimmed”",
-                    body = "可以换一个关键词，或点击上方流派标签再试。",
-                )
-            }
-
-            else -> {
-                if (result.tracks.isNotEmpty()) {
-                    SectionHeader(
-                        title = "歌曲",
-                        subtitle = "找到 ${result.tracks.size} 首匹配曲目",
-                    )
-                    KaoriCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(8.dp),
-                    ) {
-                        result.tracks.forEach { track ->
+                else -> {
+                    if (result.tracks.isNotEmpty()) {
+                        item(key = "tracksHeader") {
+                            Box(modifier = Modifier.padding(top = 16.dp)) {
+                                SectionHeader(
+                                    title = "歌曲",
+                                    subtitle = result.tracks.size.toString(),
+                                )
+                            }
+                        }
+                        itemsIndexed(
+                            items = result.tracks,
+                            key = { index, track -> "${track.id}-$index" },
+                        ) { _, track ->
                             TrackRow(
                                 track = track,
                                 active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
+                                showDivider = true,
                                 onClick = { controller.playTrack(track, result.tracks) },
                             )
                         }
                     }
-                }
 
-                if (result.albums.isNotEmpty()) {
-                    SectionHeader(
-                        title = "专辑",
-                        subtitle = "找到 ${result.albums.size} 张匹配专辑",
-                    )
-                    SearchAlbumGrid(
-                        albums = result.albums,
-                        onAlbumClick = { controller.openAlbum(it.id) },
-                    )
-                }
+                    if (result.albums.isNotEmpty()) {
+                        item(key = "albumsHeader") {
+                            Box(modifier = Modifier.padding(top = 16.dp)) {
+                                SectionHeader(
+                                    title = "专辑",
+                                    subtitle = result.albums.size.toString(),
+                                )
+                            }
+                        }
+                        item(key = "albumsGrid") {
+                            Box(modifier = Modifier.padding(top = 8.dp)) {
+                                SearchAlbumGrid(
+                                    albums = result.albums,
+                                    onAlbumClick = { controller.openAlbum(it.id) },
+                                )
+                            }
+                        }
+                    }
 
-                if (result.artists.isNotEmpty()) {
-                    SectionHeader(
-                        title = "艺术家",
-                        subtitle = "找到 ${result.artists.size} 位匹配艺术家",
-                    )
-                    SearchArtistGrid(artists = result.artists)
+                    if (result.artists.isNotEmpty()) {
+                        item(key = "artistsHeader") {
+                            Box(modifier = Modifier.padding(top = 16.dp)) {
+                                SectionHeader(
+                                    title = "艺人",
+                                    subtitle = result.artists.size.toString(),
+                                )
+                            }
+                        }
+                        item(key = "artistsGrid") {
+                            Box(modifier = Modifier.padding(top = 8.dp)) {
+                                SearchArtistGrid(artists = result.artists)
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
+
+        MainCollapsingTopBar(
+            title = "搜索",
+            state = topBarState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopStart),
+        )
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(shape)
+            .background(AppSurfaces.insetContainerColor)
+            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = KaoriIcons.Search,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = { raw -> onQueryChange(raw.filterNot { it == '\r' || it == '\n' }) },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            decorationBox = { innerTextField ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "歌曲、艺人或专辑",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        if (query.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(24.dp)
+                    .background(scheme.outlineVariant.copy(alpha = 0.55f)),
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClear),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Close,
+                    contentDescription = "清空搜索",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }
 
@@ -263,7 +314,7 @@ private fun SearchAlbumGrid(
     onAlbumClick: (Album) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 680.dp) 4 else 2
+        val columns = if (maxWidth >= 640.dp) 4 else 2
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             albums.chunked(columns).forEach { rowAlbums ->
                 Row(
@@ -292,7 +343,7 @@ private fun SearchArtistGrid(
 ) {
     val scheme = MaterialTheme.colorScheme
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 680.dp) 4 else 2
+        val columns = if (maxWidth >= 640.dp) 4 else 2
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             artists.chunked(columns).forEach { rowArtists ->
                 Row(
@@ -303,7 +354,6 @@ private fun SearchArtistGrid(
                         KaoriCard(
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(12.dp),
-                            shape = RoundedCornerShape(22.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 ArtworkCover(

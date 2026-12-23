@@ -91,25 +91,25 @@ class SubsonicAuthTest {
                 password = "secret",
             ).validationError(),
         )
-        assertEquals("请填写服务器地址", ServerConfig().validationError())
+        assertEquals("请输入服务器地址", ServerConfig().validationError())
         assertEquals(
-            "服务器地址需以 http:// 或 https:// 开头",
+            "地址需以 http:// 或 https:// 开头",
             ServerConfig(baseUrl = "music.example.com", username = "demo", password = "secret").validationError(),
         )
         assertEquals(
-            "请填写用户名",
+            "请输入用户名",
             ServerConfig(baseUrl = "http://localhost:4533", password = "secret").validationError(),
         )
         assertEquals(
-            "请填写密码",
+            "请输入密码",
             ServerConfig(baseUrl = "http://localhost:4533", username = "demo").validationError(),
         )
         assertEquals(
-            "请填写 API Key",
+            "请输入 API Key",
             ServerConfig(baseUrl = "http://localhost:4533", authMode = AuthMode.ApiKey).validationError(),
         )
         assertEquals(
-            "请填写密码",
+            "请输入密码",
             ServerConfig(
                 baseUrl = "http://localhost:4533",
                 username = "demo",
@@ -117,7 +117,7 @@ class SubsonicAuthTest {
             ).validationError(),
         )
         assertEquals(
-            "请填写 API Key",
+            "请输入 API Key",
             ServerConfig(
                 baseUrl = "http://localhost:4533",
                 authMode = AuthMode.ApiKey,

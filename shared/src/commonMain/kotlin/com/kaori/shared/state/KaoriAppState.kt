@@ -34,16 +34,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
-enum class KaoriTab(val label: String, val description: String) {
-    Home("主页", "继续聆听与每日精选"),
-    Library("曲库", "专辑、艺人与歌单"),
-    Search("搜索", "在 Navidrome 中检索"),
-    Settings("设置", "外观与播放偏好"),
+enum class KaoriTab(val label: String) {
+    Home("主页"),
+    Library("曲库"),
+    Search("搜索"),
+    Settings("设置"),
 }
 
 enum class LibrarySection(val label: String) {
     Albums("专辑"),
-    Artists("艺术家"),
+    Artists("艺人"),
     Playlists("歌单"),
     Genres("流派"),
 }
@@ -343,7 +343,7 @@ class KaoriAppController(
             _state.update {
                 it.copy(
                     albumDetailLoading = false,
-                    albumDetailError = "尚未配置服务器，请先在设置中连接 Navidrome。",
+                    albumDetailError = "未连接服务器",
                     albumDetailErrorIsCredential = false,
                 )
             }
@@ -786,7 +786,7 @@ class KaoriAppController(
     private fun Throwable.isCredentialError(): Boolean = (this as? SubsonicException)?.isCredentialError == true
 
     private fun Throwable.userMessage(): String = when (this) {
-        is SubsonicException -> message ?: "请求失败。"
-        else -> message?.takeIf { it.isNotBlank() } ?: "请求失败，请稍后重试。"
+        is SubsonicException -> message ?: "请求失败"
+        else -> message?.takeIf { it.isNotBlank() } ?: "请求失败"
     }
 }

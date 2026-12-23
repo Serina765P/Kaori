@@ -256,7 +256,7 @@ fun AlbumCard(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = album.subtitle.ifBlank { "未知艺术家" },
+            text = album.subtitle.ifBlank { "未知艺人" },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -489,12 +489,14 @@ fun MessageCard(
             fontWeight = FontWeight.SemiBold,
             color = if (isError) scheme.error else scheme.onSurface,
         )
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
+        if (body.isNotBlank()) {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(12.dp))
             AccentChip(
