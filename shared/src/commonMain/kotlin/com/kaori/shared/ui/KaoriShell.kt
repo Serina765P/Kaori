@@ -35,12 +35,17 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -81,6 +86,7 @@ fun KaoriShell(
     val backdrop = rememberLayerBackdrop()
     val glassBottomBar = state.appearance.glassBottomBarEnabled
     val glassPanels = state.appearance.glassPanelsEnabled
+    var searchFocusRequest by remember { mutableStateOf(0) }
 
     val hasOverlay = state.creditsTrack != null ||
         state.nowPlayingOpen ||
@@ -103,7 +109,36 @@ fun KaoriShell(
                 }
             }
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Spacebar && state.currentTrack != null) {
+                if (event.type != KeyEventType.KeyDown) {
+                    false
+                } else if (event.isCtrlPressed) {
+                    when (event.key) {
+                        Key.F -> {
+                            while (controller.handleBack()) {
+                            }
+                            controller.selectTab(KaoriTab.Search)
+                            searchFocusRequest += 1
+                            true
+                        }
+                        Key.DirectionLeft -> {
+                            if (state.currentTrack != null) {
+                                controller.previousTrack()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Key.DirectionRight -> {
+                            if (state.currentTrack != null) {
+                                controller.nextTrack()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                } else if (event.key == Key.Spacebar && state.currentTrack != null) {
                     controller.togglePlayback()
                     true
                 } else {
@@ -119,9 +154,17 @@ fun KaoriShell(
                 .layerBackdrop(backdrop),
         ) {
             if (wide) {
-                WideScaffold(state = state, controller = controller)
+                WideScaffold(
+                    state = state,
+                    controller = controller,
+                    searchFocusRequest = searchFocusRequest,
+                )
             } else {
-                NarrowScaffold(state = state, controller = controller)
+                NarrowScaffold(
+                    state = state,
+                    controller = controller,
+                    searchFocusRequest = searchFocusRequest,
+                )
             }
         }
 
@@ -278,6 +321,7 @@ fun KaoriShell(
 private fun NarrowScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
+    searchFocusRequest: Int,
 ) {
     val bottomPadding = mainBottomBarBottomInset() +
         if (state.currentTrack != null) 72.dp else 0.dp
@@ -290,7 +334,11 @@ private fun NarrowScaffold(
             .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = bottomPadding),
     ) {
-        ScreenContent(state = state, controller = controller)
+        ScreenContent(
+            state = state,
+            controller = controller,
+            searchFocusRequest = searchFocusRequest,
+        )
     }
 }
 
@@ -298,6 +346,7 @@ private fun NarrowScaffold(
 private fun WideScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
+    searchFocusRequest: Int,
 ) {
     val bottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
     Row(modifier = Modifier.fillMaxSize()) {
@@ -353,7 +402,11 @@ private fun WideScaffold(
                 )
                 .padding(start = 8.dp, end = 22.dp, top = 14.dp, bottom = bottomPadding),
         ) {
-            ScreenContent(state = state, controller = controller)
+            ScreenContent(
+                state = state,
+                controller = controller,
+                searchFocusRequest = searchFocusRequest,
+            )
         }
     }
 }
@@ -390,6 +443,7 @@ private fun BrandMark() {
 private fun ScreenContent(
     state: KaoriUiState,
     controller: KaoriAppController,
+    searchFocusRequest: Int,
 ) {
     if (state.playlistDetailId != null) {
         PlaylistDetailScreen(state = state, controller = controller)
@@ -407,7 +461,11 @@ private fun ScreenContent(
         when (tab) {
             KaoriTab.Home -> HomeScreen(state = state, controller = controller)
             KaoriTab.Library -> LibraryScreen(state = state, controller = controller)
-            KaoriTab.Search -> SearchScreen(state = state, controller = controller)
+            KaoriTab.Search -> SearchScreen(
+                state = state,
+                controller = controller,
+                focusRequest = searchFocusRequest,
+            )
             KaoriTab.Settings -> SettingsScreen(state = state, controller = controller)
         }
     }

@@ -1,5 +1,8 @@
 package com.kaori.shared.state
 
+import com.kaori.shared.core.cache.AudioCacheManager
+import com.kaori.shared.core.cache.clearCoverCache as clearPlatformCoverCache
+import com.kaori.shared.core.cache.coverCacheSizeBytes as platformCoverCacheSizeBytes
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
 import com.kaori.shared.core.cache.getAvailableStorageBytes
 import com.kaori.shared.core.data.KaoriSettingsRepository
@@ -62,6 +65,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 enum class KaoriTab(val label: String) {
@@ -182,6 +186,7 @@ class KaoriAppController(
     private val scrobbleQueue: ScrobbleQueue? = null,
     private val contributorIndex: ContributorIndex? = null,
     private val artworkBytesFetcher: (suspend (String) -> ByteArray?)? = null,
+    private val audioCacheManager: AudioCacheManager? = null,
 ) {
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
@@ -250,6 +255,10 @@ class KaoriAppController(
             if (activeId != null && _state.value.servers.any { it.id == activeId }) {
                 bindActiveClient(activeId, refresh = false)
             }
+        }
+        val initialCacheLimit = _state.value.playbackPreferences.audioCacheLimitBytes
+        if (initialCacheLimit > 0L) {
+            audioCacheManager?.setLimitBytes(initialCacheLimit)
         }
     }
 
@@ -1175,6 +1184,9 @@ class KaoriAppController(
         val updated = transform(previous)
         _state.update { it.copy(playbackPreferences = updated) }
         persistSettings()
+        if (previous.audioCacheLimitBytes != updated.audioCacheLimitBytes) {
+            audioCacheManager?.setLimitBytes(updated.audioCacheLimitBytes)
+        }
         if (previous.artworkDynamicColorEnabled != updated.artworkDynamicColorEnabled) {
             if (!updated.artworkDynamicColorEnabled) {
                 artworkJob?.cancel()
@@ -1187,6 +1199,26 @@ class KaoriAppController(
         val activeTrack = _state.value.currentTrack
         if (activeTrack != null) {
             applyEffectiveVolume(activeTrack, lastTrackSameAlbumTransition)
+        }
+    }
+
+    suspend fun audioCacheSizeBytes(): Long = withContext(Dispatchers.Default) {
+        audioCacheManager?.totalSizeBytes() ?: 0L
+    }
+
+    suspend fun clearAudioCache() {
+        withContext(Dispatchers.Default) {
+            audioCacheManager?.clear()
+        }
+    }
+
+    suspend fun coverCacheSize(): Long = withContext(Dispatchers.Default) {
+        runCatching { platformCoverCacheSizeBytes() }.getOrDefault(0L)
+    }
+
+    suspend fun clearCoverCache() {
+        withContext(Dispatchers.Default) {
+            runCatching { clearPlatformCoverCache() }
         }
     }
 

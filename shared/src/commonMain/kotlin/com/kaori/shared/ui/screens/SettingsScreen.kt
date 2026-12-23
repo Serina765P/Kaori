@@ -36,10 +36,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.AuthMode
 import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.state.ConnectionTestState
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
@@ -84,6 +87,51 @@ import com.kaori.shared.ui.components.SegmentedSwitchItem
 import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.components.rememberLiquidGlassAvailable
 import com.kaori.shared.ui.icons.KaoriIcons
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class ReplayGainOption(val label: String, val mode: ReplayGainMode) {
+    Off("关闭", ReplayGainMode.Off),
+    Track("曲目", ReplayGainMode.Track),
+    Album("专辑", ReplayGainMode.Album),
+    Smart("智能", ReplayGainMode.Smart),
+}
+
+private enum class TranscodeOption(val label: String, val bitRate: Int) {
+    Original("原音质", 0),
+    Kbps320("320k", 320),
+    Kbps256("256k", 256),
+    Kbps192("192k", 192),
+    Kbps128("128k", 128),
+}
+
+private data class CacheLimitPreset(val label: String, val bytes: Long)
+
+private val CacheLimitPresets = listOf(
+    CacheLimitPreset("512 MB", 512L * 1024 * 1024),
+    CacheLimitPreset("1 GB", 1L * 1024 * 1024 * 1024),
+    CacheLimitPreset("2 GB", 2L * 1024 * 1024 * 1024),
+    CacheLimitPreset("4 GB", 4L * 1024 * 1024 * 1024),
+    CacheLimitPreset("8 GB", 8L * 1024 * 1024 * 1024),
+)
+
+private fun formatByteSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes.toDouble() / (1024.0 * 1024.0)
+    return if (mb < 1024.0) {
+        "${formatOneDecimal(mb)} MB"
+    } else {
+        "${formatOneDecimal(mb / 1024.0)} GB"
+    }
+}
+
+private fun formatOneDecimal(value: Double): String {
+    val tenths = (value * 10.0).roundToInt()
+    val whole = tenths / 10
+    val fraction = tenths % 10
+    return if (fraction == 0) whole.toString() else "$whole.$fraction"
+}
 
 @Stable
 private class ServerFormState {
@@ -133,6 +181,17 @@ fun SettingsScreen(
     val form = remember { ServerFormState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+    val cacheScope = rememberCoroutineScope()
+    var audioCacheBytes by remember { mutableStateOf(0L) }
+    var coverCacheBytes by remember { mutableStateOf(0L) }
+    var pendingClearAudioCache by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.playbackPreferences.audioCacheLimitBytes) {
+        audioCacheBytes = controller.audioCacheSizeBytes()
+    }
+    LaunchedEffect(Unit) {
+        coverCacheBytes = controller.coverCacheSize()
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -173,6 +232,12 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    item(key = "playback") {
+                        PlaybackSettingsSection(
+                            state = state,
+                            controller = controller,
+                        )
+                    }
                     item(key = "appearance") {
                         AppearanceSettingsSection(
                             state = state,
@@ -186,6 +251,21 @@ fun SettingsScreen(
                             state = state,
                             controller = controller,
                             glassAvailable = glassAvailable,
+                        )
+                    }
+                    item(key = "cache") {
+                        CacheSettingsSection(
+                            state = state,
+                            controller = controller,
+                            audioCacheBytes = audioCacheBytes,
+                            coverCacheBytes = coverCacheBytes,
+                            onRequestClearAudioCache = { pendingClearAudioCache = true },
+                            onClearCoverCache = {
+                                cacheScope.launch {
+                                    controller.clearCoverCache()
+                                    coverCacheBytes = controller.coverCacheSize()
+                                }
+                            },
                         )
                     }
                 }
@@ -227,6 +307,36 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { form.pendingDelete = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    if (pendingClearAudioCache) {
+        AppAlertDialog(
+            onDismissRequest = { pendingClearAudioCache = false },
+            title = { Text("清空音频缓存") },
+            text = { Text("确定要清空音频缓存吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingClearAudioCache = false
+                        cacheScope.launch {
+                            controller.clearAudioCache()
+                            audioCacheBytes = controller.audioCacheSizeBytes()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "清空",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearAudioCache = false }) {
                     Text("取消")
                 }
             },
@@ -443,6 +553,251 @@ private fun GlassSettingsSection(
 }
 
 @Composable
+private fun PlaybackSettingsSection(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val prefs = state.playbackPreferences
+    val selectedGainMode = ReplayGainOption.entries
+        .firstOrNull { it.mode == prefs.replayGainMode }
+        ?: ReplayGainOption.Smart
+    val selectedBitRate = prefs.effectiveTranscodeMaxBitRate ?: 0
+    val selectedQuality = TranscodeOption.entries
+        .firstOrNull { it.bitRate == selectedBitRate }
+        ?: TranscodeOption.Original
+
+    SegmentedGroup(title = "播放") {
+        SegmentedRowContainer(
+            isTop = true,
+            isBottom = false,
+            onClick = null,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.GraphicEq,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = "回放增益",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurface,
+                )
+            }
+            KaoriSegmentedControl(
+                options = ReplayGainOption.entries.toList(),
+                selected = selectedGainMode,
+                label = { it.label },
+                onSelect = { option ->
+                    controller.updatePlaybackPreferences { it.copy(replayGainMode = option.mode) }
+                },
+                modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp),
+            )
+        }
+        SegmentedSwitchItem(
+            title = "防削波",
+            subtitle = "限制超标峰值",
+            checked = prefs.replayGainPreventClipping,
+            onCheckedChange = { enabled ->
+                controller.updatePlaybackPreferences { it.copy(replayGainPreventClipping = enabled) }
+            },
+            isTop = false,
+            isBottom = false,
+        )
+        SegmentedRowContainer(
+            isTop = false,
+            isBottom = false,
+            onClick = null,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Tune,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = "播放音质",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurface,
+                )
+            }
+            KaoriSegmentedControl(
+                options = TranscodeOption.entries.toList(),
+                selected = selectedQuality,
+                label = { it.label },
+                onSelect = { option ->
+                    controller.updatePlaybackPreferences { it.copy(transcodeMaxBitRate = option.bitRate) }
+                },
+                modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp),
+            )
+        }
+        SegmentedSwitchItem(
+            title = "封面取色",
+            subtitle = "正在播放页使用封面氛围色",
+            checked = prefs.artworkDynamicColorEnabled,
+            onCheckedChange = { enabled ->
+                controller.updatePlaybackPreferences { it.copy(artworkDynamicColorEnabled = enabled) }
+            },
+            isTop = false,
+            isBottom = true,
+        )
+    }
+}
+
+@Composable
+private fun CacheSettingsSection(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+    audioCacheBytes: Long,
+    coverCacheBytes: Long,
+    onRequestClearAudioCache: () -> Unit,
+    onClearCoverCache: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val currentLimit = state.playbackPreferences.audioCacheLimitBytes
+    val exactPreset = CacheLimitPresets.firstOrNull { it.bytes == currentLimit }
+    val limitLabel = if (exactPreset != null) {
+        exactPreset.label
+    } else {
+        "自动 · ${formatByteSize(currentLimit)}"
+    }
+    val nearestPreset = CacheLimitPresets.minByOrNull { abs(it.bytes - currentLimit) }
+        ?: CacheLimitPresets.first()
+    val indexedSubtitle = when {
+        !state.hasActiveServer -> "未连接服务器"
+        state.indexSyncing -> state.indexSyncProgress?.let { "正在同步 · $it" } ?: "正在同步…"
+        else -> "已索引 ${state.indexStats.trackCount} 首 · ${state.indexStats.personCount} 位演职员"
+    }
+
+    SegmentedGroup(title = "缓存与索引") {
+        SegmentedRowContainer(
+            isTop = true,
+            isBottom = false,
+            onClick = null,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Dns,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = "音频缓存上限",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = limitLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 56.dp, end = 16.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(CacheLimitPresets, key = { it.bytes }) { preset ->
+                    AccentChip(
+                        label = preset.label,
+                        selected = preset.bytes == nearestPreset.bytes,
+                        onClick = {
+                            controller.updatePlaybackPreferences {
+                                it.copy(audioCacheLimitBytes = preset.bytes)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        SegmentedCardItem(
+            title = "音频缓存占用",
+            subtitle = formatByteSize(audioCacheBytes),
+            isTop = false,
+            isBottom = false,
+            onClick = null,
+            trailingContent = {
+                ServerActionButton(
+                    label = "清空",
+                    color = scheme.primary,
+                    enabled = audioCacheBytes > 0L,
+                    onClick = onRequestClearAudioCache,
+                )
+            },
+        )
+        SegmentedCardItem(
+            title = "封面缓存占用",
+            subtitle = formatByteSize(coverCacheBytes),
+            isTop = false,
+            isBottom = false,
+            onClick = null,
+            trailingContent = {
+                ServerActionButton(
+                    label = "清空",
+                    color = scheme.primary,
+                    enabled = coverCacheBytes > 0L,
+                    onClick = onClearCoverCache,
+                )
+            },
+        )
+        SegmentedCardItem(
+            title = "曲库索引",
+            subtitle = indexedSubtitle,
+            isTop = false,
+            isBottom = true,
+            enabled = state.hasActiveServer,
+            onClick = if (state.hasActiveServer && !state.indexSyncing) {
+                { controller.syncLibraryIndex() }
+            } else {
+                null
+            },
+            trailingContent = if (state.hasActiveServer) {
+                {
+                    if (state.indexSyncing) {
+                        ServerActionButton(
+                            label = "取消",
+                            color = scheme.primary,
+                            onClick = controller::cancelIndexSync,
+                        )
+                    } else {
+                        ServerActionButton(
+                            label = "同步",
+                            color = scheme.primary,
+                            onClick = controller::syncLibraryIndex,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
+}
+
+@Composable
 private fun ServerFormCard(
     state: KaoriUiState,
     controller: KaoriAppController,
@@ -648,9 +1003,11 @@ private fun ServerActionButton(
     label: String,
     color: Color,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     TextButton(
         onClick = onClick,
+        enabled = enabled,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         colors = ButtonDefaults.textButtonColors(contentColor = color),
         shape = RoundedCornerShape(10.dp),

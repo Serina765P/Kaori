@@ -29,9 +29,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +68,9 @@ import com.kaori.shared.ui.icons.KaoriIcons
 fun SearchScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
+    focusRequest: Int = 0,
 ) {
+    val focusRequester = remember { FocusRequester() }
     val query = state.searchQuery
     val trimmed = query.trim()
     val result = state.searchResult
@@ -75,6 +81,12 @@ fun SearchScreen(
     val genres = if (state.hasActiveServer) state.libraryGenres.map { it.name } else emptyList()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+
+    LaunchedEffect(focusRequest) {
+        if (focusRequest > 0) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -94,6 +106,7 @@ fun SearchScreen(
                     query = query,
                     onQueryChange = controller::setSearchQuery,
                     onClear = { controller.setSearchQuery("") },
+                    focusRequester = focusRequester,
                 )
             }
 
@@ -182,16 +195,32 @@ fun SearchScreen(
                             key = { index, track -> "${track.id}-$index" },
                         ) { _, track ->
                             val match = creditMatchesById[track.id]
+                            val roleLabel = match?.let { creditRoleLabel(it.matchedRoles) }
                             TrackRow(
                                 track = track,
                                 active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
                                 showDivider = true,
                                 onClick = { controller.playTrack(track, allTracks) },
-                                trailing = if (match != null) {
-                                    { CreditRoleBadge(roles = match.matchedRoles) }
-                                } else {
-                                    null
+                                trailing = {
+                                    if (roleLabel != null) {
+                                        Badge(text = roleLabel)
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .clickable { controller.openCredits(track) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = KaoriIcons.MoreHoriz,
+                                            contentDescription = "查看演职员",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 },
                             )
                         }
@@ -251,6 +280,7 @@ private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
+    focusRequester: FocusRequester,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
@@ -274,7 +304,9 @@ private fun SearchField(
         BasicTextField(
             value = query,
             onValueChange = { raw -> onQueryChange(raw.filterNot { it == '\r' || it == '\n' }) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
             cursorBrush = SolidColor(scheme.primary),
@@ -318,12 +350,6 @@ private fun SearchField(
             }
         }
     }
-}
-
-@Composable
-private fun CreditRoleBadge(roles: Set<String>) {
-    val label = creditRoleLabel(roles) ?: return
-    Badge(text = label)
 }
 
 private fun creditRoleLabel(roles: Set<String>): String? = when {
