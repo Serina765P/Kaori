@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,8 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,10 +46,10 @@ import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
-import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.ui.components.LiquidBottomBar
 import com.kaori.shared.ui.components.PlayerBar
 import com.kaori.shared.ui.components.QueuePanel
+import com.kaori.shared.ui.components.mainBottomBarBottomInset
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
 import com.kaori.shared.ui.screens.AlbumDetailScreen
@@ -74,7 +71,11 @@ fun KaoriShell(
     val glassBottomBar = state.appearance.glassBottomBarEnabled
     val glassPanels = state.appearance.glassPanelsEnabled
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppSurfaces.pageContainerColor),
+    ) {
         val wide = maxWidth >= WideBreakpoint
 
         Box(
@@ -82,7 +83,6 @@ fun KaoriShell(
                 .fillMaxSize()
                 .layerBackdrop(backdrop),
         ) {
-            DecorativeBackdrop(modifier = Modifier.matchParentSize())
             if (wide) {
                 WideScaffold(state = state, controller = controller)
             } else {
@@ -101,11 +101,11 @@ fun KaoriShell(
                         .windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                         )
-                        .padding(start = 104.dp, end = 22.dp, bottom = 12.dp),
+                        .padding(start = 104.dp, end = 24.dp, bottom = 12.dp),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     Column(
-                        modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth(),
+                        modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -199,11 +199,14 @@ private fun NarrowScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val bottomPadding = if (state.currentTrack != null) 154.dp else 80.dp
+    val bottomPadding = mainBottomBarBottomInset() +
+        if (state.currentTrack != null) 72.dp else 0.dp
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            )
             .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = bottomPadding),
     ) {
@@ -321,44 +324,6 @@ private fun ScreenContent(
             KaoriTab.Library -> LibraryScreen(state = state, controller = controller)
             KaoriTab.Search -> SearchScreen(state = state, controller = controller)
             KaoriTab.Settings -> SettingsScreen(state = state, controller = controller)
-        }
-    }
-}
-
-@Composable
-private fun DecorativeBackdrop(modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val dark = scheme.usesDarkSurfaces()
-    val page = AppSurfaces.pageContainerColor(scheme)
-    val primaryBlob = scheme.primary.copy(alpha = if (dark) 0.26f else 0.14f)
-    val tertiaryBlob = scheme.tertiary.copy(alpha = if (dark) 0.20f else 0.12f)
-    val secondaryBlob = scheme.secondary.copy(alpha = if (dark) 0.18f else 0.10f)
-
-    Box(modifier = modifier.background(page)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(primaryBlob, Color.Transparent),
-                    center = Offset(w * 0.86f, h * 0.06f),
-                    radius = w * 0.58f,
-                ),
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(tertiaryBlob, Color.Transparent),
-                    center = Offset(w * 0.06f, h * 0.82f),
-                    radius = w * 0.66f,
-                ),
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(secondaryBlob, Color.Transparent),
-                    center = Offset(w * 0.52f, h * 0.48f),
-                    radius = w * 0.46f,
-                ),
-            )
         }
     }
 }

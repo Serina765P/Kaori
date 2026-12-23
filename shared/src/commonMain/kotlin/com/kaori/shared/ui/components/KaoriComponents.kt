@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,25 +24,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -51,22 +55,26 @@ import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.theme.SegmentedListShapes
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @Composable
 fun KaoriCard(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(28.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(SegmentedListShapes.OuterCorner),
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
+    val borderColor = AppSurfaces.surfaceBorderColor
+    val border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor)
     Surface(
         modifier = modifier,
         shape = shape,
         color = AppSurfaces.cardContainerColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        shadowElevation = 1.dp,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = border,
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -176,22 +184,15 @@ fun ArtworkCover(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp? = 52.dp,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 12.dp,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(cornerRadius)
-    val gradient = Brush.linearGradient(
-        listOf(
-            scheme.primaryContainer,
-            scheme.secondaryContainer,
-            scheme.tertiaryContainer,
-        ),
-    )
     Box(
         modifier = modifier
             .then(if (size != null) Modifier.size(size) else Modifier)
             .clip(shape)
-            .background(gradient, shape),
+            .background(AppSurfaces.insetActiveContainerColor, shape),
         contentAlignment = Alignment.Center,
     ) {
         if (!artworkUrl.isNullOrBlank()) {
@@ -205,7 +206,7 @@ fun ArtworkCover(
             Icon(
                 imageVector = KaoriIcons.MusicNote,
                 contentDescription = null,
-                tint = scheme.onPrimaryContainer.copy(alpha = 0.82f),
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
                 modifier = Modifier.size((size ?: 64.dp) * 0.42f),
             )
         }
@@ -217,7 +218,7 @@ fun ArtworkTile(
     track: Track,
     modifier: Modifier = Modifier,
     size: Dp? = 52.dp,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 12.dp,
 ) {
     ArtworkCover(
         artworkUrl = track.artworkUrl,
@@ -237,14 +238,13 @@ fun AlbumCard(
     KaoriCard(
         modifier = modifier.clickable(onClick = onClick),
         contentPadding = PaddingValues(10.dp),
-        shape = RoundedCornerShape(24.dp),
     ) {
         ArtworkCover(
             artworkUrl = album.artworkUrl,
             contentDescription = "${album.name} 封面",
             modifier = Modifier.fillMaxWidth().aspectRatio(1f),
             size = null,
-            cornerRadius = 18.dp,
+            cornerRadius = 16.dp,
         )
         Spacer(Modifier.height(10.dp))
         Text(
@@ -296,67 +296,85 @@ fun TrackRow(
     indexLabel: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
+    showDivider: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .background(if (active) AppSurfaces.insetActiveContainerColor else Color.Transparent)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (indexLabel != null) {
-            Text(
-                text = indexLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.width(26.dp),
-            )
-        } else if (showArtwork) {
-            ArtworkTile(track = track, size = 48.dp, cornerRadius = 13.dp)
-            Spacer(Modifier.width(12.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title.ifBlank { "未命名曲目" },
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (active) scheme.primary else scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val subtitle = track.subtitle
-            if (subtitle.isNotBlank()) {
+    val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    } else {
+        Modifier
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (active) AppSurfaces.insetActiveContainerColor else Color.Transparent, shape)
+                .then(clickModifier)
+                .hoverFeedback(interactionSource = interactionSource, shape = shape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (indexLabel != null) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = indexLabel,
+                    style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
+                    modifier = Modifier.width(26.dp),
+                )
+            } else if (showArtwork) {
+                ArtworkTile(track = track, size = 48.dp, cornerRadius = 12.dp)
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title.ifBlank { "未命名曲目" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (active) scheme.primary else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val subtitle = track.subtitle
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (active) {
+                Icon(
+                    imageVector = if (isPlaying) KaoriIcons.Pause else KaoriIcons.MusicNote,
+                    contentDescription = if (isPlaying) "正在播放" else null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            if (showDuration) {
+                Text(
+                    text = track.durationLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(6.dp))
+                trailing()
             }
         }
-        if (active) {
-            Icon(
-                imageVector = if (isPlaying) KaoriIcons.Pause else KaoriIcons.MusicNote,
-                contentDescription = if (isPlaying) "正在播放" else null,
-                tint = scheme.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-        }
-        if (showDuration) {
-            Text(
-                text = track.durationLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-            )
-        }
-        if (trailing != null) {
-            Spacer(Modifier.width(6.dp))
-            trailing()
+        if (showDivider) {
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.35f))
         }
     }
 }
@@ -379,7 +397,7 @@ fun Badge(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> KaoriSegmentedControl(
     options: List<T>,
@@ -389,23 +407,35 @@ fun <T> KaoriSegmentedControl(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val colors = SegmentedButtonDefaults.colors(
-        activeContainerColor = scheme.primaryFixedDim,
-        activeContentColor = scheme.onPrimaryFixed,
-        activeBorderColor = scheme.primaryFixedDim,
-        inactiveContainerColor = AppSurfaces.insetContainerColor,
-        inactiveContentColor = scheme.onSurfaceVariant,
-        inactiveBorderColor = scheme.outlineVariant.copy(alpha = 0.55f),
+    val colors = ToggleButtonDefaults.colors(
+        containerColor = AppSurfaces.insetContainerColor,
+        contentColor = scheme.onSurfaceVariant,
+        checkedContainerColor = scheme.primaryFixedDim,
+        checkedContentColor = scheme.onPrimaryFixed,
     )
-    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
         options.forEachIndexed { index, option ->
-            SegmentedButton(
-                selected = option == selected,
-                onClick = { onSelect(option) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+            val shapes: ToggleButtonShapes = when {
+                options.size <= 1 -> ToggleButtonShapes(
+                    shape = ToggleButtonDefaults.shape,
+                    pressedShape = ToggleButtonDefaults.pressedShape,
+                    checkedShape = ToggleButtonDefaults.checkedShape,
+                )
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            ToggleButton(
+                checked = option == selected,
+                onCheckedChange = { onSelect(option) },
+                modifier = Modifier.weight(1f),
+                shapes = shapes,
                 colors = colors,
-                icon = {},
-                label = {
+                elevation = null,
+                content = {
                     Text(
                         text = label(option),
                         style = MaterialTheme.typography.labelLarge,
@@ -419,6 +449,7 @@ fun <T> KaoriSegmentedControl(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LoadingCard(
     message: String,
@@ -427,9 +458,8 @@ fun LoadingCard(
     val scheme = MaterialTheme.colorScheme
     KaoriCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(
+            LoadingIndicator(
                 modifier = Modifier.size(22.dp),
-                strokeWidth = 2.5.dp,
                 color = scheme.primary,
             )
             Spacer(Modifier.width(12.dp))

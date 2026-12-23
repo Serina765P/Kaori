@@ -19,10 +19,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,7 +31,6 @@ import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kyant.backdrop.Backdrop
-import com.kyant.shapes.Capsule
 
 @Composable
 fun PlayerBar(
@@ -48,8 +47,8 @@ fun PlayerBar(
     modifier: Modifier = Modifier,
     progress: Float = 0f,
 ) {
-    val shape = rememberCapsuleShape()
-    val barHeight = if (expanded) 82.dp else 66.dp
+    val shape: Shape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
+    val barHeight = if (expanded) 76.dp else 64.dp
     GlassSurface(
         backdrop = backdrop,
         glassEnabled = glassEnabled,
@@ -57,7 +56,7 @@ fun PlayerBar(
         modifier = modifier.fillMaxWidth().height(barHeight),
         fallbackColor = AppSurfaces.modalContainerColor,
         shadowElevation = 12.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (expanded) 6.dp else 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -66,8 +65,8 @@ fun PlayerBar(
         ) {
             ArtworkTile(
                 track = track,
-                size = if (expanded) 58.dp else 48.dp,
-                cornerRadius = 16.dp,
+                size = if (expanded) 52.dp else 44.dp,
+                cornerRadius = if (expanded) 14.dp else 12.dp,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -86,21 +85,16 @@ fun PlayerBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 ProgressBar(progress = progress, modifier = Modifier.fillMaxWidth())
                 if (expanded) {
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             text = formatTime((track.durationSeconds * progress).toInt()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "${track.genre ?: "未分类"} · ${track.year ?: "未知年份"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -151,6 +145,7 @@ private fun PlayPauseButton(
         shape = CircleShape,
         color = AppAccents.fill,
         contentColor = AppAccents.onFill,
+        tonalElevation = 0.dp,
         shadowElevation = 1.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -198,7 +193,7 @@ fun QueuePanel(
     onSelectTrack: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(22.dp)
     val upcoming = buildList {
         if (tracks.isNotEmpty()) {
             val start = tracks.indexOfFirst { it.id == currentTrack.id }.coerceAtLeast(0)
@@ -214,27 +209,23 @@ fun QueuePanel(
         modifier = modifier.fillMaxWidth(),
         fallbackColor = AppSurfaces.modalContainerColor,
         shadowElevation = 18.dp,
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.TopStart,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "播放队列",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "当前歌曲与接下来 ${(upcoming.size - 1).coerceAtLeast(0)} 首",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = "播放队列",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -250,7 +241,7 @@ fun QueuePanel(
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             upcoming.forEach { track ->
                 val index = tracks.indexOf(track)
                 TrackRow(
@@ -258,15 +249,13 @@ fun QueuePanel(
                     active = track.id == currentTrack.id,
                     isPlaying = isPlaying,
                     showDuration = false,
+                    showDivider = true,
                     onClick = { onSelectTrack(index) },
                 )
             }
         }
     }
 }
-
-@Composable
-private fun rememberCapsuleShape(): Capsule = remember { Capsule() }
 
 private fun formatTime(totalSeconds: Int): String {
     val safe = totalSeconds.coerceAtLeast(0)
