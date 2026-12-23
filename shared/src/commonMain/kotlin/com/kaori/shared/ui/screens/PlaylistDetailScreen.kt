@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +44,7 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AppAlertDialog
 import com.kaori.shared.ui.components.ArtworkCover
@@ -62,6 +64,7 @@ fun PlaylistDetailScreen(
     val scheme = MaterialTheme.colorScheme
     val playlist = state.playlistDetail
     val error = state.playlistDetailError
+    val contentBottomPadding = LocalKaoriContentBottomPadding.current
     val title = playlist?.name?.takeIf { it.isNotBlank() } ?: "歌单"
     var showRename by remember(playlist?.id) { mutableStateOf(false) }
     var showDelete by remember(playlist?.id) { mutableStateOf(false) }
@@ -97,12 +100,13 @@ fun PlaylistDetailScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .padding(innerPadding),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = 8.dp,
-                bottom = 24.dp,
+                bottom = 24.dp + contentBottomPadding,
             ),
         ) {
             if (error != null) {

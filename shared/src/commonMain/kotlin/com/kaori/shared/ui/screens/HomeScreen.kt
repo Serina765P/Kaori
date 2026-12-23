@@ -24,6 +24,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +35,7 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
+import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkTile
@@ -57,18 +59,20 @@ fun HomeScreen(
     val feed = state.homeFeed
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+    val contentBottomPadding = LocalKaoriContentBottomPadding.current
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .collapsingTopBarOffset { topBarState.heightOffset }
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = MainTopBarExpandedHeight,
-                bottom = 24.dp,
+                bottom = 24.dp + contentBottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {

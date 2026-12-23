@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,7 @@ import com.kaori.shared.core.model.qualityBadges
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
+import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.Badge
@@ -56,10 +58,10 @@ fun AlbumDetailScreen(
     val scheme = MaterialTheme.colorScheme
     val album = state.albumDetail
     val error = state.albumDetailError
-    val title = album?.name?.ifBlank { "未命名专辑" } ?: "专辑"
+    val contentBottomPadding = LocalKaoriContentBottomPadding.current
 
     SubpageScaffold(
-        title = title,
+        title = "专辑",
         onBack = controller::closeAlbum,
         actions = {
             if (album != null) {
@@ -87,12 +89,13 @@ fun AlbumDetailScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .padding(innerPadding),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = 8.dp,
-                bottom = 24.dp,
+                bottom = 24.dp + contentBottomPadding,
             ),
         ) {
             if (error != null) {

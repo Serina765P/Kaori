@@ -1,6 +1,8 @@
 package com.kaori.shared.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,10 +24,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
 
 private data class CreditSection(
@@ -46,6 +50,8 @@ fun CreditsSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     val groups = track.creditGroups()
+    val scrollState = rememberScrollState()
+    val fadeColor = AppSurfaces.modalContainerColor
     val sections = buildList {
         if (groups.idols.isNotEmpty()) {
             add(
@@ -146,64 +152,79 @@ fun CreditsSheet(
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    sections.forEachIndexed { sectionIndex, section ->
-                        if (sectionIndex > 0) {
-                            Spacer(Modifier.height(14.dp))
-                        }
-                        Text(
-                            text = section.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.primary,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                        )
-                        section.entries.forEachIndexed { entryIndex, person ->
-                            if (entryIndex > 0) {
-                                HorizontalDivider(
-                                    color = scheme.outlineVariant.copy(alpha = 0.28f),
-                                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 540.dp)
+                            .verticalScroll(scrollState),
+                    ) {
+                        sections.forEachIndexed { sectionIndex, section ->
+                            if (sectionIndex > 0) {
+                                Spacer(Modifier.height(14.dp))
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onPersonClick(person.name) }
-                                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = person.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                            Text(
+                                text = section.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            )
+                            section.entries.forEachIndexed { entryIndex, person ->
+                                if (entryIndex > 0) {
+                                    HorizontalDivider(
+                                        color = scheme.outlineVariant.copy(alpha = 0.28f),
                                     )
-                                    if (!person.roleLabel.isNullOrBlank()) {
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onPersonClick(person.name) }
+                                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = person.roleLabel,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
+                                            text = person.name,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = scheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        if (!person.roleLabel.isNullOrBlank()) {
+                                            Text(
+                                                text = person.roleLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = KaoriIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = KaoriIcons.ChevronRight,
-                                    contentDescription = null,
-                                    tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(18.dp),
-                                )
                             }
                         }
+                    }
+                    if (scrollState.canScrollForward) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(fadeColor.copy(alpha = 0f), fadeColor),
+                                    ),
+                                ),
+                        )
                     }
                 }
             }

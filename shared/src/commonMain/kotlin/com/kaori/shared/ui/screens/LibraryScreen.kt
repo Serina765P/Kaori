@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +44,7 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.state.LibrarySection
+import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
@@ -65,6 +67,7 @@ fun LibraryScreen(
     val section = state.librarySection
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+    val contentBottomPadding = LocalKaoriContentBottomPadding.current
     var showCreatePlaylist by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -74,13 +77,14 @@ fun LibraryScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .collapsingTopBarOffset { topBarState.heightOffset }
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = MainTopBarExpandedHeight,
-                    bottom = 24.dp,
+                    bottom = 24.dp + contentBottomPadding,
                 ),
             ) {
                 item(key = "unconnected") {
@@ -96,13 +100,14 @@ fun LibraryScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .collapsingTopBarOffset { topBarState.heightOffset }
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = MainTopBarExpandedHeight,
-                    bottom = 24.dp,
+                    bottom = 24.dp + contentBottomPadding,
                 ),
             ) {
                 item(key = "header") {
@@ -156,13 +161,14 @@ fun LibraryScreen(
                 columns = gridColumns,
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .collapsingTopBarOffset { topBarState.heightOffset }
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = MainTopBarExpandedHeight,
-                    bottom = 24.dp,
+                    bottom = 24.dp + contentBottomPadding,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

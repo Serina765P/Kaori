@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -72,6 +73,7 @@ import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPalette
 import com.kaori.shared.theme.generated.KaoriPalettes
 import com.kaori.shared.theme.isDynamicColorAvailable
+import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AppAlertDialog
 import com.kaori.shared.ui.components.Badge
@@ -181,6 +183,7 @@ fun SettingsScreen(
     val form = remember { ServerFormState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+    val contentBottomPadding = LocalKaoriContentBottomPadding.current
     val cacheScope = rememberCoroutineScope()
     var audioCacheBytes by remember { mutableStateOf(0L) }
     var coverCacheBytes by remember { mutableStateOf(0L) }
@@ -206,13 +209,14 @@ fun SettingsScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .collapsingTopBarOffset { topBarState.heightOffset }
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
                         top = MainTopBarExpandedHeight,
-                        bottom = 24.dp,
+                        bottom = 24.dp + contentBottomPadding,
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

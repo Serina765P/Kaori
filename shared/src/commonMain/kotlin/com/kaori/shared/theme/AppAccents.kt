@@ -144,7 +144,6 @@ object AppAccents {
     fun checkboxColors(): CheckboxColors = checkboxColors(MaterialTheme.colorScheme)
 
     fun sliderColors(scheme: ColorScheme): SliderColors {
-        val dark = scheme.usesDarkSurfaces()
         val fill = scheme.primaryFixedDim
         val onFill = scheme.onPrimaryFixed
         val inactiveTrack = inactiveTrackColor(scheme)
@@ -153,12 +152,12 @@ object AppAccents {
         fun disabledColor(color: Color): Color = color.copy(alpha = disabled).compositeOver(scheme.surface)
 
         return SliderColors(
-            thumbColor = if (dark) fill else onFill,
+            thumbColor = fill,
             activeTrackColor = fill,
             activeTickColor = onFill,
             inactiveTrackColor = inactiveTrack,
             inactiveTickColor = scheme.onSurfaceVariant,
-            disabledThumbColor = disabledColor(if (dark) fill else onFill),
+            disabledThumbColor = disabledColor(fill),
             disabledActiveTrackColor = disabledColor(fill),
             disabledActiveTickColor = disabledColor(onFill),
             disabledInactiveTrackColor = disabledColor(inactiveTrack),

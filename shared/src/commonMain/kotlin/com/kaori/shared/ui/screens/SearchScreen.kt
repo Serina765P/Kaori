@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -48,6 +49,7 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
@@ -71,11 +73,11 @@ fun SearchScreen(
     focusRequest: Int = 0,
 ) {
     val focusRequester = remember { FocusRequester() }
+    val contentBottomPadding = LocalKaoriContentBottomPadding.current
     val query = state.searchQuery
     val trimmed = query.trim()
     val result = state.searchResult
     val creditMatches = state.creditSearchMatches
-    val creditMatchesById = creditMatches.associateBy { it.track.id }
     val allTracks = result.tracks + creditMatches.map { it.track }
     val hasResults = !result.isEmpty || creditMatches.isNotEmpty()
     val genres = if (state.hasActiveServer) state.libraryGenres.map { it.name } else emptyList()
@@ -92,13 +94,14 @@ fun SearchScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .collapsingTopBarOffset { topBarState.heightOffset }
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = MainTopBarExpandedHeight,
-                bottom = 24.dp,
+                bottom = 24.dp + contentBottomPadding,
             ),
         ) {
             item(key = "searchField") {
@@ -181,21 +184,18 @@ fun SearchScreen(
                 }
 
                 else -> {
-                    if (allTracks.isNotEmpty()) {
+                    if (result.tracks.isNotEmpty()) {
                         item(key = "tracksHeader") {
                             Box(modifier = Modifier.padding(top = 16.dp)) {
                                 SectionHeader(
-                                    title = "歌曲",
-                                    subtitle = allTracks.size.toString(),
+                                    title = "歌曲 · ${result.tracks.size}",
                                 )
                             }
                         }
                         itemsIndexed(
-                            items = allTracks,
-                            key = { index, track -> "${track.id}-$index" },
+                            items = result.tracks,
+                            key = { index, track -> "song-${track.id}-$index" },
                         ) { _, track ->
-                            val match = creditMatchesById[track.id]
-                            val roleLabel = match?.let { creditRoleLabel(it.matchedRoles) }
                             TrackRow(
                                 track = track,
                                 active = state.currentTrack?.id == track.id,
@@ -203,24 +203,45 @@ fun SearchScreen(
                                 showDivider = true,
                                 onClick = { controller.playTrack(track, allTracks) },
                                 trailing = {
-                                    if (roleLabel != null) {
-                                        Badge(text = roleLabel)
+                                    TrackMoreButton(onClick = { controller.openCredits(track) })
+                                },
+                            )
+                        }
+                    }
+
+                    if (creditMatches.isNotEmpty()) {
+                        item(key = "creditsHeader") {
+                            Box(modifier = Modifier.padding(top = 16.dp)) {
+                                SectionHeader(
+                                    title = "演职员参与 · ${creditMatches.size}",
+                                )
+                            }
+                        }
+                        itemsIndexed(
+                            items = creditMatches,
+                            key = { index, match -> "credit-${match.track.id}-$index" },
+                        ) { _, match ->
+                            val track = match.track
+                            val roleLabels = creditRoleLabels(match.matchedRoles)
+                            TrackRow(
+                                track = track,
+                                active = state.currentTrack?.id == track.id,
+                                isPlaying = state.isPlaying,
+                                showDivider = true,
+                                onClick = { controller.playTrack(track, allTracks) },
+                                trailing = {
+                                    if (roleLabels.isNotEmpty()) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            roleLabels.forEach { label ->
+                                                Badge(text = label)
+                                            }
+                                        }
                                         Spacer(Modifier.width(6.dp))
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .clickable { controller.openCredits(track) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = KaoriIcons.MoreHoriz,
-                                            contentDescription = "查看演职员",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                                    TrackMoreButton(onClick = { controller.openCredits(track) })
                                 },
                             )
                         }
@@ -230,8 +251,7 @@ fun SearchScreen(
                         item(key = "albumsHeader") {
                             Box(modifier = Modifier.padding(top = 16.dp)) {
                                 SectionHeader(
-                                    title = "专辑",
-                                    subtitle = result.albums.size.toString(),
+                                    title = "专辑 · ${result.albums.size}",
                                 )
                             }
                         }
@@ -249,8 +269,7 @@ fun SearchScreen(
                         item(key = "artistsHeader") {
                             Box(modifier = Modifier.padding(top = 16.dp)) {
                                 SectionHeader(
-                                    title = "艺人",
-                                    subtitle = result.artists.size.toString(),
+                                    title = "艺人 · ${result.artists.size}",
                                 )
                             }
                         }
@@ -352,14 +371,31 @@ private fun SearchField(
     }
 }
 
-private fun creditRoleLabel(roles: Set<String>): String? = when {
-    ContributorIndex.ROLE_COMPOSER in roles -> "作曲"
-    ContributorIndex.ROLE_LYRICIST in roles -> "作词"
-    ContributorIndex.ROLE_ARRANGER in roles -> "编曲"
-    ContributorIndex.ROLE_PERFORMER in roles -> "声优"
-    ContributorIndex.ROLE_IDOL in roles -> "歌手"
-    ContributorIndex.ROLE_OTHER in roles -> "其他"
-    else -> null
+@Composable
+private fun TrackMoreButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = KaoriIcons.MoreHoriz,
+            contentDescription = "查看演职员",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+private fun creditRoleLabels(roles: Set<String>): List<String> = buildList {
+    if (ContributorIndex.ROLE_COMPOSER in roles) add("作曲")
+    if (ContributorIndex.ROLE_LYRICIST in roles) add("作词")
+    if (ContributorIndex.ROLE_ARRANGER in roles) add("编曲")
+    if (ContributorIndex.ROLE_PERFORMER in roles) add("声优")
+    if (ContributorIndex.ROLE_IDOL in roles) add("歌手")
+    if (ContributorIndex.ROLE_OTHER in roles) add("其他")
 }
 
 @Composable

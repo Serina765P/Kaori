@@ -35,6 +35,8 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +79,8 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 private val WideBreakpoint = 840.dp
+
+val LocalKaoriContentBottomPadding = compositionLocalOf { 0.dp }
 
 @Composable
 fun KaoriShell(
@@ -323,7 +327,7 @@ private fun NarrowScaffold(
     controller: KaoriAppController,
     searchFocusRequest: Int,
 ) {
-    val bottomPadding = mainBottomBarBottomInset() +
+    val contentBottomPadding = mainBottomBarBottomInset() +
         if (state.currentTrack != null) 72.dp else 0.dp
     Box(
         modifier = Modifier
@@ -332,13 +336,15 @@ private fun NarrowScaffold(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = bottomPadding),
+            .padding(top = 8.dp),
     ) {
-        ScreenContent(
-            state = state,
-            controller = controller,
-            searchFocusRequest = searchFocusRequest,
-        )
+        CompositionLocalProvider(LocalKaoriContentBottomPadding provides contentBottomPadding) {
+            ScreenContent(
+                state = state,
+                controller = controller,
+                searchFocusRequest = searchFocusRequest,
+            )
+        }
     }
 }
 
@@ -348,7 +354,7 @@ private fun WideScaffold(
     controller: KaoriAppController,
     searchFocusRequest: Int,
 ) {
-    val bottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
+    val contentBottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
     Row(modifier = Modifier.fillMaxSize()) {
         NavigationRail(
             modifier = Modifier
@@ -398,15 +404,17 @@ private fun WideScaffold(
                 .weight(1f)
                 .fillMaxHeight()
                 .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom),
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
                 )
-                .padding(start = 8.dp, end = 22.dp, top = 14.dp, bottom = bottomPadding),
+                .padding(start = 8.dp, end = 22.dp, top = 14.dp),
         ) {
-            ScreenContent(
-                state = state,
-                controller = controller,
-                searchFocusRequest = searchFocusRequest,
-            )
+            CompositionLocalProvider(LocalKaoriContentBottomPadding provides contentBottomPadding) {
+                ScreenContent(
+                    state = state,
+                    controller = controller,
+                    searchFocusRequest = searchFocusRequest,
+                )
+            }
         }
     }
 }
