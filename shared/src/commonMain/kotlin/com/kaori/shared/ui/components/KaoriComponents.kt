@@ -341,7 +341,13 @@ fun TrackRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = track.subtitle
+                val outerArtist = track.outerArtist
+                val subtitle = when {
+                    outerArtist.isBlank() && track.album.isBlank() -> ""
+                    track.album.isBlank() -> outerArtist
+                    outerArtist.isBlank() -> track.album
+                    else -> "$outerArtist · ${track.album}"
+                }
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,

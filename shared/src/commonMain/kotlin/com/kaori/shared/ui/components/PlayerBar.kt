@@ -67,6 +67,8 @@ fun PlayerBar(
     onVolumeChange: (Float) -> Unit = {},
     onCycleRepeatMode: () -> Unit = {},
     onToggleShuffle: () -> Unit = {},
+    onOpenNowPlaying: () -> Unit = {},
+    userVolume: Float = playback.volume,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape: Shape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
@@ -107,35 +109,52 @@ fun PlayerBar(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArtworkTile(
-                track = track,
-                size = if (expanded) 52.dp else 44.dp,
-                cornerRadius = if (expanded) 14.dp else 24.dp,
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            val outerArtist = track.outerArtist
+            val metaLine = when {
+                outerArtist.isBlank() && track.album.isBlank() -> ""
+                track.album.isBlank() -> outerArtist
+                outerArtist.isBlank() -> track.album
+                else -> "$outerArtist · ${track.album}"
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(if (expanded) 14.dp else 24.dp))
+                    .clickable(onClick = onOpenNowPlaying),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArtworkTile(
+                    track = track,
+                    size = if (expanded) 52.dp else 44.dp,
+                    cornerRadius = if (expanded) 14.dp else 24.dp,
                 )
-                Text(
-                    text = "${track.artist} · ${track.album}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!expanded) {
-                    Spacer(Modifier.height(4.dp))
-                    ProgressBar(
-                        progress = fraction,
-                        modifier = Modifier.fillMaxWidth(),
-                        activeColor = scheme.primary,
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (metaLine.isNotBlank()) {
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!expanded) {
+                        Spacer(Modifier.height(4.dp))
+                        ProgressBar(
+                            progress = fraction,
+                            modifier = Modifier.fillMaxWidth(),
+                            activeColor = scheme.primary,
+                        )
+                    }
                 }
             }
 
@@ -211,7 +230,7 @@ fun PlayerBar(
                     repeatMode = repeatMode,
                     onClick = onCycleRepeatMode,
                 )
-                val muted = playback.volume <= 0.001f
+                val muted = userVolume <= 0.001f
                 PlayerIconButton(
                     icon = if (muted) KaoriIcons.VolumeOff else KaoriIcons.VolumeUp,
                     contentDescription = if (muted) "取消静音" else "静音",

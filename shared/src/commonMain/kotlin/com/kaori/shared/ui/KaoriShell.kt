@@ -39,6 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.state.KaoriAppController
@@ -46,6 +52,7 @@ import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.ui.components.CreditsSheet
 import com.kaori.shared.ui.components.LiquidBottomBar
 import com.kaori.shared.ui.components.PlayerBar
 import com.kaori.shared.ui.components.QueuePanel
@@ -53,9 +60,11 @@ import com.kaori.shared.ui.components.TopErrorMessageHost
 import com.kaori.shared.ui.components.mainBottomBarBottomInset
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
+import com.kaori.shared.ui.platform.KaoriBackHandler
 import com.kaori.shared.ui.screens.AlbumDetailScreen
 import com.kaori.shared.ui.screens.HomeScreen
 import com.kaori.shared.ui.screens.LibraryScreen
+import com.kaori.shared.ui.screens.NowPlayingScreen
 import com.kaori.shared.ui.screens.SearchScreen
 import com.kaori.shared.ui.screens.SettingsScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -72,10 +81,33 @@ fun KaoriShell(
     val glassBottomBar = state.appearance.glassBottomBarEnabled
     val glassPanels = state.appearance.glassPanelsEnabled
 
+    val hasOverlay = state.creditsTrack != null ||
+        state.nowPlayingOpen ||
+        state.queueOpen ||
+        state.albumDetailId != null
+    KaoriBackHandler(enabled = hasOverlay) {
+        controller.handleBack()
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppSurfaces.pageContainerColor),
+            .background(AppSurfaces.pageContainerColor)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    controller.handleBack()
+                } else {
+                    false
+                }
+            }
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Spacebar && state.currentTrack != null) {
+                    controller.togglePlayback()
+                    true
+                } else {
+                    false
+                }
+            },
     ) {
         val wide = maxWidth >= WideBreakpoint
 
@@ -144,6 +176,8 @@ fun KaoriShell(
                             onVolumeChange = controller::setVolume,
                             onCycleRepeatMode = controller::cycleRepeatMode,
                             onToggleShuffle = controller::toggleShuffle,
+                            onOpenNowPlaying = controller::openNowPlaying,
+                            userVolume = state.userVolume,
                         )
                     }
                 }
@@ -194,6 +228,8 @@ fun KaoriShell(
                         onVolumeChange = controller::setVolume,
                         onCycleRepeatMode = controller::cycleRepeatMode,
                         onToggleShuffle = controller::toggleShuffle,
+                        onOpenNowPlaying = controller::openNowPlaying,
+                        userVolume = state.userVolume,
                     )
                 }
                 LiquidBottomBar(
@@ -203,6 +239,25 @@ fun KaoriShell(
                     glassEnabled = glassBottomBar,
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = state.nowPlayingOpen && state.currentTrack != null,
+            enter = slideInVertically(tween(280)) { it } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(180)),
+        ) {
+            NowPlayingScreen(
+                state = state,
+                controller = controller,
+            )
+        }
+
+        state.creditsTrack?.let { creditsTrack ->
+            CreditsSheet(
+                track = creditsTrack,
+                onDismiss = controller::closeCredits,
+                onPersonClick = controller::searchByCreditPerson,
+            )
         }
 
         TopErrorMessageHost(

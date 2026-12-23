@@ -10,6 +10,7 @@ import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.model.Genre
 import com.kaori.shared.core.model.HomeFeed
+import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.SearchResult
 import com.kaori.shared.core.model.ServerConfig
@@ -19,14 +20,18 @@ import com.kaori.shared.core.network.ConnectionTestResult
 import com.kaori.shared.core.network.OpenSubsonicClient
 import com.kaori.shared.core.network.OpenSubsonicClientFactory
 import com.kaori.shared.core.network.ServerConnectionInfo
+import com.kaori.shared.core.network.SubsonicApiException
+import com.kaori.shared.core.network.SubsonicErrorCodes
 import com.kaori.shared.core.network.SubsonicException
 import com.kaori.shared.core.network.SubsonicHttpException
+import com.kaori.shared.core.network.createKaoriHttpClient
 import com.kaori.shared.core.playback.AudioPlayerEngine
 import com.kaori.shared.core.playback.NoOpAudioPlayerEngine
 import com.kaori.shared.core.playback.PlaybackRequest
 import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.RepeatMode
+import com.kaori.shared.core.playback.ReplayGainCalculator
 import com.kaori.shared.core.playback.ScrobbleQueue
 import com.kaori.shared.core.playback.SeekAction
 import com.kaori.shared.core.playback.StreamSeekStrategy
@@ -36,7 +41,13 @@ import com.kaori.shared.core.settings.PlaybackPreferences
 import com.kaori.shared.core.settings.toPlaybackPreferences
 import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
+import com.kaori.shared.theme.decodeCoverPixelsForPalette
+import com.kaori.shared.theme.extractSeedColor
 import com.kaori.shared.theme.generated.KaoriPaletteId
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +135,13 @@ data class KaoriUiState(
     val repeatMode: RepeatMode = RepeatMode.Off,
     val shuffleEnabled: Boolean = false,
     val playbackError: String? = null,
+    val nowPlayingOpen: Boolean = false,
+    val creditsTrack: Track? = null,
+    val currentLyrics: Lyrics? = null,
+    val lyricsLoading: Boolean = false,
+    val artworkSeedArgb: Int? = null,
+    val userVolume: Float = 1f,
+    val playbackPreferences: PlaybackPreferences = PlaybackPreferences(),
 ) {
     val activeServer: ServerConfig?
         get() = servers.firstOrNull { it.id == activeServerId }
@@ -152,12 +170,14 @@ class KaoriAppController(
     private val audioEngine: AudioPlayerEngine = NoOpAudioPlayerEngine(),
     private val scrobbleQueue: ScrobbleQueue? = null,
     private val contributorIndex: ContributorIndex? = null,
+    private val artworkBytesFetcher: (suspend (String) -> ByteArray?)? = null,
 ) {
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var activeClient: OpenSubsonicClient? = null
+    private var ownedArtworkHttpClient: HttpClient? = null
     private var homeJob: Job? = null
     private val libraryJobs = mutableMapOf<LibrarySection, Job>()
     private var albumJob: Job? = null
@@ -165,12 +185,17 @@ class KaoriAppController(
     private var testConnectionJob: Job? = null
     private var engineJob: Job? = null
     private var probeJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var artworkJob: Job? = null
     private var playSessionId: String = ""
     private var currentLoadedTrackId: String? = null
     private var scrobbledSessionId: String? = null
     private var endedHandled: Boolean = false
     private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
-    private var playbackPreferences: PlaybackPreferences = PlaybackPreferences()
+    private val lyricsCache = mutableMapOf<String, Lyrics?>()
+    private val artworkSeedCache = mutableMapOf<String, Int?>()
+    private var previousLoadedAlbumId: String? = null
+    private var lastTrackSameAlbumTransition: Boolean = false
 
     init {
         contributorIndex?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
@@ -187,11 +212,11 @@ class KaoriAppController(
             } else {
                 defaultAudioCacheLimitBytes(getAvailableStorageBytes())
             }
-            playbackPreferences = persisted.toPlaybackPreferences().copy(
+            val resolvedPrefs = persisted.toPlaybackPreferences().copy(
                 audioCacheLimitBytes = resolvedCacheLimit,
             )
             if (persisted.audioCacheLimitBytes <= 0L) {
-                runCatching { repository.save(playbackPreferences.applyTo(persisted)) }
+                runCatching { repository.save(resolvedPrefs.applyTo(persisted)) }
             }
             val activeId = persisted.activeServerId
                 ?.takeIf { id -> persisted.servers.any { it.id == id } }
@@ -201,6 +226,7 @@ class KaoriAppController(
                     appearance = persisted.appearance.toAppearance(),
                     servers = persisted.servers,
                     activeServerId = activeId,
+                    playbackPreferences = resolvedPrefs,
                 )
             }
             if (activeId != null) {
@@ -225,9 +251,15 @@ class KaoriAppController(
         cancelDataJobs()
         probeJob?.cancel()
         probeJob = null
+        lyricsJob?.cancel()
+        lyricsJob = null
+        artworkJob?.cancel()
+        artworkJob = null
         engineJob?.cancel()
         engineJob = null
         scope.cancel()
+        ownedArtworkHttpClient?.close()
+        ownedArtworkHttpClient = null
         audioEngine.release()
     }
 
@@ -592,6 +624,91 @@ class KaoriAppController(
         _state.update { it.copy(connectionTest = ConnectionTestState.Idle) }
     }
 
+    fun openNowPlaying() {
+        if (_state.value.currentTrack == null) return
+        _state.update { it.copy(nowPlayingOpen = true) }
+    }
+
+    fun closeNowPlaying() {
+        _state.update { it.copy(nowPlayingOpen = false) }
+    }
+
+    fun openCredits(track: Track) {
+        _state.update { it.copy(creditsTrack = track) }
+    }
+
+    fun closeCredits() {
+        _state.update { it.copy(creditsTrack = null) }
+    }
+
+    fun searchByCreditPerson(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        albumJob?.cancel()
+        _state.update {
+            it.copy(
+                creditsTrack = null,
+                nowPlayingOpen = false,
+                queueOpen = false,
+                albumDetailId = null,
+                albumDetail = null,
+                albumDetailLoading = false,
+                albumDetailError = null,
+                albumDetailErrorIsCredential = false,
+                selectedTab = KaoriTab.Search,
+            )
+        }
+        setSearchQuery(trimmed)
+    }
+
+    fun toggleCurrentTrackStar() {
+        val track = _state.value.currentTrack ?: return
+        toggleTrackStar(track)
+    }
+
+    fun updatePlaybackPreferences(transform: (PlaybackPreferences) -> PlaybackPreferences) {
+        val previous = _state.value.playbackPreferences
+        val updated = transform(previous)
+        _state.update { it.copy(playbackPreferences = updated) }
+        persistSettings()
+        if (previous.artworkDynamicColorEnabled != updated.artworkDynamicColorEnabled) {
+            if (!updated.artworkDynamicColorEnabled) {
+                artworkJob?.cancel()
+                artworkJob = null
+                _state.update { it.copy(artworkSeedArgb = null) }
+            } else {
+                _state.value.currentTrack?.let { launchArtworkColorExtraction(it) }
+            }
+        }
+        val activeTrack = _state.value.currentTrack
+        if (activeTrack != null) {
+            applyEffectiveVolume(activeTrack, lastTrackSameAlbumTransition)
+        }
+    }
+
+    fun handleBack(): Boolean {
+        val current = _state.value
+        return when {
+            current.creditsTrack != null -> {
+                closeCredits()
+                true
+            }
+            current.nowPlayingOpen -> {
+                closeNowPlaying()
+                true
+            }
+            current.queueOpen -> {
+                closeQueue()
+                true
+            }
+            current.albumDetailId != null -> {
+                closeAlbum()
+                true
+            }
+            else -> false
+        }
+    }
+
     fun togglePlayback() {
         val snapshotState = _state.value
         val track = snapshotState.currentTrack
@@ -643,6 +760,10 @@ class KaoriAppController(
         if (client == null || isDemoTrack(track)) {
             resetPlaybackSession()
             endedHandled = false
+            updateTrackTransition(track)
+            applyEffectiveVolume(track, lastTrackSameAlbumTransition)
+            resetTrackMetadata()
+            launchArtworkColorExtraction(track)
             _state.update { it.copy(isPlaying = true) }
         } else {
             startRealPlayback(
@@ -719,7 +840,14 @@ class KaoriAppController(
     }
 
     fun setVolume(volume: Float) {
-        audioEngine.setVolume(volume.coerceIn(0f, 1f))
+        val clamped = volume.coerceIn(0f, 1f)
+        _state.update { it.copy(userVolume = clamped) }
+        val track = _state.value.currentTrack
+        if (track != null) {
+            applyEffectiveVolume(track, lastTrackSameAlbumTransition)
+        } else {
+            audioEngine.setVolume(clamped)
+        }
     }
 
     fun cycleRepeatMode() {
@@ -783,6 +911,10 @@ class KaoriAppController(
         if (client == null || isDemoTrack(track)) {
             resetPlaybackSession()
             endedHandled = false
+            updateTrackTransition(track)
+            applyEffectiveVolume(track, lastTrackSameAlbumTransition)
+            resetTrackMetadata()
+            launchArtworkColorExtraction(track)
             _state.update { it.copy(isPlaying = autoPlay) }
         } else {
             startRealPlayback(
@@ -809,9 +941,11 @@ class KaoriAppController(
         if (newSession) {
             playSessionId = generatePlaySessionId()
             scrobbledSessionId = null
+            updateTrackTransition(track)
             _state.update { it.copy(playbackError = null) }
         }
         currentLoadedTrackId = track.id
+        applyEffectiveVolume(track, lastTrackSameAlbumTransition)
         val url = if (timeOffsetSeconds != null) {
             client.streamUrl(id = track.id, timeOffsetSeconds = timeOffsetSeconds)
         } else {
@@ -830,6 +964,8 @@ class KaoriAppController(
         if (newSession) {
             reportNowPlaying(client, track, startPositionMillis)
             launchStreamProbe(client, track)
+            launchLyricsFetch(client, track)
+            launchArtworkColorExtraction(track)
         }
     }
 
@@ -983,6 +1119,139 @@ class KaoriAppController(
         scrobbledSessionId = null
     }
 
+    private fun updateTrackTransition(track: Track) {
+        val nextAlbumId = track.albumId?.takeIf { it.isNotBlank() }
+        lastTrackSameAlbumTransition = previousLoadedAlbumId != null &&
+            nextAlbumId != null &&
+            previousLoadedAlbumId == nextAlbumId
+        previousLoadedAlbumId = nextAlbumId
+    }
+
+    private fun applyEffectiveVolume(track: Track, isSameAlbumTransition: Boolean) {
+        val current = _state.value
+        val result = ReplayGainCalculator.calculate(
+            info = track.replayGain,
+            settings = current.playbackPreferences.toReplayGainSettings(),
+            isSameAlbumTransition = isSameAlbumTransition,
+        )
+        val effectiveVolume = (current.userVolume * result.linearMultiplier).coerceIn(0f, 1f)
+        audioEngine.setVolume(effectiveVolume)
+    }
+
+    private fun resetTrackMetadata() {
+        lyricsJob?.cancel()
+        lyricsJob = null
+        _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+    }
+
+    private fun launchLyricsFetch(client: OpenSubsonicClient, track: Track) {
+        lyricsJob?.cancel()
+        if (lyricsCache.containsKey(track.id)) {
+            _state.update {
+                it.copy(
+                    currentLyrics = lyricsCache[track.id],
+                    lyricsLoading = false,
+                )
+            }
+            return
+        }
+        _state.update { it.copy(currentLyrics = null, lyricsLoading = true) }
+        lyricsJob = scope.launch {
+            try {
+                val lyrics = client.getLyricsBySongId(
+                    songId = track.id,
+                    artist = track.outerArtist,
+                    title = track.title,
+                )
+                if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
+                lyricsCache[track.id] = lyrics
+                _state.update { it.copy(currentLyrics = lyrics, lyricsLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SubsonicApiException) {
+                if (e.isCredentialError) {
+                    if (activeClient === client && _state.value.currentTrack?.id == track.id) {
+                        _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+                    }
+                    return@launch
+                }
+                if (e.code == SubsonicErrorCodes.NOT_FOUND) {
+                    lyricsCache[track.id] = null
+                }
+                if (activeClient === client && _state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+                }
+            } catch (e: SubsonicHttpException) {
+                if (e.statusCode == 404) {
+                    lyricsCache[track.id] = null
+                }
+                if (activeClient === client && _state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+                }
+            } catch (_: Exception) {
+                if (activeClient === client && _state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+                }
+            }
+        }
+    }
+
+    private fun launchArtworkColorExtraction(track: Track) {
+        artworkJob?.cancel()
+        artworkJob = null
+        val enabled = _state.value.playbackPreferences.artworkDynamicColorEnabled
+        val artworkUrl = track.artworkUrl?.takeIf { it.isNotBlank() }
+        if (!enabled || artworkUrl == null) {
+            _state.update { it.copy(artworkSeedArgb = null) }
+            return
+        }
+        val cacheKey = track.coverArtId?.takeIf { it.isNotBlank() }
+        if (cacheKey != null && artworkSeedCache.containsKey(cacheKey)) {
+            _state.update { it.copy(artworkSeedArgb = artworkSeedCache[cacheKey]) }
+            return
+        }
+        _state.update { it.copy(artworkSeedArgb = null) }
+        artworkJob = scope.launch(Dispatchers.Default) {
+            try {
+                val bytes = fetchArtworkBytes(artworkUrl)
+                if (_state.value.currentTrack?.id != track.id ||
+                    !_state.value.playbackPreferences.artworkDynamicColorEnabled
+                ) {
+                    return@launch
+                }
+                if (bytes == null || bytes.isEmpty()) {
+                    _state.update { it.copy(artworkSeedArgb = null) }
+                    return@launch
+                }
+                val pixels = decodeCoverPixelsForPalette(bytes, maxDim = 48)
+                val seed = pixels?.let { extractSeedColor(it) }
+                if (pixels != null && cacheKey != null) {
+                    artworkSeedCache[cacheKey] = seed
+                }
+                if (_state.value.currentTrack?.id == track.id &&
+                    _state.value.playbackPreferences.artworkDynamicColorEnabled
+                ) {
+                    _state.update { it.copy(artworkSeedArgb = seed) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(artworkSeedArgb = null) }
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchArtworkBytes(url: String): ByteArray? {
+        val custom = artworkBytesFetcher
+        if (custom != null) return custom(url)
+        val http = ownedArtworkHttpClient ?: createKaoriHttpClient().also { ownedArtworkHttpClient = it }
+        val response = http.get(url)
+        if (!response.status.isSuccess()) return null
+        return response.bodyAsBytes()
+    }
+
     private fun sanitizePlaybackError(message: String?): String {
         val text = message?.trim().orEmpty()
         if (text.isEmpty()) return "播放失败"
@@ -1074,8 +1343,16 @@ class KaoriAppController(
             audioEngine.stop()
         }
         resetPlaybackSession()
+        lyricsJob?.cancel()
+        lyricsJob = null
+        artworkJob?.cancel()
+        artworkJob = null
         endedHandled = false
         streamAcceptRangesCache.clear()
+        lyricsCache.clear()
+        artworkSeedCache.clear()
+        previousLoadedAlbumId = null
+        lastTrackSameAlbumTransition = false
         val config = _state.value.servers.firstOrNull { it.id == serverId }
         activeClient = config?.let { clientFactory.create(it) }
         _state.update { state ->
@@ -1118,6 +1395,11 @@ class KaoriAppController(
                 searchErrorIsCredential = false,
                 playback = PlaybackSnapshot(),
                 playbackError = null,
+                nowPlayingOpen = false,
+                creditsTrack = null,
+                currentLyrics = null,
+                lyricsLoading = false,
+                artworkSeedArgb = null,
             )
         }
         val boundClient = activeClient
@@ -1169,6 +1451,12 @@ class KaoriAppController(
     private fun updateTrackStarred(trackId: String, starred: Boolean) {
         _state.update { state ->
             state.copy(
+                queue = state.queue.map {
+                    if (it.id == trackId) it.copy(starred = starred) else it
+                },
+                creditsTrack = state.creditsTrack?.let {
+                    if (it.id == trackId) it.copy(starred = starred) else it
+                },
                 searchResult = state.searchResult.copy(
                     tracks = state.searchResult.tracks.map {
                         if (it.id == trackId) it.copy(starred = starred) else it
@@ -1209,7 +1497,7 @@ class KaoriAppController(
         val repository = settingsRepository ?: return
         val state = _state.value
         repository.save(
-            playbackPreferences.applyTo(
+            state.playbackPreferences.applyTo(
                 PersistedSettings(
                     appearance = state.appearance.toPersisted(),
                     servers = state.servers,
