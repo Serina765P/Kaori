@@ -49,9 +49,12 @@ fun rememberLiquidGlassAvailable(): Boolean = isLiquidGlassSupported()
 
 @Composable
 fun glassTintColor(surfaceAlpha: Float = 0.7f): Color {
-    val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
-    return (if (isLightTheme) Color.White else Color.Black)
-        .copy(alpha = surfaceAlpha.coerceIn(0f, 1f))
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.usesDarkSurfaces()) {
+        AppSurfaces.modalContainerColor(scheme).copy(alpha = 0.78f)
+    } else {
+        Color.White.copy(alpha = surfaceAlpha.coerceIn(0f, 1f))
+    }
 }
 
 /**
@@ -81,9 +84,15 @@ fun Modifier.panelGlassSurface(
             .clip(shape)
     }
 
-    val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
+    val scheme = MaterialTheme.colorScheme
+    val isLightTheme = !scheme.usesDarkSurfaces()
     val luminance = if (isLightTheme) 0.58f else 0.42f
-    val overlayColor = if (isLightTheme) Color.White else Color.Black
+    val surfaceTint = if (isLightTheme) {
+        Color.White.copy(alpha = style.surfaceAlpha.coerceIn(0f, 1f))
+    } else {
+        AppSurfaces.modalContainerColor(scheme).copy(alpha = 0.78f)
+    }
+    val highlight = Highlight.Plain.copy(alpha = if (isLightTheme) 0.75f else 0.28f)
 
     return drawBackdrop(
         backdrop = backdrop,
@@ -103,11 +112,11 @@ fun Modifier.panelGlassSurface(
                 chromaticAberration = style.chromaticAberration,
             )
         },
-        highlight = { Highlight.Plain },
+        highlight = { highlight },
         shadow = shadow,
         layerBlock = layerBlock,
         onDrawSurface = {
-            drawRect(overlayColor.copy(alpha = style.surfaceAlpha.coerceIn(0f, 1f)))
+            drawRect(surfaceTint)
         },
     )
 }
@@ -132,6 +141,7 @@ fun GlassSurface(
     val active = glassEnabled && rememberLiquidGlassAvailable()
     val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
     val luminance = if (isLightTheme) 0.58f else 0.42f
+    val highlight = Highlight.Plain.copy(alpha = if (isLightTheme) 0.75f else 0.28f)
 
     Box(modifier = modifier, contentAlignment = contentAlignment) {
         Crossfade(
@@ -162,7 +172,7 @@ fun GlassSurface(
                                     chromaticAberration = style.chromaticAberration,
                                 )
                             },
-                            highlight = { Highlight.Plain },
+                            highlight = { highlight },
                             shadow = { Shadow.Default },
                             onDrawSurface = { drawRect(containerColor) },
                         ),

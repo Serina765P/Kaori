@@ -219,7 +219,7 @@ private fun WideScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val bottomPadding = if (state.currentTrack != null) 118.dp else 24.dp
+    val bottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
     Row(modifier = Modifier.fillMaxSize()) {
         NavigationRail(
             modifier = Modifier
@@ -231,6 +231,7 @@ private fun WideScaffold(
             windowInsets = WindowInsets(0, 0, 0, 0),
             header = {
                 BrandMark()
+                Spacer(Modifier.height(14.dp))
             },
         ) {
             KaoriTab.entries.forEach { tab ->

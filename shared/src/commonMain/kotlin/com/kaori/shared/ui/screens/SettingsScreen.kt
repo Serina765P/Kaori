@@ -345,7 +345,7 @@ private fun AppearanceSettingsSection(
                 selected = appearance.themeMode,
                 label = { it.label },
                 onSelect = controller::setThemeMode,
-                modifier = Modifier.padding(start = 52.dp, end = 16.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp),
             )
         }
 

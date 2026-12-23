@@ -48,7 +48,7 @@ fun PlayerBar(
     progress: Float = 0f,
 ) {
     val shape: Shape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
-    val barHeight = if (expanded) 76.dp else 64.dp
+    val barHeight = if (expanded) 84.dp else 64.dp
     GlassSurface(
         backdrop = backdrop,
         glassEnabled = glassEnabled,
@@ -66,7 +66,7 @@ fun PlayerBar(
             ArtworkTile(
                 track = track,
                 size = if (expanded) 52.dp else 44.dp,
-                cornerRadius = if (expanded) 14.dp else 12.dp,
+                cornerRadius = if (expanded) 14.dp else 24.dp,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
