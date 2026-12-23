@@ -6,10 +6,16 @@ import java.nio.file.StandardCopyOption
 
 actual fun createPlatformSettingsStorage(): KaoriSettingsStorage = DesktopSettingsStorage(defaultSettingsFile())
 
-private fun defaultSettingsFile(): File {
+actual fun createScrobbleQueueStorage(): KaoriSettingsStorage = DesktopSettingsStorage(defaultScrobbleQueueFile())
+
+private fun kaoriDataDir(): File {
     val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() } ?: "."
-    return File(File(home, ".kaori"), "settings.json")
+    return File(home, ".kaori")
 }
+
+private fun defaultSettingsFile(): File = File(kaoriDataDir(), "settings.json")
+
+private fun defaultScrobbleQueueFile(): File = File(kaoriDataDir(), "scrobble_queue.json")
 
 private class DesktopSettingsStorage(
     private val file: File,

@@ -7,9 +7,15 @@ import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.SearchResult
 import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.core.playback.StreamInfo
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.request.prepareHead
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import kotlinx.coroutines.CancellationException
 
@@ -44,6 +50,12 @@ data class ServerConnectionInfo(
 
     val supportsApiKeyAuth: Boolean
         get() = extensions.any { it.name == "apiKeyAuthentication" && 1 in it.versions }
+
+    val supportsPlaybackReport: Boolean
+        get() = extensions.any {
+            it.name.equals("playbackReport", ignoreCase = true) ||
+                it.name.equals("reportPlayback", ignoreCase = true)
+        }
 }
 
 sealed interface ConnectionTestResult {
@@ -59,6 +71,7 @@ class OpenSubsonicClient(
 ) {
     private val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
     private val coverArtSalt: String by lazy { saltProvider() }
+    private val streamSalt: String by lazy { saltProvider() }
 
     suspend fun getOpenSubsonicExtensions(): List<OpenSubsonicExtensionDto> =
         execute("getOpenSubsonicExtensions", authenticated = false).openSubsonicExtensions
@@ -237,6 +250,99 @@ class OpenSubsonicClient(
         return buildUrl("getCoverArt", params, authenticated = true, overrideSaltProvider = { coverArtSalt })
     }
 
+    fun streamUrl(
+        id: String,
+        timeOffsetSeconds: Int? = null,
+        maxBitRate: Int? = null,
+        format: String? = null,
+        estimateContentLength: Boolean? = null,
+    ): String {
+        val params = buildList {
+            add("id" to id)
+            timeOffsetSeconds?.let { add("timeOffset" to it.coerceAtLeast(0).toString()) }
+            maxBitRate?.let { add("maxBitRate" to it.toString()) }
+            format?.takeIf { it.isNotBlank() }?.let { add("format" to it) }
+            estimateContentLength?.let { add("estimateContentLength" to it.toString()) }
+        }
+        return buildUrl("stream", params, authenticated = true, overrideSaltProvider = { streamSalt })
+    }
+
+    suspend fun probeStream(
+        id: String,
+        maxBitRate: Int? = null,
+        format: String? = null,
+    ): StreamInfo {
+        val url = streamUrl(id = id, maxBitRate = maxBitRate, format = format)
+        val head = try {
+            httpClient.prepareHead(url).execute { response ->
+                val status = response.status.value
+                when {
+                    status == 405 || status == 501 -> ProbeHeadOutcome.Fallback
+                    status == 401 || status == 403 -> throw SubsonicHttpException(status)
+                    status !in 200..299 -> throw SubsonicHttpException(status)
+                    response.isJsonResponse() -> throwJsonStreamError(response.bodyAsText())
+                    else -> ProbeHeadOutcome.Success(parseStreamInfo(url, response, status))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SubsonicException) {
+            throw e
+        } catch (e: Exception) {
+            throw SubsonicNetworkException(cause = e)
+        }
+
+        if (head is ProbeHeadOutcome.Success) return head.info
+
+        return try {
+            httpClient.prepareGet(url) {
+                header(HttpHeaders.Range, "bytes=0-0")
+            }.execute { response ->
+                val status = response.status.value
+                when {
+                    status == 401 || status == 403 -> throw SubsonicHttpException(status)
+                    status !in 200..299 -> throw SubsonicHttpException(status)
+                    response.isJsonResponse() -> throwJsonStreamError(response.bodyAsText())
+                    else -> parseStreamInfo(url, response, status)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SubsonicException) {
+            throw e
+        } catch (e: Exception) {
+            throw SubsonicNetworkException(cause = e)
+        }
+    }
+
+    suspend fun scrobble(
+        id: String,
+        submission: Boolean = true,
+        timeMillis: Long? = null,
+    ) {
+        val params = buildList {
+            add("id" to id)
+            add("submission" to submission.toString())
+            timeMillis?.let { add("time" to it.toString()) }
+        }
+        execute("scrobble", params)
+    }
+
+    suspend fun reportPlayback(
+        id: String,
+        positionMillis: Long,
+        state: String,
+        ignoreScrobble: Boolean = true,
+    ) {
+        val params = buildList {
+            add("id" to id)
+            add("position" to positionMillis.toString())
+            add("state" to state)
+            add("ignoreScrobble" to ignoreScrobble.toString())
+        }
+        execute("reportPlayback", params)
+    }
+
     private val coverUrlBuilder: CoverUrlBuilder = { id, size -> coverArtUrl(id, size) }
 
     private suspend fun modifyStar(
@@ -334,4 +440,59 @@ class OpenSubsonicClientFactory(
         httpClient = httpClient,
         saltProvider = saltProvider,
     )
+}
+
+private sealed interface ProbeHeadOutcome {
+    data object Fallback : ProbeHeadOutcome
+    data class Success(val info: StreamInfo) : ProbeHeadOutcome
+}
+
+private fun HttpResponse.isJsonResponse(): Boolean =
+    headers[HttpHeaders.ContentType]?.contains("json", ignoreCase = true) == true
+
+private fun parseStreamInfo(
+    url: String,
+    response: HttpResponse,
+    status: Int,
+): StreamInfo {
+    val headers = response.headers
+    val contentType = headers[HttpHeaders.ContentType]?.trim()?.takeIf { it.isNotEmpty() }
+    val acceptRanges = headers[HttpHeaders.AcceptRanges]
+        ?.trim()
+        ?.equals("bytes", ignoreCase = true) == true
+    val contentLength = if (status == 206) {
+        parseContentRangeTotal(headers[HttpHeaders.ContentRange])
+            ?: headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    } else {
+        headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    }
+    return StreamInfo(
+        url = url,
+        contentType = contentType,
+        acceptRanges = acceptRanges,
+        contentLength = contentLength,
+    )
+}
+
+private fun parseContentRangeTotal(value: String?): Long? {
+    val total = value?.substringAfterLast('/', missingDelimiterValue = "")?.trim().orEmpty()
+    if (total.isEmpty() || total == "*") return null
+    return total.toLongOrNull()?.takeIf { it >= 0L }
+}
+
+private fun throwJsonStreamError(body: String): Nothing {
+    val payload = try {
+        KaoriJson.decodeFromString<SubsonicEnvelope>(body).response
+    } catch (e: Exception) {
+        throw SubsonicProtocolException(cause = e)
+    }
+    val error = payload.error
+    if (payload.status != "ok" || error != null) {
+        throw SubsonicApiException(
+            code = error?.code ?: SubsonicErrorCodes.GENERIC,
+            serverMessage = error?.message,
+            helpUrl = error?.helpUrl,
+        )
+    }
+    throw SubsonicProtocolException()
 }

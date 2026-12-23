@@ -6,7 +6,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
@@ -145,7 +147,7 @@ class OpenSubsonicClientTest {
                       "song":[
                         {"id":"t-1","title":"Blue Hour","artist":"Lumen Ensemble","artistId":"ar-1",
                          "album":"After Rain","albumId":"al-1","duration":238,"track":1,"discNumber":1,
-                         "year":2026,"genre":"Indie","coverArt":"cover-1","suffix":"flac",
+                         "year":2026,"genre":"Indie","coverArt":"cover-1","suffix":"flac","contentType":"audio/flac",
                          "bitRate":880,"bitDepth":24,"samplingRate":96000,"channelCount":2,
                          "starred":"2026-03-03T00:00:00Z"},
                         {"id":"t-2","title":"Low Tide","artist":"Lumen Ensemble","album":"After Rain",
@@ -170,6 +172,7 @@ class OpenSubsonicClientTest {
         assertEquals("After Rain", first.album)
         assertEquals(238, first.durationSeconds)
         assertEquals("flac", first.suffix)
+        assertEquals("audio/flac", first.contentType)
         assertEquals(880, first.bitRate)
         assertEquals(24, first.bitDepth)
         assertEquals(96000, first.sampleRate)
@@ -463,6 +466,203 @@ class OpenSubsonicClientTest {
         assertEquals("/rest/unstar", unstar.url.encodedPath)
         assertEquals(listOf("al-2"), unstar.url.parameters.getAll("albumId"))
     }
+
+    @Test
+    fun streamUrlUsesStableSessionSaltAndOptionalParameters() {
+        var generated = 0
+        val server = StreamRecordedClient(saltProvider = { "stream-salt-${generated++}" }) { _ ->
+            StreamReply(status = HttpStatusCode.OK)
+        }
+
+        val url = server.client.streamUrl(
+            id = "t-1",
+            timeOffsetSeconds = 12,
+            maxBitRate = 320,
+            format = "mp3",
+            estimateContentLength = true,
+        )
+        val minimal = server.client.streamUrl(id = "t-1")
+
+        assertTrue(url.startsWith("http://localhost:4533/rest/stream?"))
+        assertTrue(url.contains("id=t-1"))
+        assertTrue(url.contains("timeOffset=12"))
+        assertTrue(url.contains("maxBitRate=320"))
+        assertTrue(url.contains("format=mp3"))
+        assertTrue(url.contains("estimateContentLength=true"))
+        assertTrue(url.contains("s=stream-salt-0"))
+        assertTrue(minimal.contains("s=stream-salt-0"))
+        assertFalse(minimal.contains("timeOffset="))
+        assertFalse(minimal.contains("maxBitRate="))
+        assertFalse(minimal.contains("format="))
+        assertFalse(minimal.contains("estimateContentLength="))
+        assertEquals(1, generated)
+    }
+
+    @Test
+    fun probeStreamReadsRangeSupportAndContentLengthFromHead() = runTest {
+        val server = StreamRecordedClient { _ ->
+            StreamReply(
+                status = HttpStatusCode.OK,
+                headers = headersOf(
+                    HttpHeaders.ContentType to listOf("audio/flac"),
+                    HttpHeaders.AcceptRanges to listOf("Bytes"),
+                    HttpHeaders.ContentLength to listOf("12345"),
+                ),
+            )
+        }
+
+        val info = server.client.probeStream("t-1")
+
+        assertEquals("audio/flac", info.contentType)
+        assertTrue(info.acceptRanges)
+        assertEquals(12345L, info.contentLength)
+        assertTrue(info.url.startsWith("http://localhost:4533/rest/stream?"))
+        assertEquals(1, server.requests.size)
+        assertEquals(HttpMethod.Head, server.requests.single().method)
+    }
+
+    @Test
+    fun probeStreamReportsNoRangeSupport() = runTest {
+        val server = StreamRecordedClient { _ ->
+            StreamReply(
+                status = HttpStatusCode.OK,
+                headers = headersOf(
+                    HttpHeaders.ContentType to listOf("audio/mpeg"),
+                    HttpHeaders.AcceptRanges to listOf("none"),
+                    HttpHeaders.ContentLength to listOf("999"),
+                ),
+            )
+        }
+
+        val info = server.client.probeStream("t-2")
+
+        assertEquals("audio/mpeg", info.contentType)
+        assertFalse(info.acceptRanges)
+        assertEquals(999L, info.contentLength)
+    }
+
+    @Test
+    fun probeStreamFallsBackToRangeGetOnHead405Or501() = runTest {
+        listOf(HttpStatusCode.MethodNotAllowed, HttpStatusCode.NotImplemented).forEach { headStatus ->
+            val server = StreamRecordedClient { request ->
+                if (request.method == HttpMethod.Head) {
+                    StreamReply(status = headStatus)
+                } else {
+                    StreamReply(
+                        status = HttpStatusCode.PartialContent,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("audio/mpeg"),
+                            HttpHeaders.AcceptRanges to listOf("none"),
+                            HttpHeaders.ContentLength to listOf("1"),
+                            HttpHeaders.ContentRange to listOf("bytes 0-0/54321"),
+                        ),
+                    )
+                }
+            }
+
+            val info = server.client.probeStream("t-2")
+
+            assertEquals(2, server.requests.size)
+            assertEquals(HttpMethod.Head, server.requests[0].method)
+            val get = server.requests[1]
+            assertEquals(HttpMethod.Get, get.method)
+            assertEquals("bytes=0-0", get.headers[HttpHeaders.Range])
+            assertEquals("audio/mpeg", info.contentType)
+            assertFalse(info.acceptRanges)
+            assertEquals(54321L, info.contentLength)
+        }
+    }
+
+    @Test
+    fun probeStreamRejectsHttpAuthAndJsonCredentialErrorsWithoutRetry() = runTest {
+        val unauthorized = StreamRecordedClient { _ -> StreamReply(status = HttpStatusCode.Unauthorized) }
+        val error = assertFailsWith<SubsonicHttpException> { unauthorized.client.probeStream("t-1") }
+        assertEquals(401, error.statusCode)
+        assertEquals(1, unauthorized.requests.size)
+
+        val forbidden = StreamRecordedClient { _ -> StreamReply(status = HttpStatusCode.Forbidden) }
+        val forbiddenError = assertFailsWith<SubsonicHttpException> { forbidden.client.probeStream("t-1") }
+        assertEquals(403, forbiddenError.statusCode)
+        assertEquals(1, forbidden.requests.size)
+
+        val jsonError = StreamRecordedClient { request ->
+            if (request.method == HttpMethod.Head) {
+                StreamReply(status = HttpStatusCode.MethodNotAllowed)
+            } else {
+                StreamReply(
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    body = envelope(status = "failed", error = """{"code":40,"message":"denied"}"""),
+                )
+            }
+        }
+        val apiError = assertFailsWith<SubsonicApiException> { jsonError.client.probeStream("t-1") }
+        assertEquals(40, apiError.code)
+        assertTrue(apiError.isCredentialError)
+        assertEquals(2, jsonError.requests.size)
+
+        val headJsonError = StreamRecordedClient { _ ->
+            StreamReply(
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType to listOf("application/json; charset=utf-8")),
+                body = envelope(status = "failed", error = """{"code":44,"message":"expired"}"""),
+            )
+        }
+        val headApiError = assertFailsWith<SubsonicApiException> { headJsonError.client.probeStream("t-1") }
+        assertEquals(44, headApiError.code)
+        assertTrue(headApiError.isCredentialError)
+        assertEquals(1, headJsonError.requests.size)
+    }
+
+    @Test
+    fun scrobbleAndReportPlaybackSendExpectedParameters() = runTest {
+        val server = RecordedClient { _ -> HttpStatusCode.OK to envelope() }
+
+        server.client.scrobble("t-1", submission = false, timeMillis = 1700000000000L)
+        server.client.scrobble("t-2")
+        server.client.reportPlayback(
+            id = "t-3",
+            positionMillis = 45000L,
+            state = "playing",
+        )
+
+        val first = server.requests[0]
+        assertEquals("/rest/scrobble", first.url.encodedPath)
+        assertEquals("t-1", first.url.parameters["id"])
+        assertEquals("false", first.url.parameters["submission"])
+        assertEquals("1700000000000", first.url.parameters["time"])
+
+        val second = server.requests[1]
+        assertEquals("/rest/scrobble", second.url.encodedPath)
+        assertEquals("t-2", second.url.parameters["id"])
+        assertEquals("true", second.url.parameters["submission"])
+        assertNull(second.url.parameters["time"])
+
+        val report = server.requests[2]
+        assertEquals("/rest/reportPlayback", report.url.encodedPath)
+        assertEquals("t-3", report.url.parameters["id"])
+        assertEquals("45000", report.url.parameters["position"])
+        assertEquals("playing", report.url.parameters["state"])
+        assertEquals("true", report.url.parameters["ignoreScrobble"])
+    }
+
+    @Test
+    fun playbackReportExtensionIsDetectedByEitherName() {
+        val base = ServerConnectionInfo(
+            apiVersion = "1.16.1",
+            serverType = "navidrome",
+            serverVersion = "0.55.0",
+            openSubsonic = true,
+            extensions = listOf(OpenSubsonicExtensionDto(name = "playbackReport", versions = listOf(1))),
+        )
+        assertTrue(base.supportsPlaybackReport)
+        assertTrue(
+            base.copy(
+                extensions = listOf(OpenSubsonicExtensionDto(name = "reportPlayback", versions = listOf(1))),
+            ).supportsPlaybackReport,
+        )
+        assertFalse(base.copy(extensions = emptyList()).supportsPlaybackReport)
+    }
 }
 
 private class RecordedClient(
@@ -480,6 +680,38 @@ private class RecordedClient(
             content = body,
             status = status,
             headers = headersOf(HttpHeaders.ContentType, "application/json"),
+        )
+    }
+
+    val client = OpenSubsonicClient(
+        baseUrl = "http://localhost:4533",
+        auth = auth,
+        httpClient = HttpClient(engine),
+        saltProvider = saltProvider ?: { salt },
+    )
+}
+
+private data class StreamReply(
+    val status: HttpStatusCode,
+    val headers: Headers = headersOf(HttpHeaders.ContentType, "application/json"),
+    val body: String = "",
+)
+
+private class StreamRecordedClient(
+    auth: SubsonicAuth = SubsonicAuth.Password("demo", "secret"),
+    salt: String = "test-salt",
+    saltProvider: (() -> String)? = null,
+    private val handler: (HttpRequestData) -> StreamReply,
+) {
+    val requests = mutableListOf<HttpRequestData>()
+
+    private val engine = MockEngine { request ->
+        requests += request
+        val reply = handler(request)
+        respond(
+            content = reply.body,
+            status = reply.status,
+            headers = reply.headers,
         )
     }
 

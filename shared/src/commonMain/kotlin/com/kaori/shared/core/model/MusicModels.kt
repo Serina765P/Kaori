@@ -21,6 +21,7 @@ data class Track(
     val channels: Int? = null,
     val sizeBytes: Long? = null,
     val starred: Boolean = false,
+    val contentType: String? = null,
 ) {
     val durationLabel: String
         get() {

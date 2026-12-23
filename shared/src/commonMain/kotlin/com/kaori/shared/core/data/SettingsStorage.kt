@@ -25,6 +25,8 @@ class InMemorySettingsStorage(initial: String? = null) : KaoriSettingsStorage {
 
 expect fun createPlatformSettingsStorage(): KaoriSettingsStorage
 
+expect fun createScrobbleQueueStorage(): KaoriSettingsStorage
+
 @Serializable
 data class PersistedAppearance(
     val themeMode: String = ThemeMode.System.name,

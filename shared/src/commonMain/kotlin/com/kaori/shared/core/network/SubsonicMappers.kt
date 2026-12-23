@@ -45,6 +45,7 @@ internal fun ChildDto.toDomain(coverUrl: CoverUrlBuilder): Track = Track(
     channels = channelCount,
     sizeBytes = size,
     starred = starred.isStarred(),
+    contentType = contentType,
 )
 
 internal fun AlbumDto.toDomain(coverUrl: CoverUrlBuilder): Album = Album(
