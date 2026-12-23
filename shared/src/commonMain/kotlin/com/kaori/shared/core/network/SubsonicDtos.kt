@@ -38,6 +38,9 @@ data class SubsonicResponseDto(
     val artists: ArtistsDto? = null,
     val artist: ArtistDto? = null,
     val album: AlbumDto? = null,
+    val song: ChildDto? = null,
+    @SerialName("topSongs")
+    val topSongs: TopSongsDto? = null,
     val genres: GenresDto? = null,
     val playlists: PlaylistsDto? = null,
     val playlist: PlaylistDto? = null,
@@ -80,6 +83,38 @@ data class ArtistDto(
 )
 
 @Serializable
+data class ArtistRefDto(
+    val id: String = "",
+    val name: String = "",
+)
+
+@Serializable
+data class ContributorDto(
+    val role: String = "",
+    val subRole: String? = null,
+    val artist: ArtistRefDto? = null,
+    val name: String? = null,
+    val artistId: String? = null,
+)
+
+@Serializable
+data class ReplayGainDto(
+    val trackGain: Double? = null,
+    val albumGain: Double? = null,
+    val trackPeak: Double? = null,
+    val albumPeak: Double? = null,
+    val baseGain: Double? = null,
+    val fallbackGain: Double? = null,
+)
+
+@Serializable
+data class DiscTitleDto(
+    val disc: Int = 0,
+    val title: String = "",
+    val coverArt: String? = null,
+)
+
+@Serializable
 data class AlbumDto(
     val id: String = "",
     val name: String = "",
@@ -98,6 +133,8 @@ data class AlbumDto(
     val genres: List<ItemGenreDto> = emptyList(),
     @SerialName("song")
     val songs: List<ChildDto> = emptyList(),
+    val artists: List<ArtistRefDto> = emptyList(),
+    val discTitles: List<DiscTitleDto> = emptyList(),
 )
 
 @Serializable
@@ -130,6 +167,12 @@ data class ChildDto(
     val albumId: String? = null,
     val artistId: String? = null,
     val played: String? = null,
+    val displayArtist: String? = null,
+    val artists: List<ArtistRefDto> = emptyList(),
+    val albumArtists: List<ArtistRefDto> = emptyList(),
+    val contributors: List<ContributorDto> = emptyList(),
+    val displayComposer: String? = null,
+    val replayGain: ReplayGainDto? = null,
 )
 
 @Serializable
@@ -164,6 +207,15 @@ data class PlaylistDto(
     val coverArt: String? = null,
     @SerialName("entry")
     val entries: List<ChildDto> = emptyList(),
+    val changed: String? = null,
+    val created: String? = null,
+    val readonly: Boolean = false,
+)
+
+@Serializable
+data class TopSongsDto(
+    @SerialName("song")
+    val songs: List<ChildDto> = emptyList(),
 )
 
 @Serializable

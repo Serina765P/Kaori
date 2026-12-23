@@ -7,6 +7,7 @@ import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.SearchResult
 import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.playback.StreamInfo
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -152,6 +153,23 @@ class OpenSubsonicClient(
         return album.toDomain(coverUrlBuilder)
     }
 
+    suspend fun getSong(id: String): Track {
+        val payload = execute("getSong", listOf("id" to id))
+        val song = payload.song ?: throw SubsonicProtocolException()
+        return song.toDomain(coverUrlBuilder)
+    }
+
+    suspend fun getTopSongs(artist: String, count: Int = 20): List<Track> {
+        val payload = execute(
+            "getTopSongs",
+            listOf(
+                "artist" to artist,
+                "count" to count.coerceAtLeast(1).toString(),
+            ),
+        )
+        return payload.topSongs?.songs.orEmpty().map { it.toDomain(coverUrlBuilder) }
+    }
+
     suspend fun getGenres(): List<Genre> {
         val payload = execute("getGenres")
         return payload.genres?.genres.orEmpty().map { it.toDomain() }
@@ -166,6 +184,38 @@ class OpenSubsonicClient(
         val payload = execute("getPlaylist", listOf("id" to id))
         val playlist = payload.playlist ?: throw SubsonicProtocolException()
         return playlist.toDomain(coverUrlBuilder)
+    }
+
+    suspend fun createPlaylist(name: String, songIds: List<String> = emptyList()): Playlist? {
+        val params = buildList {
+            add("name" to name)
+            songIds.forEach { add("songId" to it) }
+        }
+        val payload = execute("createPlaylist", params)
+        return payload.playlist?.toDomain(coverUrlBuilder)
+    }
+
+    suspend fun updatePlaylist(
+        playlistId: String,
+        name: String? = null,
+        comment: String? = null,
+        isPublic: Boolean? = null,
+        songIdsToAdd: List<String> = emptyList(),
+        songIndexesToRemove: List<Int> = emptyList(),
+    ) {
+        val params = buildList {
+            add("playlistId" to playlistId)
+            name?.let { add("name" to it) }
+            comment?.let { add("comment" to it) }
+            isPublic?.let { add("public" to it.toString()) }
+            songIdsToAdd.forEach { add("songIdToAdd" to it) }
+            songIndexesToRemove.forEach { add("songIndexToRemove" to it.toString()) }
+        }
+        execute("updatePlaylist", params)
+    }
+
+    suspend fun deletePlaylist(playlistId: String) {
+        execute("deletePlaylist", listOf("id" to playlistId))
     }
 
     suspend fun search3(

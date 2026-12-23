@@ -1,5 +1,49 @@
 package com.kaori.shared.core.model
 
+data class ArtistRef(
+    val id: String = "",
+    val name: String,
+)
+
+data class Contributor(
+    val role: String,
+    val name: String,
+    val artistId: String? = null,
+    val subRole: String? = null,
+)
+
+data class ReplayGainInfo(
+    val trackGain: Double? = null,
+    val albumGain: Double? = null,
+    val trackPeak: Double? = null,
+    val albumPeak: Double? = null,
+    val baseGain: Double? = null,
+    val fallbackGain: Double? = null,
+)
+
+data class DiscTitle(
+    val disc: Int,
+    val title: String = "",
+    val coverArtId: String? = null,
+    val artworkUrl: String? = null,
+)
+
+data class CreditGroup(
+    val idols: List<ArtistRef> = emptyList(),
+    val performers: List<Contributor> = emptyList(),
+    val composers: List<Contributor> = emptyList(),
+    val lyricists: List<Contributor> = emptyList(),
+    val arrangers: List<Contributor> = emptyList(),
+    val others: List<Contributor> = emptyList(),
+)
+
+data class AlbumDiscSection(
+    val discNumber: Int,
+    val title: String,
+    val artworkUrl: String?,
+    val tracks: List<Track>,
+)
+
 data class Track(
     val id: String,
     val title: String,
@@ -22,6 +66,12 @@ data class Track(
     val sizeBytes: Long? = null,
     val starred: Boolean = false,
     val contentType: String? = null,
+    val displayArtist: String? = null,
+    val artists: List<ArtistRef> = emptyList(),
+    val albumArtists: List<ArtistRef> = emptyList(),
+    val contributors: List<Contributor> = emptyList(),
+    val displayComposer: String? = null,
+    val replayGain: ReplayGainInfo? = null,
 ) {
     val durationLabel: String
         get() {
@@ -36,6 +86,43 @@ data class Track(
             artist.isBlank() -> album
             else -> "$artist · $album"
         }
+
+    val outerArtist: String
+        get() = displayArtist?.takeIf { it.isNotBlank() } ?: artist
+
+    fun creditGroups(): CreditGroup {
+        val performers = contributors.filter { it.role.equals("performer", ignoreCase = true) }
+        val composers = contributors.filter { it.role.equals("composer", ignoreCase = true) }
+        val lyricists = contributors.filter { it.role.equals("lyricist", ignoreCase = true) }
+        val arrangers = contributors.filter { it.role.equals("arranger", ignoreCase = true) }
+        val others = contributors.filter { contributor ->
+            !contributor.role.equals("performer", ignoreCase = true) &&
+                !contributor.role.equals("composer", ignoreCase = true) &&
+                !contributor.role.equals("lyricist", ignoreCase = true) &&
+                !contributor.role.equals("arranger", ignoreCase = true)
+        }
+        val performerNames = performers
+            .map { it.name.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val idols = if (artists.isNotEmpty()) {
+            artists.filter { it.name.trim().lowercase() !in performerNames }
+        } else {
+            outerArtist
+                .split('•', '·')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { ArtistRef(name = it) }
+        }
+        return CreditGroup(
+            idols = idols,
+            performers = performers,
+            composers = composers,
+            lyricists = lyricists,
+            arrangers = arrangers,
+            others = others,
+        )
+    }
 }
 
 data class Album(
@@ -53,6 +140,9 @@ data class Album(
     val playCount: Long? = null,
     val created: String? = null,
     val tracks: List<Track> = emptyList(),
+    val discTitles: List<DiscTitle> = emptyList(),
+    val artists: List<ArtistRef> = emptyList(),
+    val displayArtist: String? = null,
 ) {
     val subtitle: String
         get() = listOfNotNull(
@@ -62,6 +152,29 @@ data class Album(
 
     val durationLabel: String
         get() = formatTotalDuration(durationSeconds)
+
+    val isMultiDisc: Boolean
+        get() {
+            val discs = tracks
+                .map { it.discNumber?.takeIf { disc -> disc > 0 } ?: 1 }
+                .distinct()
+            return discs.size > 1 ||
+                tracks.any { (it.discNumber ?: 0) > 1 } ||
+                discTitles.size > 1
+        }
+
+    fun discSections(): List<AlbumDiscSection> {
+        val grouped = tracks.groupBy { it.discNumber?.takeIf { disc -> disc > 0 } ?: 1 }
+        return grouped.keys.sorted().map { disc ->
+            val discTitle = discTitles.firstOrNull { it.disc == disc }
+            AlbumDiscSection(
+                discNumber = disc,
+                title = discTitle?.title?.takeIf { it.isNotBlank() } ?: "Disc $disc",
+                artworkUrl = discTitle?.artworkUrl?.takeIf { it.isNotBlank() } ?: artworkUrl,
+                tracks = grouped[disc].orEmpty(),
+            )
+        }
+    }
 }
 
 data class Artist(
@@ -85,6 +198,9 @@ data class Playlist(
     val coverArtId: String? = null,
     val artworkUrl: String? = null,
     val tracks: List<Track> = emptyList(),
+    val changed: String? = null,
+    val created: String? = null,
+    val readonly: Boolean = false,
 ) {
     val durationLabel: String
         get() = formatTotalDuration(durationSeconds)

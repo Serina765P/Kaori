@@ -2,10 +2,14 @@ package com.kaori.shared.core.network
 
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
+import com.kaori.shared.core.model.ArtistRef
+import com.kaori.shared.core.model.Contributor
+import com.kaori.shared.core.model.DiscTitle
 import com.kaori.shared.core.model.Genre
 import com.kaori.shared.core.model.LyricLine
 import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Playlist
+import com.kaori.shared.core.model.ReplayGainInfo
 import com.kaori.shared.core.model.Track
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -46,6 +50,52 @@ internal fun ChildDto.toDomain(coverUrl: CoverUrlBuilder): Track = Track(
     sizeBytes = size,
     starred = starred.isStarred(),
     contentType = contentType,
+    displayArtist = displayArtist?.takeIf { it.isNotBlank() },
+    artists = artists.map { it.toDomain() },
+    albumArtists = albumArtists.map { it.toDomain() },
+    contributors = contributors.map { it.toDomain() },
+    displayComposer = displayComposer?.takeIf { it.isNotBlank() },
+    replayGain = replayGain?.toDomain(),
+)
+
+internal fun ArtistRefDto.toDomain(): ArtistRef = ArtistRef(
+    id = id,
+    name = name,
+)
+
+internal fun ContributorDto.toDomain(): Contributor = Contributor(
+    role = role,
+    name = artist?.name?.takeIf { it.isNotBlank() } ?: name.orEmpty(),
+    artistId = artist?.id?.takeIf { it.isNotBlank() } ?: artistId?.takeIf { it.isNotBlank() },
+    subRole = subRole?.takeIf { it.isNotBlank() },
+)
+
+internal fun ReplayGainDto.toDomain(): ReplayGainInfo? {
+    if (
+        trackGain == null &&
+        albumGain == null &&
+        trackPeak == null &&
+        albumPeak == null &&
+        baseGain == null &&
+        fallbackGain == null
+    ) {
+        return null
+    }
+    return ReplayGainInfo(
+        trackGain = trackGain,
+        albumGain = albumGain,
+        trackPeak = trackPeak,
+        albumPeak = albumPeak,
+        baseGain = baseGain,
+        fallbackGain = fallbackGain,
+    )
+}
+
+internal fun DiscTitleDto.toDomain(coverUrl: CoverUrlBuilder): DiscTitle = DiscTitle(
+    disc = disc,
+    title = title,
+    coverArtId = coverArt,
+    artworkUrl = coverUrl(coverArt, 400),
 )
 
 internal fun AlbumDto.toDomain(coverUrl: CoverUrlBuilder): Album = Album(
@@ -63,6 +113,9 @@ internal fun AlbumDto.toDomain(coverUrl: CoverUrlBuilder): Album = Album(
     playCount = playCount,
     created = created,
     tracks = songs.map { it.toDomain(coverUrl) },
+    discTitles = discTitles.map { it.toDomain(coverUrl) },
+    artists = artists.map { it.toDomain() },
+    displayArtist = displayArtist?.takeIf { it.isNotBlank() },
 )
 
 internal fun ArtistDto.toDomain(coverUrl: CoverUrlBuilder): Artist = Artist(
@@ -86,6 +139,9 @@ internal fun PlaylistDto.toDomain(coverUrl: CoverUrlBuilder): Playlist = Playlis
     coverArtId = coverArt,
     artworkUrl = coverUrl(coverArt, 400),
     tracks = entries.map { it.toDomain(coverUrl) },
+    changed = changed?.takeIf { it.isNotBlank() },
+    created = created?.takeIf { it.isNotBlank() },
+    readonly = readonly,
 )
 
 internal fun GenreDto.toDomain(): Genre = Genre(

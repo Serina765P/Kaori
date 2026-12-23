@@ -1,5 +1,10 @@
 package com.kaori.shared.core.network
 
+import com.kaori.shared.core.model.Album
+import com.kaori.shared.core.model.ArtistRef
+import com.kaori.shared.core.model.Contributor
+import com.kaori.shared.core.model.DiscTitle
+import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.model.formatSampleRate
 import com.kaori.shared.core.model.qualityBadges
 import io.ktor.client.HttpClient
@@ -662,6 +667,471 @@ class OpenSubsonicClientTest {
             ).supportsPlaybackReport,
         )
         assertFalse(base.copy(extensions = emptyList()).supportsPlaybackReport)
+    }
+
+    @Test
+    fun getSongParsesKoiDamonoArtistsAndSplitsIdolsFromPerformers() = runTest {
+        val server = RecordedClient { _ ->
+            HttpStatusCode.OK to envelope(
+                payload = """
+                    "song":{
+                      "id":"t-koi","title":"恋だもん",
+                      "artist":"天海春香 • 高槻やよい",
+                      "displayArtist":"天海春香 • 高槻やよい",
+                      "artistId":"ar-unit","album":"THE IDOLM@STER MILLION LIVE!",
+                      "albumId":"al-million","duration":245,"track":1,"discNumber":1,
+                      "artists":[
+                        {"id":"ar-haruka","name":"天海春香"},
+                        {"id":"ar-yayoi","name":"高槻やよい"},
+                        {"id":"ar-iguchi","name":"井口裕香"},
+                        {"id":"ar-nakamura","name":"中村繪里子"}
+                      ],
+                      "albumArtists":[{"id":"ar-unit","name":"天海春香 • 高槻やよい"}],
+                      "contributors":[
+                        {"role":"performer","artist":{"id":"ar-iguchi","name":"井口裕香"}},
+                        {"role":"performer","artist":{"id":"ar-nakamura","name":"中村繪里子"}}
+                      ]
+                    }
+                """.trimIndent(),
+            )
+        }
+
+        val track = server.client.getSong("t-koi")
+
+        val request = server.requests.single()
+        assertEquals("/rest/getSong", request.url.encodedPath)
+        assertEquals("t-koi", request.url.parameters["id"])
+
+        assertEquals("天海春香 • 高槻やよい", track.outerArtist)
+        assertEquals("天海春香 • 高槻やよい", track.displayArtist)
+        assertEquals(
+            listOf("ar-haruka", "ar-yayoi", "ar-iguchi", "ar-nakamura"),
+            track.artists.map { it.id },
+        )
+        assertEquals(listOf("天海春香 • 高槻やよい"), track.albumArtists.map { it.name })
+        assertEquals(2, track.contributors.size)
+        assertEquals("ar-iguchi", track.contributors[0].artistId)
+
+        val credits = track.creditGroups()
+        assertEquals(listOf("天海春香", "高槻やよい"), credits.idols.map { it.name })
+        assertEquals(listOf("ar-haruka", "ar-yayoi"), credits.idols.map { it.id })
+        assertEquals(listOf("井口裕香", "中村繪里子"), credits.performers.map { it.name })
+        assertEquals(listOf("ar-iguchi", "ar-nakamura"), credits.performers.map { it.artistId })
+        assertTrue(credits.composers.isEmpty())
+        assertTrue(credits.lyricists.isEmpty())
+        assertTrue(credits.arrangers.isEmpty())
+        assertTrue(credits.others.isEmpty())
+    }
+
+    @Test
+    fun getSongParsesRatATatContributorRoles() = runTest {
+        val server = RecordedClient { _ ->
+            HttpStatusCode.OK to envelope(
+                payload = """
+                    "song":{
+                      "id":"t-rat","title":"Rat A Tat!!!",
+                      "artist":"島村卯月","displayArtist":"島村卯月",
+                      "album":"STARLIGHT MASTER","duration":260,
+                      "displayComposer":"佐藤貴文",
+                      "artists":[
+                        {"id":"ar-uzuki","name":"島村卯月"},
+                        {"id":"ar-ohashi","name":"大橋彩香"}
+                      ],
+                      "contributors":[
+                        {"role":"performer","artist":{"id":"ar-ohashi","name":"大橋彩香"}},
+                        {"role":"composer","artist":{"id":"ar-composer","name":"佐藤貴文"}},
+                        {"role":"lyricist","artist":{"id":"ar-lyric","name":"モモキエイジ"}},
+                        {"role":"arranger","artist":{"id":"ar-arranger","name":"半田翼"}},
+                        {"role":"producer","artist":{"id":"ar-producer","name":"制作P"}}
+                      ]
+                    }
+                """.trimIndent(),
+            )
+        }
+
+        val track = server.client.getSong("t-rat")
+        assertEquals("佐藤貴文", track.displayComposer)
+
+        val credits = track.creditGroups()
+        assertEquals(listOf("島村卯月"), credits.idols.map { it.name })
+        assertEquals(listOf("大橋彩香"), credits.performers.map { it.name })
+        assertEquals(listOf("佐藤貴文"), credits.composers.map { it.name })
+        assertEquals(listOf("モモキエイジ"), credits.lyricists.map { it.name })
+        assertEquals(listOf("半田翼"), credits.arrangers.map { it.name })
+        assertEquals(listOf("制作P"), credits.others.map { it.name })
+        assertEquals("ar-composer", credits.composers.single().artistId)
+    }
+
+    @Test
+    fun albumParsesDiscTitlesWithIndependentCoverArtAndFallbackSections() = runTest {
+        val server = RecordedClient { _ ->
+            HttpStatusCode.OK to envelope(
+                payload = """
+                    "album":{
+                      "id":"al-md","name":"Vocal Collection","displayArtist":"Unit",
+                      "artist":"Unit","coverArt":"cover-album","songCount":3,"duration":600,
+                      "artists":[{"id":"ar-unit","name":"Unit"}],
+                      "discTitles":[
+                        {"disc":1,"title":"","coverArt":"dc-al-md:1"},
+                        {"disc":2,"title":"Instrumental","coverArt":"dc-al-md:2"}
+                      ],
+                      "song":[
+                        {"id":"t-1","title":"One","artist":"Unit","album":"Vocal Collection","discNumber":1,"track":1,"duration":200},
+                        {"id":"t-2","title":"Two","artist":"Unit","album":"Vocal Collection","discNumber":1,"track":2,"duration":180},
+                        {"id":"t-3","title":"Three","artist":"Unit","album":"Vocal Collection","discNumber":2,"track":1,"duration":220}
+                      ]
+                    }
+                """.trimIndent(),
+            )
+        }
+
+        val album = server.client.getAlbum("al-md")
+
+        assertEquals("Unit", album.displayArtist)
+        assertEquals(listOf("ar-unit"), album.artists.map { it.id })
+        assertEquals(2, album.discTitles.size)
+        assertEquals(1, album.discTitles[0].disc)
+        assertEquals("", album.discTitles[0].title)
+        assertEquals("dc-al-md:1", album.discTitles[0].coverArtId)
+        assertEquals(server.client.coverArtUrl("dc-al-md:1", 400), album.discTitles[0].artworkUrl)
+        assertEquals(server.client.coverArtUrl("dc-al-md:2", 400), album.discTitles[1].artworkUrl)
+        assertTrue(album.discTitles[0].artworkUrl != album.discTitles[1].artworkUrl)
+        assertTrue(assertNotNull(album.discTitles[0].artworkUrl).contains("/rest/getCoverArt"))
+
+        assertTrue(album.isMultiDisc)
+        val sections = album.discSections()
+        assertEquals(listOf(1, 2), sections.map { it.discNumber })
+        assertEquals("Disc 1", sections[0].title)
+        assertEquals("Instrumental", sections[1].title)
+        assertEquals(album.discTitles[0].artworkUrl, sections[0].artworkUrl)
+        assertEquals(album.discTitles[1].artworkUrl, sections[1].artworkUrl)
+        assertEquals(listOf("t-1", "t-2"), sections[0].tracks.map { it.id })
+        assertEquals(listOf("t-3"), sections[1].tracks.map { it.id })
+    }
+
+    @Test
+    fun trackReplayGainParsesFullAndLegacyTrackOnlyShapes() = runTest {
+        val server = RecordedClient { _ ->
+            HttpStatusCode.OK to envelope(
+                payload = """
+                    "album":{
+                      "id":"al-rg","name":"Loud Album","songCount":4,"duration":800,
+                      "song":[
+                        {"id":"t-full","title":"Full","artist":"A","duration":200,
+                         "replayGain":{"trackGain":-7.25,"albumGain":-8.5,"trackPeak":1.061983,"albumPeak":0.987654}},
+                        {"id":"t-legacy","title":"Legacy","artist":"A","duration":200,
+                         "replayGain":{"trackGain":-5.5,"trackPeak":0.95}},
+                        {"id":"t-fallback","title":"Fallback","artist":"A","duration":200,
+                         "replayGain":{"baseGain":-18.0,"fallbackGain":-6.25}},
+                        {"id":"t-none","title":"None","artist":"A","duration":200}
+                      ]
+                    }
+                """.trimIndent(),
+            )
+        }
+
+        val album = server.client.getAlbum("al-rg")
+        val full = assertNotNull(album.tracks[0].replayGain)
+        assertEquals(-7.25, full.trackGain)
+        assertEquals(-8.5, full.albumGain)
+        assertEquals(1.061983, full.trackPeak)
+        assertEquals(0.987654, full.albumPeak)
+        assertNull(full.baseGain)
+        assertNull(full.fallbackGain)
+
+        val legacy = assertNotNull(album.tracks[1].replayGain)
+        assertEquals(-5.5, legacy.trackGain)
+        assertEquals(0.95, legacy.trackPeak)
+        assertNull(legacy.albumGain)
+        assertNull(legacy.albumPeak)
+        assertNull(legacy.baseGain)
+        assertNull(legacy.fallbackGain)
+
+        val fallback = assertNotNull(album.tracks[2].replayGain)
+        assertNull(fallback.trackGain)
+        assertNull(fallback.albumGain)
+        assertEquals(-18.0, fallback.baseGain)
+        assertEquals(-6.25, fallback.fallbackGain)
+
+        assertNull(album.tracks[3].replayGain)
+    }
+
+    @Test
+    fun playlistParsesChangedCreatedAndReadonly() = runTest {
+        val server = RecordedClient { request ->
+            val payload = when (request.url.encodedPath) {
+                "/rest/getPlaylists" -> """
+                    "playlists":{"playlist":[
+                      {"id":"pl-ro","name":"Imported","owner":"demo","public":false,"songCount":3,"duration":600,
+                       "changed":"2026-04-05T12:34:56Z","created":"2025-01-02T03:04:05Z","readonly":true}
+                    ]}
+                """
+                "/rest/getPlaylist" -> """
+                    "playlist":{"id":"pl-ro","name":"Imported","owner":"demo","songCount":1,"duration":200,
+                      "changed":"2026-04-05T12:34:56Z","created":"2025-01-02T03:04:05Z","readonly":true,
+                      "entry":[{"id":"t-1","title":"Blue Hour","artist":"Lumen Ensemble","album":"After Rain","duration":200}]}
+                """
+                else -> error("Unexpected endpoint ${request.url.encodedPath}")
+            }
+            HttpStatusCode.OK to envelope(payload = payload.trimIndent())
+        }
+
+        val listed = server.client.getPlaylists().single()
+        assertEquals("2026-04-05T12:34:56Z", listed.changed)
+        assertEquals("2025-01-02T03:04:05Z", listed.created)
+        assertTrue(listed.readonly)
+
+        val playlist = server.client.getPlaylist("pl-ro")
+        assertEquals("2026-04-05T12:34:56Z", playlist.changed)
+        assertEquals("2025-01-02T03:04:05Z", playlist.created)
+        assertTrue(playlist.readonly)
+        assertEquals("t-1", playlist.tracks.single().id)
+    }
+
+    @Test
+    fun playlistSyncEndpointsSendExpectedParameters() = runTest {
+        val server = RecordedClient { request ->
+            when (request.url.encodedPath) {
+                "/rest/createPlaylist" -> HttpStatusCode.OK to envelope(
+                    payload = """
+                        "playlist":{"id":"pl-new","name":"Road Trip","songCount":2,"duration":400,
+                          "entry":[{"id":"t-1","title":"One","artist":"A","duration":200},
+                                   {"id":"t-2","title":"Two","artist":"A","duration":200}]}
+                    """.trimIndent(),
+                )
+                "/rest/updatePlaylist", "/rest/deletePlaylist" -> HttpStatusCode.OK to envelope()
+                else -> error("Unexpected endpoint ${request.url.encodedPath}")
+            }
+        }
+
+        val created = server.client.createPlaylist("Road Trip", songIds = listOf("t-1", "t-2"))
+        assertEquals("pl-new", created?.id)
+        assertEquals(listOf("t-1", "t-2"), created?.tracks?.map { it.id })
+
+        server.client.updatePlaylist(
+            playlistId = "pl-1",
+            name = "Renamed",
+            comment = "Fresh order",
+            isPublic = true,
+            songIdsToAdd = listOf("t-3", "t-4"),
+            songIndexesToRemove = listOf(0, 2),
+        )
+        server.client.updatePlaylist("pl-2")
+        server.client.deletePlaylist("pl-3")
+
+        assertEquals(4, server.requests.size)
+        val create = server.requests[0]
+        assertEquals("/rest/createPlaylist", create.url.encodedPath)
+        assertEquals("Road Trip", create.url.parameters["name"])
+        assertEquals(listOf("t-1", "t-2"), create.url.parameters.getAll("songId"))
+
+        val update = server.requests[1]
+        assertEquals("/rest/updatePlaylist", update.url.encodedPath)
+        assertEquals("pl-1", update.url.parameters["playlistId"])
+        assertEquals("Renamed", update.url.parameters["name"])
+        assertEquals("Fresh order", update.url.parameters["comment"])
+        assertEquals("true", update.url.parameters["public"])
+        assertEquals(listOf("t-3", "t-4"), update.url.parameters.getAll("songIdToAdd"))
+        assertEquals(listOf("0", "2"), update.url.parameters.getAll("songIndexToRemove"))
+
+        val minimalUpdate = server.requests[2]
+        assertEquals("/rest/updatePlaylist", minimalUpdate.url.encodedPath)
+        assertEquals("pl-2", minimalUpdate.url.parameters["playlistId"])
+        assertNull(minimalUpdate.url.parameters["name"])
+        assertNull(minimalUpdate.url.parameters["comment"])
+        assertNull(minimalUpdate.url.parameters["public"])
+        assertNull(minimalUpdate.url.parameters["songIdToAdd"])
+        assertNull(minimalUpdate.url.parameters["songIndexToRemove"])
+
+        val delete = server.requests[3]
+        assertEquals("/rest/deletePlaylist", delete.url.encodedPath)
+        assertEquals("pl-3", delete.url.parameters["id"])
+    }
+
+    @Test
+    fun getTopSongsSendsArtistAndCountAndMapsTracks() = runTest {
+        val server = RecordedClient { _ ->
+            HttpStatusCode.OK to envelope(
+                payload = """
+                    "topSongs":{"song":[
+                      {"id":"t-top-1","title":"Star","artist":"天海春香","album":"Best","duration":210},
+                      {"id":"t-top-2","title":"Moon","artist":"天海春香","album":"Best","duration":230}
+                    ]}
+                """.trimIndent(),
+            )
+        }
+
+        val top = server.client.getTopSongs("天海春香", count = 5)
+        assertEquals(2, top.size)
+        assertEquals("t-top-1", top[0].id)
+        assertEquals("Star", top[0].title)
+        assertEquals("天海春香", top[0].artist)
+        assertEquals("t-top-2", top[1].id)
+
+        server.client.getTopSongs("天海春香")
+
+        val first = server.requests[0]
+        assertEquals("/rest/getTopSongs", first.url.encodedPath)
+        assertEquals("天海春香", first.url.parameters["artist"])
+        assertEquals("5", first.url.parameters["count"])
+        assertEquals("20", server.requests[1].url.parameters["count"])
+    }
+
+    @Test
+    fun playlistSyncAndSongEndpointsDoNotRetryCredentialErrorsOrExposeAuthUrls() = runTest {
+        val server = RecordedClient(auth = SubsonicAuth.ApiKey("nds_secret_key")) { _ ->
+            HttpStatusCode.OK to envelope(
+                status = "failed",
+                error = """{"code":44,"message":"expired"}""",
+            )
+        }
+
+        val calls: List<suspend () -> Unit> = listOf(
+            { server.client.createPlaylist("Mix") },
+            { server.client.updatePlaylist("pl-1", name = "Mix") },
+            { server.client.deletePlaylist("pl-1") },
+            { server.client.getSong("t-1") },
+            { server.client.getTopSongs("Artist") },
+        )
+        calls.forEach { call ->
+            val before = server.requests.size
+            val error = assertFailsWith<SubsonicApiException> { call() }
+            assertEquals(44, error.code)
+            assertTrue(error.isCredentialError)
+            assertFalse(error.isAutoRetryAllowed)
+            assertEquals("API Key 无效或已过期（44）", error.message)
+            assertFalse(error.message.orEmpty().contains("nds_secret_key"))
+            assertFalse(error.message.orEmpty().contains("http", ignoreCase = true))
+            assertEquals(before + 1, server.requests.size)
+        }
+        assertEquals(5, server.requests.size)
+    }
+
+    @Test
+    fun trackOuterArtistPrefersDisplayArtistAndFallsBackToArtist() {
+        val withDisplay = Track(id = "t-1", title = "Koi", artist = "Standard", displayArtist = "Display")
+        assertEquals("Display", withDisplay.outerArtist)
+
+        val blankDisplay = Track(id = "t-2", title = "Koi", artist = "Standard", displayArtist = "  ")
+        assertEquals("Standard", blankDisplay.outerArtist)
+
+        val noDisplay = Track(id = "t-3", title = "Koi", artist = "Standard")
+        assertEquals("Standard", noDisplay.outerArtist)
+    }
+
+    @Test
+    fun trackCreditGroupsFiltersPerformersCaseInsensitivelyAndFallsBackToOuterArtistSplit() {
+        val track = Track(
+            id = "t-1",
+            title = "Koi",
+            artist = "天海春香 · 高槻やよい",
+            displayArtist = "天海春香 • 高槻やよい",
+            artists = listOf(
+                ArtistRef(id = "a-haruka", name = "天海春香"),
+                ArtistRef(id = "a-yayoi", name = "高槻やよい"),
+                ArtistRef(id = "a-iguchi", name = "井口裕香"),
+            ),
+            contributors = listOf(
+                Contributor(role = "Performer", name = " 井口裕香 ", artistId = "a-iguchi"),
+                Contributor(role = "composer", name = "佐藤貴文", artistId = "c-1"),
+                Contributor(role = "lyricist", name = "モモキエイジ", artistId = "l-1"),
+                Contributor(role = "arranger", name = "半田翼", artistId = "r-1", subRole = "strings"),
+                Contributor(role = "producer", name = "制作P", artistId = "p-1"),
+            ),
+        )
+
+        val credits = track.creditGroups()
+        assertEquals(listOf("天海春香", "高槻やよい"), credits.idols.map { it.name })
+        assertEquals(listOf("a-haruka", "a-yayoi"), credits.idols.map { it.id })
+        assertEquals(listOf(" 井口裕香 "), credits.performers.map { it.name })
+        assertEquals(listOf("佐藤貴文"), credits.composers.map { it.name })
+        assertEquals(listOf("モモキエイジ"), credits.lyricists.map { it.name })
+        assertEquals("strings", credits.arrangers.single().subRole)
+        assertEquals(listOf("制作P"), credits.others.map { it.name })
+
+        val fallback = Track(
+            id = "t-2",
+            title = "Fallback",
+            artist = "天海春香 · 高槻やよい",
+            displayArtist = " ",
+        )
+        assertEquals(
+            listOf("天海春香", "高槻やよい"),
+            fallback.creditGroups().idols.map { it.name },
+        )
+
+        val derivedDisplay = Track(
+            id = "t-3",
+            title = "Split Display",
+            artist = "A",
+            displayArtist = "A • B · C",
+        )
+        assertEquals(
+            listOf("A", "B", "C"),
+            derivedDisplay.creditGroups().idols.map { it.name },
+        )
+    }
+
+    @Test
+    fun albumMultiDiscDetectionAndDiscSectionsUseTitleAndCoverFallbacks() {
+        val albumArt = "http://example.test/album-cover"
+        val single = Album(
+            id = "al-single",
+            name = "Single",
+            artworkUrl = albumArt,
+            tracks = listOf(Track(id = "t-1", title = "One", artist = "A", discNumber = 1)),
+        )
+        assertFalse(single.isMultiDisc)
+        val singleSection = single.discSections().single()
+        assertEquals(1, singleSection.discNumber)
+        assertEquals("Disc 1", singleSection.title)
+        assertEquals(albumArt, singleSection.artworkUrl)
+
+        val distinctDiscs = Album(
+            id = "al-two",
+            name = "Two Discs",
+            tracks = listOf(
+                Track(id = "t-1", title = "One", artist = "A", discNumber = 1),
+                Track(id = "t-2", title = "Two", artist = "A", discNumber = 2),
+            ),
+        )
+        assertTrue(distinctDiscs.isMultiDisc)
+
+        val highDiscOnly = Album(
+            id = "al-high",
+            name = "High Disc",
+            tracks = listOf(Track(id = "t-1", title = "One", artist = "A", discNumber = 2)),
+        )
+        assertTrue(highDiscOnly.isMultiDisc)
+
+        val titledDiscs = Album(
+            id = "al-titles",
+            name = "Titles",
+            discTitles = listOf(DiscTitle(disc = 1, title = "Vocal"), DiscTitle(disc = 2, title = "Off Vocal")),
+        )
+        assertTrue(titledDiscs.isMultiDisc)
+
+        val multi = Album(
+            id = "al-multi",
+            name = "Multi",
+            artworkUrl = albumArt,
+            discTitles = listOf(
+                DiscTitle(disc = 1, title = "", artworkUrl = "http://example.test/disc-1"),
+                DiscTitle(disc = 2, title = "   ", artworkUrl = null),
+            ),
+            tracks = listOf(
+                Track(id = "t-3", title = "Three", artist = "A", discNumber = 2),
+                Track(id = "t-1", title = "One", artist = "A", discNumber = 1),
+            ),
+        )
+        val sections = multi.discSections()
+        assertEquals(listOf(1, 2), sections.map { it.discNumber })
+        assertEquals("Disc 1", sections[0].title)
+        assertEquals("http://example.test/disc-1", sections[0].artworkUrl)
+        assertEquals(listOf("t-1"), sections[0].tracks.map { it.id })
+        assertEquals("Disc 2", sections[1].title)
+        assertEquals(albumArt, sections[1].artworkUrl)
+        assertEquals(listOf("t-3"), sections[1].tracks.map { it.id })
     }
 }
 
