@@ -43,3 +43,5 @@ class NoOpAudioPlayerEngine(
 
     override fun release() = Unit
 }
+
+expect fun createPlatformAudioPlayerEngine(): AudioPlayerEngine

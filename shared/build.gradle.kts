@@ -52,10 +52,20 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
+            implementation(libs.androidx.media3.exoplayer)
+            implementation(libs.androidx.media3.session)
         }
         getByName("desktopMain") {
             dependencies {
                 implementation(libs.ktor.client.cio)
+                val mediampMpv = libs.mediamp.mpv.asProvider().get()
+                implementation("${mediampMpv.group}:${mediampMpv.name}:${mediampMpv.version}") {
+                    exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended")
+                }
+                val mediampMpvWin = libs.mediamp.mpv.runtime.windows.x64.get()
+                runtimeOnly("${mediampMpvWin.group}:${mediampMpvWin.name}:${mediampMpvWin.version}") {
+                    exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended")
+                }
             }
         }
         commonTest.dependencies {
