@@ -14,24 +14,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.core.playback.PlaybackSnapshot
+import com.kaori.shared.core.playback.PlaybackStatus
+import com.kaori.shared.core.playback.RepeatMode
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kyant.backdrop.Backdrop
 
+@Suppress("DEPRECATION")
 @Composable
 fun PlayerBar(
     track: Track,
@@ -46,9 +60,39 @@ fun PlayerBar(
     onQueueToggle: () -> Unit,
     modifier: Modifier = Modifier,
     progress: Float = 0f,
+    playback: PlaybackSnapshot = PlaybackSnapshot(),
+    repeatMode: RepeatMode = RepeatMode.Off,
+    shuffleEnabled: Boolean = false,
+    onSeekTo: (Long) -> Unit = {},
+    onVolumeChange: (Float) -> Unit = {},
+    onCycleRepeatMode: () -> Unit = {},
+    onToggleShuffle: () -> Unit = {},
 ) {
+    val scheme = MaterialTheme.colorScheme
     val shape: Shape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
     val barHeight = if (expanded) 84.dp else 64.dp
+    val durationMillis = playback.durationMillis.takeIf { it > 0L }
+        ?: track.durationSeconds.coerceAtLeast(0).toLong() * 1000L
+    val rawPositionMillis = if (playback.durationMillis > 0L || playback.status != PlaybackStatus.Idle) {
+        playback.positionMillis
+    } else {
+        (durationMillis * progress).toLong()
+    }
+    val basePositionMillis = if (durationMillis > 0L) {
+        rawPositionMillis.coerceIn(0L, durationMillis)
+    } else {
+        rawPositionMillis.coerceAtLeast(0L)
+    }
+    val fraction = if (durationMillis > 0L) {
+        (basePositionMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
+    } else {
+        progress.coerceIn(0f, 1f)
+    }
+    val isLoading = playback.status == PlaybackStatus.Loading
+
+    var dragPositionMillis by remember(track.id) { mutableStateOf<Long?>(null) }
+    val displayPositionMillis = dragPositionMillis ?: basePositionMillis
+
     GlassSurface(
         backdrop = backdrop,
         glassEnabled = glassEnabled,
@@ -74,69 +118,138 @@ fun PlayerBar(
                     text = track.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "${track.artist} · ${track.album}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
-                ProgressBar(progress = progress, modifier = Modifier.fillMaxWidth())
-                if (expanded) {
-                    Spacer(Modifier.height(2.dp))
-                    Row(
+                if (!expanded) {
+                    Spacer(Modifier.height(4.dp))
+                    ProgressBar(
+                        progress = fraction,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = formatTime((track.durationSeconds * progress).toInt()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = formatTime(track.durationSeconds),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        activeColor = scheme.primary,
+                    )
                 }
             }
-            Spacer(Modifier.width(8.dp))
+
             if (expanded) {
+                Spacer(Modifier.width(12.dp))
+                Row(
+                    modifier = Modifier.weight(1.25f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = formatPlaybackTime(displayPositionMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = if (durationMillis > 0L) {
+                            (displayPositionMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        },
+                        onValueChange = { value ->
+                            if (durationMillis > 0L) {
+                                dragPositionMillis = (value * durationMillis)
+                                    .toLong()
+                                    .coerceIn(0L, durationMillis)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            val target = dragPositionMillis
+                            dragPositionMillis = null
+                            if (target != null) onSeekTo(target)
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = durationMillis > 0L,
+                        valueRange = 0f..1f,
+                        colors = AppAccents.sliderColors(),
+                    )
+                    Text(
+                        text = formatPlaybackTime(durationMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                PlayerIconButton(
+                    icon = KaoriIcons.Shuffle,
+                    contentDescription = "随机播放",
+                    tint = if (shuffleEnabled) scheme.primary else scheme.onSurfaceVariant,
+                    onClick = onToggleShuffle,
+                    size = 34.dp,
+                    iconSize = 20.dp,
+                )
                 PlayerIconButton(
                     icon = KaoriIcons.SkipPrevious,
                     contentDescription = "上一首",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = scheme.onSurface,
                     onClick = onPrevious,
+                    size = 36.dp,
                 )
-            }
-            PlayPauseButton(isPlaying = isPlaying, onClick = onPlayToggle)
-            if (expanded) {
+                PlayPauseButton(
+                    isPlaying = isPlaying,
+                    loading = isLoading,
+                    onClick = onPlayToggle,
+                )
                 PlayerIconButton(
                     icon = KaoriIcons.SkipNext,
                     contentDescription = "下一首",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = scheme.onSurface,
                     onClick = onNext,
+                    size = 36.dp,
+                )
+                RepeatButton(
+                    repeatMode = repeatMode,
+                    onClick = onCycleRepeatMode,
+                )
+                val muted = playback.volume <= 0.001f
+                PlayerIconButton(
+                    icon = if (muted) KaoriIcons.VolumeOff else KaoriIcons.VolumeUp,
+                    contentDescription = if (muted) "取消静音" else "静音",
+                    tint = if (muted) scheme.primary else scheme.onSurfaceVariant,
+                    onClick = { onVolumeChange(if (muted) 1f else 0f) },
+                    size = 34.dp,
+                    iconSize = 20.dp,
+                )
+                PlayerIconButton(
+                    icon = KaoriIcons.QueueMusic,
+                    contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
+                    tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
+                    onClick = onQueueToggle,
+                    size = 36.dp,
+                )
+            } else {
+                Spacer(Modifier.width(8.dp))
+                PlayPauseButton(
+                    isPlaying = isPlaying,
+                    loading = isLoading,
+                    onClick = onPlayToggle,
+                )
+                PlayerIconButton(
+                    icon = KaoriIcons.QueueMusic,
+                    contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
+                    tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
+                    onClick = onQueueToggle,
                 )
             }
-            PlayerIconButton(
-                icon = KaoriIcons.QueueMusic,
-                contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
-                tint = if (queueOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = onQueueToggle,
-            )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PlayPauseButton(
     isPlaying: Boolean,
+    loading: Boolean,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -149,11 +262,58 @@ private fun PlayPauseButton(
         shadowElevation = 1.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (isPlaying) KaoriIcons.Pause else KaoriIcons.Play,
-                contentDescription = if (isPlaying) "暂停" else "播放",
-                tint = AppAccents.onFill,
-                modifier = Modifier.size(22.dp),
+            if (loading) {
+                LoadingIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = AppAccents.onFill,
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) KaoriIcons.Pause else KaoriIcons.Play,
+                    contentDescription = if (isPlaying) "暂停" else "播放",
+                    tint = AppAccents.onFill,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepeatButton(
+    repeatMode: RepeatMode,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val active = repeatMode != RepeatMode.Off
+    val tint = if (active) scheme.primary else scheme.onSurfaceVariant
+    val description = when (repeatMode) {
+        RepeatMode.Off -> "循环播放"
+        RepeatMode.All -> "列表循环"
+        RepeatMode.One -> "单曲循环"
+    }
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = KaoriIcons.Repeat,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        if (repeatMode == RepeatMode.One) {
+            Text(
+                text = "1",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = tint,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 3.dp, bottom = 1.dp),
             )
         }
     }
@@ -161,14 +321,16 @@ private fun PlayPauseButton(
 
 @Composable
 private fun PlayerIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
-    tint: androidx.compose.ui.graphics.Color,
+    tint: Color,
     onClick: () -> Unit,
+    size: Dp = 38.dp,
+    iconSize: Dp = 22.dp,
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(size)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -177,7 +339,7 @@ private fun PlayerIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(iconSize),
         )
     }
 }
@@ -257,7 +419,14 @@ fun QueuePanel(
     }
 }
 
-private fun formatTime(totalSeconds: Int): String {
-    val safe = totalSeconds.coerceAtLeast(0)
-    return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
+private fun formatPlaybackTime(millis: Long): String {
+    val totalSeconds = millis.coerceAtLeast(0L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "$hours:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}"
+    } else {
+        "$minutes:${seconds.toString().padStart(2, '0')}"
+    }
 }

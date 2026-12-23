@@ -8,6 +8,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.createPlatformSettingsStorage
+import com.kaori.shared.core.data.createScrobbleQueueStorage
+import com.kaori.shared.core.playback.ScrobbleQueue
+import com.kaori.shared.core.playback.createPlatformAudioPlayerEngine
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.LocalKaoriResolvedTheme
@@ -19,8 +22,15 @@ fun KaoriApp(
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
     val settingsRepository = remember { KaoriSettingsRepository(createPlatformSettingsStorage()) }
-    val controller = remember(initialState) {
-        KaoriAppController(initialState = initialState, settingsRepository = settingsRepository)
+    val audioEngine = remember { createPlatformAudioPlayerEngine() }
+    val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage()) }
+    val controller = remember(initialState, audioEngine, scrobbleQueue) {
+        KaoriAppController(
+            initialState = initialState,
+            settingsRepository = settingsRepository,
+            audioEngine = audioEngine,
+            scrobbleQueue = scrobbleQueue,
+        )
     }
     DisposableEffect(controller) {
         onDispose { controller.close() }

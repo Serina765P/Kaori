@@ -49,6 +49,7 @@ import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.components.LiquidBottomBar
 import com.kaori.shared.ui.components.PlayerBar
 import com.kaori.shared.ui.components.QueuePanel
+import com.kaori.shared.ui.components.TopErrorMessageHost
 import com.kaori.shared.ui.components.mainBottomBarBottomInset
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
@@ -136,7 +137,13 @@ fun KaoriShell(
                             onPrevious = controller::previousTrack,
                             onNext = controller::nextTrack,
                             onQueueToggle = controller::toggleQueue,
-                            progress = 0f,
+                            playback = state.playback,
+                            repeatMode = state.repeatMode,
+                            shuffleEnabled = state.shuffleEnabled,
+                            onSeekTo = controller::seekTo,
+                            onVolumeChange = controller::setVolume,
+                            onCycleRepeatMode = controller::cycleRepeatMode,
+                            onToggleShuffle = controller::toggleShuffle,
                         )
                     }
                 }
@@ -180,7 +187,13 @@ fun KaoriShell(
                         onPrevious = controller::previousTrack,
                         onNext = controller::nextTrack,
                         onQueueToggle = controller::toggleQueue,
-                        progress = 0f,
+                        playback = state.playback,
+                        repeatMode = state.repeatMode,
+                        shuffleEnabled = state.shuffleEnabled,
+                        onSeekTo = controller::seekTo,
+                        onVolumeChange = controller::setVolume,
+                        onCycleRepeatMode = controller::cycleRepeatMode,
+                        onToggleShuffle = controller::toggleShuffle,
                     )
                 }
                 LiquidBottomBar(
@@ -191,6 +204,16 @@ fun KaoriShell(
                 )
             }
         }
+
+        TopErrorMessageHost(
+            message = state.playbackError,
+            onDismiss = controller::clearPlaybackError,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                ),
+        )
     }
 }
 

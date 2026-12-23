@@ -17,6 +17,18 @@ import com.kaori.shared.core.network.OpenSubsonicClient
 import com.kaori.shared.core.network.OpenSubsonicClientFactory
 import com.kaori.shared.core.network.ServerConnectionInfo
 import com.kaori.shared.core.network.SubsonicException
+import com.kaori.shared.core.network.SubsonicHttpException
+import com.kaori.shared.core.playback.AudioPlayerEngine
+import com.kaori.shared.core.playback.NoOpAudioPlayerEngine
+import com.kaori.shared.core.playback.PlaybackRequest
+import com.kaori.shared.core.playback.PlaybackSnapshot
+import com.kaori.shared.core.playback.PlaybackStatus
+import com.kaori.shared.core.playback.RepeatMode
+import com.kaori.shared.core.playback.ScrobbleQueue
+import com.kaori.shared.core.playback.SeekAction
+import com.kaori.shared.core.playback.StreamSeekStrategy
+import com.kaori.shared.core.playback.currentEpochMillis
+import com.kaori.shared.core.playback.shouldScrobble
 import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPaletteId
@@ -103,6 +115,10 @@ data class KaoriUiState(
     val searchLoading: Boolean = false,
     val searchError: String? = null,
     val searchErrorIsCredential: Boolean = false,
+    val playback: PlaybackSnapshot = PlaybackSnapshot(),
+    val repeatMode: RepeatMode = RepeatMode.Off,
+    val shuffleEnabled: Boolean = false,
+    val playbackError: String? = null,
 ) {
     val activeServer: ServerConfig?
         get() = servers.firstOrNull { it.id == activeServerId }
@@ -128,6 +144,8 @@ class KaoriAppController(
     initialState: KaoriUiState = KaoriUiState(),
     private val settingsRepository: KaoriSettingsRepository? = null,
     private val clientFactory: OpenSubsonicClientFactory = OpenSubsonicClientFactory(),
+    private val audioEngine: AudioPlayerEngine = NoOpAudioPlayerEngine(),
+    private val scrobbleQueue: ScrobbleQueue? = null,
 ) {
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
@@ -139,8 +157,20 @@ class KaoriAppController(
     private var albumJob: Job? = null
     private var searchJob: Job? = null
     private var testConnectionJob: Job? = null
+    private var engineJob: Job? = null
+    private var probeJob: Job? = null
+    private var playSessionId: String = ""
+    private var currentLoadedTrackId: String? = null
+    private var scrobbledSessionId: String? = null
+    private var endedHandled: Boolean = false
+    private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
 
     init {
+        engineJob = scope.launch {
+            audioEngine.state.collect { snapshot ->
+                onPlaybackSnapshot(snapshot)
+            }
+        }
         val repository = settingsRepository
         if (repository != null) {
             val persisted = repository.load()
@@ -174,7 +204,12 @@ class KaoriAppController(
 
     fun close() {
         cancelDataJobs()
+        probeJob?.cancel()
+        probeJob = null
+        engineJob?.cancel()
+        engineJob = null
         scope.cancel()
+        audioEngine.release()
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -310,6 +345,10 @@ class KaoriAppController(
                         homeError = null,
                         homeErrorIsCredential = false,
                     )
+                }
+                val serverId = _state.value.activeServerId
+                if (serverId != null && activeClient === client) {
+                    launchScrobbleFlush(client, serverId)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -533,8 +572,30 @@ class KaoriAppController(
     }
 
     fun togglePlayback() {
-        if (_state.value.queue.isEmpty()) return
-        _state.update { it.copy(isPlaying = !it.isPlaying) }
+        val snapshotState = _state.value
+        val track = snapshotState.currentTrack
+        if (snapshotState.queue.isEmpty() || track == null) return
+        val client = activeClient
+        if (client == null || isDemoTrack(track)) {
+            _state.update { it.copy(isPlaying = !it.isPlaying) }
+            return
+        }
+        when (snapshotState.playback.status) {
+            PlaybackStatus.Idle, PlaybackStatus.Ended, PlaybackStatus.Error -> startRealPlayback(
+                client = client,
+                track = track,
+                acceptRanges = true,
+                startPositionMillis = 0L,
+                timeOffsetSeconds = null,
+                autoPlay = true,
+                newSession = true,
+            )
+            else -> if (snapshotState.playback.status == PlaybackStatus.Playing || snapshotState.isPlaying) {
+                audioEngine.pause()
+            } else {
+                audioEngine.play()
+            }
+        }
     }
 
     fun toggleQueue() {
@@ -549,14 +610,30 @@ class KaoriAppController(
     fun playTrack(index: Int) {
         val queueSize = _state.value.queue.size
         if (queueSize == 0) return
-        _state.update { it.copy(currentTrackIndex = index.mod(queueSize), isPlaying = true) }
+        playTrackAtIndex(index.mod(queueSize), autoPlay = true)
     }
 
     fun playTrack(track: Track, context: List<Track> = listOf(track)) {
         val queue = if (context.any { it.id == track.id }) context else listOf(track)
         if (queue.isEmpty()) return
         val index = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        _state.update { it.copy(queue = queue, currentTrackIndex = index, isPlaying = true) }
+        _state.update { it.copy(queue = queue, currentTrackIndex = index) }
+        val client = activeClient
+        if (client == null || isDemoTrack(track)) {
+            resetPlaybackSession()
+            endedHandled = false
+            _state.update { it.copy(isPlaying = true) }
+        } else {
+            startRealPlayback(
+                client = client,
+                track = track,
+                acceptRanges = true,
+                startPositionMillis = 0L,
+                timeOffsetSeconds = null,
+                autoPlay = true,
+                newSession = true,
+            )
+        }
     }
 
     fun selectTrack(index: Int) {
@@ -566,16 +643,341 @@ class KaoriAppController(
     }
 
     fun nextTrack() {
-        val queueSize = _state.value.queue.size
+        val current = _state.value
+        val queueSize = current.queue.size
         if (queueSize == 0) return
-        _state.update { it.copy(currentTrackIndex = (it.currentTrackIndex + 1).mod(queueSize)) }
+        val nextIndex = if (current.shuffleEnabled) {
+            randomIndexExcluding(current.currentTrackIndex, queueSize)
+        } else {
+            (current.currentTrackIndex + 1).mod(queueSize)
+        }
+        playTrackAtIndex(nextIndex, autoPlay = true)
     }
 
     fun previousTrack() {
-        val queueSize = _state.value.queue.size
+        val current = _state.value
+        val queueSize = current.queue.size
         if (queueSize == 0) return
-        _state.update { it.copy(currentTrackIndex = (it.currentTrackIndex - 1 + queueSize).mod(queueSize)) }
+        val track = current.currentTrack ?: return
+        if (hasRealPlayback(track) && current.playback.positionMillis > 3_000L) {
+            seekTo(0L)
+            return
+        }
+        val previousIndex = if (current.shuffleEnabled) {
+            randomIndexExcluding(current.currentTrackIndex, queueSize)
+        } else {
+            (current.currentTrackIndex - 1 + queueSize).mod(queueSize)
+        }
+        playTrackAtIndex(previousIndex, autoPlay = true)
     }
+
+    fun seekTo(positionMillis: Long) {
+        val current = _state.value
+        val track = current.currentTrack ?: return
+        val client = activeClient ?: return
+        if (isDemoTrack(track)) return
+        val durationMillis = effectiveDurationMillis(track, current.playback)
+        val acceptRanges = streamAcceptRangesCache[track.id] ?: true
+        val wasPlaying = current.isPlaying || current.playback.status == PlaybackStatus.Playing
+        when (val action = StreamSeekStrategy.resolveSeek(positionMillis, durationMillis, acceptRanges)) {
+            is SeekAction.Direct -> audioEngine.seekTo(action.positionMillis)
+            is SeekAction.ReloadWithTimeOffset -> {
+                val url = client.streamUrl(track.id, timeOffsetSeconds = action.offsetSeconds)
+                audioEngine.load(
+                    PlaybackRequest(
+                        track = track,
+                        streamUrl = url,
+                        acceptRanges = false,
+                        startPositionMillis = action.displayPositionMillis,
+                        timeOffsetSeconds = action.offsetSeconds,
+                    ),
+                    autoPlay = wasPlaying,
+                )
+            }
+        }
+    }
+
+    fun setVolume(volume: Float) {
+        audioEngine.setVolume(volume.coerceIn(0f, 1f))
+    }
+
+    fun cycleRepeatMode() {
+        _state.update { current ->
+            val next = when (current.repeatMode) {
+                RepeatMode.Off -> RepeatMode.All
+                RepeatMode.All -> RepeatMode.One
+                RepeatMode.One -> RepeatMode.Off
+            }
+            current.copy(repeatMode = next)
+        }
+    }
+
+    fun toggleShuffle() {
+        _state.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+    }
+
+    fun clearPlaybackError() {
+        _state.update { it.copy(playbackError = null) }
+    }
+
+    private fun onPlaybackSnapshot(snapshot: PlaybackSnapshot) {
+        _state.update { current ->
+            val mirrorIsPlaying = snapshot.status != PlaybackStatus.Idle ||
+                currentLoadedTrackId != null ||
+                activeClient != null ||
+                current.queue.isEmpty()
+            current.copy(
+                playback = snapshot,
+                isPlaying = if (mirrorIsPlaying) snapshot.status == PlaybackStatus.Playing else current.isPlaying,
+                playbackError = if (snapshot.status == PlaybackStatus.Error) {
+                    sanitizePlaybackError(snapshot.errorMessage)
+                } else {
+                    current.playbackError
+                },
+            )
+        }
+        val current = _state.value
+        val track = current.currentTrack
+        if (track != null && hasRealPlayback(track) && playSessionId.isNotEmpty()) {
+            maybeEnqueueScrobble(track, snapshot)
+        }
+        if (snapshot.status == PlaybackStatus.Ended) {
+            if (!endedHandled) {
+                endedHandled = true
+                handleTrackEnded()
+            }
+        } else {
+            endedHandled = false
+        }
+    }
+
+    private fun playTrackAtIndex(index: Int, autoPlay: Boolean) {
+        val current = _state.value
+        val queueSize = current.queue.size
+        if (queueSize == 0) return
+        val resolved = index.mod(queueSize)
+        val track = current.queue[resolved]
+        _state.update { it.copy(currentTrackIndex = resolved) }
+        val client = activeClient
+        if (client == null || isDemoTrack(track)) {
+            resetPlaybackSession()
+            endedHandled = false
+            _state.update { it.copy(isPlaying = autoPlay) }
+        } else {
+            startRealPlayback(
+                client = client,
+                track = track,
+                acceptRanges = true,
+                startPositionMillis = 0L,
+                timeOffsetSeconds = null,
+                autoPlay = autoPlay,
+                newSession = true,
+            )
+        }
+    }
+
+    private fun startRealPlayback(
+        client: OpenSubsonicClient,
+        track: Track,
+        acceptRanges: Boolean,
+        startPositionMillis: Long,
+        timeOffsetSeconds: Int?,
+        autoPlay: Boolean,
+        newSession: Boolean,
+    ) {
+        if (newSession) {
+            playSessionId = generatePlaySessionId()
+            scrobbledSessionId = null
+            _state.update { it.copy(playbackError = null) }
+        }
+        currentLoadedTrackId = track.id
+        val url = if (timeOffsetSeconds != null) {
+            client.streamUrl(id = track.id, timeOffsetSeconds = timeOffsetSeconds)
+        } else {
+            client.streamUrl(id = track.id)
+        }
+        audioEngine.load(
+            PlaybackRequest(
+                track = track,
+                streamUrl = url,
+                acceptRanges = acceptRanges,
+                startPositionMillis = startPositionMillis,
+                timeOffsetSeconds = timeOffsetSeconds ?: 0,
+            ),
+            autoPlay = autoPlay,
+        )
+        if (newSession) {
+            reportNowPlaying(client, track, startPositionMillis)
+            launchStreamProbe(client, track)
+        }
+    }
+
+    private fun launchStreamProbe(client: OpenSubsonicClient, track: Track) {
+        probeJob?.cancel()
+        probeJob = scope.launch {
+            try {
+                val info = client.probeStream(track.id)
+                if (activeClient === client) {
+                    streamAcceptRangesCache[track.id] = info.acceptRanges
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SubsonicException) {
+                if (activeClient === client && currentLoadedTrackId == track.id && e.isCredentialProbeError()) {
+                    _state.update { it.copy(playbackError = e.userMessage()) }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun reportNowPlaying(client: OpenSubsonicClient, track: Track, positionMillis: Long) {
+        scope.launch {
+            try {
+                client.reportPlayback(
+                    id = track.id,
+                    positionMillis = positionMillis.coerceAtLeast(0L),
+                    state = "playing",
+                    ignoreScrobble = true,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient === client && currentLoadedTrackId == track.id && e.isCredentialError()) {
+                    _state.update { it.copy(playbackError = e.userMessage()) }
+                }
+            }
+        }
+    }
+
+    private fun maybeEnqueueScrobble(track: Track, snapshot: PlaybackSnapshot) {
+        val queue = scrobbleQueue ?: return
+        val current = _state.value
+        val serverId = current.activeServerId ?: return
+        if (playSessionId.isEmpty() || scrobbledSessionId == playSessionId) return
+        val duration = effectiveDurationMillis(track, snapshot)
+        if (!shouldScrobble(snapshot.positionMillis, duration)) return
+        scrobbledSessionId = playSessionId
+        queue.enqueue(
+            serverId = serverId,
+            trackId = track.id,
+            playSessionId = playSessionId,
+            playedAtMillis = currentEpochMillis(),
+        )
+        launchScrobbleFlush(activeClient, serverId)
+    }
+
+    private fun launchScrobbleFlush(client: OpenSubsonicClient?, serverId: String) {
+        if (client == null || scrobbleQueue == null) return
+        scope.launch {
+            flushScrobbles(client, serverId)
+        }
+    }
+
+    private suspend fun flushScrobbles(client: OpenSubsonicClient, serverId: String) {
+        val queue = scrobbleQueue ?: return
+        try {
+            queue.flush(serverId) { pending ->
+                if (activeClient !== client) throw CancellationException("client changed")
+                client.scrobble(
+                    id = pending.trackId,
+                    submission = true,
+                    timeMillis = pending.playedAtMillis,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleTrackEnded() {
+        val current = _state.value
+        val queue = current.queue
+        val track = current.currentTrack ?: return
+        val client = activeClient ?: return
+        if (queue.isEmpty() || isDemoTrack(track)) return
+        when (current.repeatMode) {
+            RepeatMode.One -> startRealPlayback(
+                client = client,
+                track = track,
+                acceptRanges = true,
+                startPositionMillis = 0L,
+                timeOffsetSeconds = null,
+                autoPlay = true,
+                newSession = true,
+            )
+            RepeatMode.All -> {
+                val nextIndex = if (current.shuffleEnabled) {
+                    randomIndexExcluding(current.currentTrackIndex, queue.size)
+                } else {
+                    (current.currentTrackIndex + 1).mod(queue.size)
+                }
+                playTrackAtIndex(nextIndex, autoPlay = true)
+            }
+            RepeatMode.Off -> {
+                if (current.shuffleEnabled) {
+                    playTrackAtIndex(
+                        randomIndexExcluding(current.currentTrackIndex, queue.size),
+                        autoPlay = true,
+                    )
+                } else if (current.currentTrackIndex < queue.lastIndex) {
+                    playTrackAtIndex(current.currentTrackIndex + 1, autoPlay = true)
+                } else {
+                    _state.update { it.copy(isPlaying = false) }
+                    resetPlaybackSession()
+                    audioEngine.stop()
+                }
+            }
+        }
+    }
+
+    private fun isDemoTrack(track: Track): Boolean =
+        KaoriDemoData.tracks.any { it.id == track.id }
+
+    private fun hasRealPlayback(track: Track): Boolean =
+        activeClient != null && !isDemoTrack(track)
+
+    private fun effectiveDurationMillis(track: Track, playback: PlaybackSnapshot): Long {
+        val playbackDuration = playback.durationMillis
+        if (playbackDuration > 0L) return playbackDuration
+        return track.durationSeconds.coerceAtLeast(0) * 1000L
+    }
+
+    private fun generatePlaySessionId(): String =
+        "play-${Random.nextLong().toString().replace("-", "")}"
+
+    private fun randomIndexExcluding(currentIndex: Int, size: Int): Int {
+        if (size <= 1) return 0
+        val current = currentIndex.coerceIn(0, size - 1)
+        val pick = Random.nextInt(size - 1)
+        return if (pick >= current) pick + 1 else pick
+    }
+
+    private fun resetPlaybackSession() {
+        probeJob?.cancel()
+        probeJob = null
+        playSessionId = ""
+        currentLoadedTrackId = null
+        scrobbledSessionId = null
+    }
+
+    private fun sanitizePlaybackError(message: String?): String {
+        val text = message?.trim().orEmpty()
+        if (text.isEmpty()) return "播放失败"
+        if (
+            text.contains("://", ignoreCase = true) ||
+            text.contains("?u=", ignoreCase = true) ||
+            text.contains("&t=", ignoreCase = true) ||
+            text.contains("apikey=", ignoreCase = true)
+        ) {
+            return "播放失败"
+        }
+        return text
+    }
+
+    private fun SubsonicException.isCredentialProbeError(): Boolean =
+        isCredentialError || (this is SubsonicHttpException && (statusCode == 401 || statusCode == 403))
 
     private fun ensureLibrarySectionLoaded(section: LibrarySection, force: Boolean = false) {
         val client = activeClient ?: return
@@ -645,6 +1047,13 @@ class KaoriAppController(
 
     private fun bindActiveClient(serverId: String?, refresh: Boolean) {
         cancelDataJobs()
+        val hadLoadedPlayback = currentLoadedTrackId != null
+        if (hadLoadedPlayback) {
+            audioEngine.stop()
+        }
+        resetPlaybackSession()
+        endedHandled = false
+        streamAcceptRangesCache.clear()
         val config = _state.value.servers.firstOrNull { it.id == serverId }
         activeClient = config?.let { clientFactory.create(it) }
         _state.update { state ->
@@ -661,7 +1070,7 @@ class KaoriAppController(
                 activeServerId = config?.id,
                 queue = queue,
                 currentTrackIndex = currentTrackIndex,
-                isPlaying = if (queue.isEmpty()) false else state.isPlaying,
+                isPlaying = if (queue.isEmpty() || hadLoadedPlayback) false else state.isPlaying,
                 queueOpen = if (clearDemoQueue || queue.isEmpty()) false else state.queueOpen,
                 connectionTest = ConnectionTestState.Idle,
                 homeFeed = HomeFeed(),
@@ -685,7 +1094,13 @@ class KaoriAppController(
                 searchLoading = false,
                 searchError = null,
                 searchErrorIsCredential = false,
+                playback = PlaybackSnapshot(),
+                playbackError = null,
             )
+        }
+        val boundClient = activeClient
+        if (config != null && boundClient != null) {
+            launchScrobbleFlush(boundClient, config.id)
         }
         if (config != null && refresh) {
             refreshHome()
