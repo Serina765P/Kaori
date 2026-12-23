@@ -55,6 +55,15 @@ object AppSurfaces {
 
     val insetActiveContainerColor: Color
         @Composable get() = insetActiveContainerColor(MaterialTheme.colorScheme)
+
+    fun surfaceBorderColor(scheme: ColorScheme): Color = when {
+        scheme.usesPureBlackSurfaces() -> scheme.outlineVariant.copy(alpha = 0.50f)
+        scheme.usesDarkSurfaces() -> scheme.outlineVariant.copy(alpha = 0.30f)
+        else -> Color.Transparent
+    }
+
+    val surfaceBorderColor: Color
+        @Composable get() = surfaceBorderColor(MaterialTheme.colorScheme)
 }
 
 fun ColorScheme.usesPureBlackSurfaces(): Boolean =

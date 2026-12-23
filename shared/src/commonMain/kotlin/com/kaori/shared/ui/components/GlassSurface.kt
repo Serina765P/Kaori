@@ -3,49 +3,117 @@ package com.kaori.shared.ui.components
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.theme.usesDarkSurfaces
+import com.kaori.shared.ui.platform.isLiquidGlassSupported
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.isRenderEffectSupported
-import com.kyant.backdrop.isRuntimeShaderSupported
 import com.kyant.backdrop.shadow.Shadow
+import kotlin.math.sign
+
+/** 悬浮面板液态玻璃配方。 */
+data class PanelGlassStyle(
+    val cornerRadiusDp: Float = 22f,
+    val blurRadiusDp: Float = 6f,
+    val refractionHeightDp: Float = 12f,
+    val refractionAmountFrac: Float = 0.5f,
+    val chromaticAberration: Boolean = true,
+    val surfaceAlpha: Float = 0.7f,
+)
 
 @Composable
-fun rememberLiquidGlassAvailable(): Boolean =
-    remember { isRenderEffectSupported() && isRuntimeShaderSupported() }
+fun rememberLiquidGlassAvailable(): Boolean = isLiquidGlassSupported()
 
 @Composable
-fun glassTintColor(): Color {
-    val scheme = MaterialTheme.colorScheme
-    return scheme.surfaceContainerHigh.copy(alpha = if (scheme.usesDarkSurfaces()) 0.74f else 0.68f)
+fun glassTintColor(surfaceAlpha: Float = 0.7f): Color {
+    val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
+    return (if (isLightTheme) Color.White else Color.Black)
+        .copy(alpha = surfaceAlpha.coerceIn(0f, 1f))
 }
 
 /**
- * 液态玻璃与不透明 Material 降级的统一容器：
- * - 开启且当前平台可用（Android 13+ / Desktop Skia）时，用 Backdrop 绘制模糊、折射、高光与投影；
- * - 关闭或不可用时，Crossfade 到同尺寸、同布局的不透明 Material 表面。
+ * 浮窗面板表面 Modifier：
+ * - 开启且支持时：colorControls(luminance 0.58/0.42, saturation 1.5) + blur(6.dp) +
+ *   lens(12.dp, minDimension * 0.5, depthEffect = true, chromaticAberration = true) +
+ *   纯白/纯黑 @ 0.70f 表层 + Highlight.Plain；
+ * - 关闭或不支持时：shadow(8.dp) + AppSurfaces.floatingPanelContainerColor + appDialogBorder(shape)。
+ */
+@Composable
+fun Modifier.panelGlassSurface(
+    backdrop: Backdrop,
+    glassEnabled: Boolean,
+    style: PanelGlassStyle = PanelGlassStyle(),
+    shape: Shape = RoundedCornerShape(style.cornerRadiusDp.dp),
+    fallbackColor: Color = AppSurfaces.floatingPanelContainerColor,
+    shadowElevation: Dp = 8.dp,
+    shadow: () -> Shadow = { Shadow.Default },
+    layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
+): Modifier {
+    if (!glassEnabled || !isLiquidGlassSupported()) {
+        return this
+            .then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
+            .shadow(elevation = shadowElevation, shape = shape, clip = false)
+            .background(fallbackColor, shape)
+            .appDialogBorder(shape)
+            .clip(shape)
+    }
+
+    val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
+    val luminance = if (isLightTheme) 0.58f else 0.42f
+    val overlayColor = if (isLightTheme) Color.White else Color.Black
+
+    return drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            val l = (luminance * 2f - 1f).let { sign(it) * it * it }
+            colorControls(
+                brightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l),
+                contrast = if (l > 0f) lerp(1f, 0f, l) else 1f,
+                saturation = 1.5f,
+            )
+            blur(style.blurRadiusDp.dp.toPx())
+            lens(
+                style.refractionHeightDp.dp.toPx(),
+                size.minDimension * style.refractionAmountFrac.coerceIn(0f, 1f),
+                depthEffect = true,
+                chromaticAberration = style.chromaticAberration,
+            )
+        },
+        highlight = { Highlight.Plain },
+        shadow = shadow,
+        layerBlock = layerBlock,
+        onDrawSurface = {
+            drawRect(overlayColor.copy(alpha = style.surfaceAlpha.coerceIn(0f, 1f)))
+        },
+    )
+}
+
+/**
+ * 液态玻璃与不透明 Material 降级的统一容器（保留兼容既有调用签名）。
  */
 @Composable
 fun GlassSurface(
@@ -53,17 +121,17 @@ fun GlassSurface(
     glassEnabled: Boolean,
     shape: Shape,
     modifier: Modifier = Modifier,
-    containerColor: Color = glassTintColor(),
-    fallbackColor: Color = AppSurfaces.modalContainerColor,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f),
-    shadowElevation: Dp = 14.dp,
+    style: PanelGlassStyle = PanelGlassStyle(),
+    containerColor: Color = glassTintColor(style.surfaceAlpha),
+    fallbackColor: Color = AppSurfaces.floatingPanelContainerColor,
+    shadowElevation: Dp = 8.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     contentAlignment: Alignment = Alignment.CenterStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val available = rememberLiquidGlassAvailable()
-    val active = glassEnabled && available
-    val dark = MaterialTheme.colorScheme.usesDarkSurfaces()
+    val active = glassEnabled && rememberLiquidGlassAvailable()
+    val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
+    val luminance = if (isLightTheme) 0.58f else 0.42f
 
     Box(modifier = modifier, contentAlignment = contentAlignment) {
         Crossfade(
@@ -80,17 +148,22 @@ fun GlassSurface(
                             backdrop = backdrop,
                             shape = { shape },
                             effects = {
-                                vibrancy()
-                                blur(18f.dp.toPx())
-                                lens(18f.dp.toPx(), 26f.dp.toPx())
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.8f) },
-                            shadow = {
-                                Shadow(
-                                    radius = shadowElevation,
-                                    color = Color.Black.copy(alpha = if (dark) 0.28f else 0.12f),
+                                val l = (luminance * 2f - 1f).let { sign(it) * it * it }
+                                colorControls(
+                                    brightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l),
+                                    contrast = if (l > 0f) lerp(1f, 0f, l) else 1f,
+                                    saturation = 1.5f,
+                                )
+                                blur(style.blurRadiusDp.dp.toPx())
+                                lens(
+                                    style.refractionHeightDp.dp.toPx(),
+                                    size.minDimension * style.refractionAmountFrac.coerceIn(0f, 1f),
+                                    depthEffect = true,
+                                    chromaticAberration = style.chromaticAberration,
                                 )
                             },
+                            highlight = { Highlight.Plain },
+                            shadow = { Shadow.Default },
                             onDrawSurface = { drawRect(containerColor) },
                         ),
                 )
@@ -99,9 +172,9 @@ fun GlassSurface(
                     Modifier
                         .fillMaxSize()
                         .shadow(elevation = shadowElevation, shape = shape, clip = false)
-                        .clip(shape)
                         .background(fallbackColor, shape)
-                        .border(1.dp, borderColor, shape),
+                        .appDialogBorder(shape)
+                        .clip(shape),
                 )
             }
         }
