@@ -371,12 +371,6 @@ private fun AppearanceSettingsSection(
                     text = "内置配色",
                     style = MaterialTheme.typography.bodyLarge,
                     color = scheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = resolved.palette.localizedName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
                 )
             }
             LazyRow(
