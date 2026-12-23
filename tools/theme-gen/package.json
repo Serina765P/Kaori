@@ -1,0 +1,13 @@
+{
+  "name": "kaori-theme-gen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node gen-themes.mjs",
+    "check": "node gen-themes.mjs --check"
+  },
+  "dependencies": {
+    "@material/material-color-utilities": "0.4.0"
+  }
+}
