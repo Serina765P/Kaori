@@ -1,0 +1,88 @@
+package com.kaori.shared.core.data
+
+import com.kaori.shared.core.model.AuthMode
+import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.theme.ThemeMode
+import com.kaori.shared.theme.generated.KaoriPaletteId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class SettingsRepositoryTest {
+    @Test
+    fun settingsRoundTripPersistsAppearanceServersAndActiveServer() {
+        val storage = InMemorySettingsStorage()
+        val repository = KaoriSettingsRepository(storage)
+        val server = ServerConfig(
+            id = "srv-1",
+            name = "Home Navidrome",
+            baseUrl = "https://music.example.com/",
+            authMode = AuthMode.Password,
+            username = "demo",
+            password = "secret-password",
+        )
+        val apiKeyServer = ServerConfig(
+            id = "srv-2",
+            name = "API Key Server",
+            baseUrl = "https://api.example.com",
+            authMode = AuthMode.ApiKey,
+            apiKey = "nds_secret_key",
+        )
+        val persisted = PersistedSettings(
+            appearance = PersistedAppearance(
+                themeMode = ThemeMode.Dark.name,
+                paletteId = KaoriPaletteId.Sakura.name,
+                dynamicColorEnabled = true,
+                amoledPureBlack = true,
+                glassBottomBarEnabled = false,
+                glassPanelsEnabled = false,
+            ),
+            servers = listOf(server, apiKeyServer),
+            activeServerId = "srv-2",
+        )
+
+        assertTrue(repository.save(persisted))
+        val loaded = repository.load()
+
+        assertEquals(ThemeMode.Dark.name, loaded.appearance.themeMode)
+        assertEquals(KaoriPaletteId.Sakura.name, loaded.appearance.paletteId)
+        val appearance = loaded.appearance.toAppearance()
+        assertEquals(ThemeMode.Dark, appearance.themeMode)
+        assertEquals(KaoriPaletteId.Sakura, appearance.paletteId)
+        assertTrue(appearance.dynamicColorEnabled)
+        assertTrue(appearance.amoledPureBlack)
+        assertFalse(appearance.glassBottomBarEnabled)
+        assertFalse(appearance.glassPanelsEnabled)
+
+        assertEquals(listOf(server, apiKeyServer), loaded.servers)
+        assertEquals("srv-2", loaded.activeServerId)
+        assertTrue(storage.read().orEmpty().contains("nds_secret_key"))
+        assertFalse(loaded.servers.first().toString().contains("secret-password"))
+        assertFalse(loaded.servers.last().toString().contains("nds_secret_key"))
+    }
+
+    @Test
+    fun corruptStoredJsonFallsBackToDefaults() {
+        val storage = InMemorySettingsStorage("{not valid json")
+        val loaded = KaoriSettingsRepository(storage).load()
+
+        assertEquals(PersistedSettings(), loaded)
+        assertEquals(ThemeMode.System, loaded.appearance.toAppearance().themeMode)
+        assertEquals(KaoriPaletteId.Periwinkle, loaded.appearance.toAppearance().paletteId)
+        assertTrue(loaded.servers.isEmpty())
+    }
+
+    @Test
+    fun unknownAppearanceEnumsFallBackSafely() {
+        val appearance = PersistedAppearance(
+            themeMode = "FutureMode",
+            paletteId = "FuturePalette",
+            glassBottomBarEnabled = false,
+        ).toAppearance()
+
+        assertEquals(ThemeMode.System, appearance.themeMode)
+        assertEquals(KaoriPaletteId.Periwinkle, appearance.paletteId)
+        assertFalse(appearance.glassBottomBarEnabled)
+    }
+}

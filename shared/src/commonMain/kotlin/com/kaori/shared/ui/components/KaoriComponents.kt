@@ -23,8 +23,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,11 +47,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.kaori.shared.state.DemoTrack
+import com.kaori.shared.core.model.Album
+import com.kaori.shared.core.model.Track
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
-import com.kaori.shared.ui.icons.KaoriIcons.MusicNote
 
 @Composable
 fun KaoriCard(
@@ -166,8 +171,9 @@ fun AccentChip(
 }
 
 @Composable
-fun ArtworkTile(
-    track: DemoTrack,
+fun ArtworkCover(
+    artworkUrl: String?,
+    contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp? = 52.dp,
     cornerRadius: Dp = 14.dp,
@@ -188,10 +194,10 @@ fun ArtworkTile(
             .background(gradient, shape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!track.artworkUrl.isNullOrBlank()) {
+        if (!artworkUrl.isNullOrBlank()) {
             AsyncImage(
-                model = track.artworkUrl,
-                contentDescription = "${track.title} 封面",
+                model = artworkUrl,
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -207,8 +213,24 @@ fun ArtworkTile(
 }
 
 @Composable
+fun ArtworkTile(
+    track: Track,
+    modifier: Modifier = Modifier,
+    size: Dp? = 52.dp,
+    cornerRadius: Dp = 14.dp,
+) {
+    ArtworkCover(
+        artworkUrl = track.artworkUrl,
+        contentDescription = "${track.title} 封面",
+        modifier = modifier,
+        size = size,
+        cornerRadius = cornerRadius,
+    )
+}
+
+@Composable
 fun AlbumCard(
-    track: DemoTrack,
+    album: Album,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -217,15 +239,16 @@ fun AlbumCard(
         contentPadding = PaddingValues(10.dp),
         shape = RoundedCornerShape(24.dp),
     ) {
-        ArtworkTile(
-            track = track,
+        ArtworkCover(
+            artworkUrl = album.artworkUrl,
+            contentDescription = "${album.name} 封面",
             modifier = Modifier.fillMaxWidth().aspectRatio(1f),
             size = null,
             cornerRadius = 18.dp,
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = track.title,
+            text = album.name,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -233,7 +256,7 @@ fun AlbumCard(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = "${track.artist} · ${track.year}",
+            text = album.subtitle.ifBlank { "未知艺术家" },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -264,12 +287,15 @@ fun ProgressBar(
 
 @Composable
 fun TrackRow(
-    track: DemoTrack,
+    track: Track,
     modifier: Modifier = Modifier,
     active: Boolean = false,
     isPlaying: Boolean = false,
     showDuration: Boolean = true,
+    showArtwork: Boolean = true,
+    indexLabel: String? = null,
     onClick: (() -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -281,24 +307,36 @@ fun TrackRow(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ArtworkTile(track = track, size = 48.dp, cornerRadius = 13.dp)
-        Spacer(Modifier.width(12.dp))
+        if (indexLabel != null) {
+            Text(
+                text = indexLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.width(26.dp),
+            )
+        } else if (showArtwork) {
+            ArtworkTile(track = track, size = 48.dp, cornerRadius = 13.dp)
+            Spacer(Modifier.width(12.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = track.title,
+                text = track.title.ifBlank { "未命名曲目" },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = if (active) scheme.primary else scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "${track.artist} · ${track.album}",
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val subtitle = track.subtitle
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (active) {
             Icon(
@@ -315,6 +353,10 @@ fun TrackRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onSurfaceVariant,
             )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(6.dp))
+            trailing()
         }
     }
 }
@@ -334,5 +376,102 @@ fun Badge(
         contentAlignment = Alignment.Center,
     ) {
         Text(text = text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> KaoriSegmentedControl(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = SegmentedButtonDefaults.colors(
+        activeContainerColor = scheme.primaryFixedDim,
+        activeContentColor = scheme.onPrimaryFixed,
+        activeBorderColor = scheme.primaryFixedDim,
+        inactiveContainerColor = AppSurfaces.insetContainerColor,
+        inactiveContentColor = scheme.onSurfaceVariant,
+        inactiveBorderColor = scheme.outlineVariant.copy(alpha = 0.55f),
+    )
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                colors = colors,
+                icon = {},
+                label = {
+                    Text(
+                        text = label(option),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (option == selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+fun LoadingCard(
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    KaoriCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.5.dp,
+                color = scheme.primary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+fun MessageCard(
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    isError: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    KaoriCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isError) scheme.error else scheme.onSurface,
+        )
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(12.dp))
+            AccentChip(
+                label = actionLabel,
+                selected = false,
+                onClick = onAction,
+            )
+        }
     }
 }

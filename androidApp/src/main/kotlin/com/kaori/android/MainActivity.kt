@@ -5,11 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
+import com.kaori.shared.core.data.initKaoriAndroidSettingsStorage
 import com.kaori.shared.ui.KaoriApp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initKaoriAndroidSettingsStorage(applicationContext)
         enableEdgeToEdge()
         setContent {
             KaoriApp(

@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.state.KaoriAppController
-import com.kaori.shared.state.KaoriDemoData
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
@@ -56,6 +55,7 @@ import com.kaori.shared.ui.components.PlayerBar
 import com.kaori.shared.ui.components.QueuePanel
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
+import com.kaori.shared.ui.screens.AlbumDetailScreen
 import com.kaori.shared.ui.screens.HomeScreen
 import com.kaori.shared.ui.screens.LibraryScreen
 import com.kaori.shared.ui.screens.SearchScreen
@@ -113,13 +113,13 @@ fun KaoriShell(
                         exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
                     ) {
                         QueuePanel(
-                            tracks = KaoriDemoData.tracks,
+                            tracks = state.queue,
                             currentTrack = state.currentTrack,
                             isPlaying = state.isPlaying,
                             backdrop = backdrop,
                             glassEnabled = glassPanels,
                             onClose = controller::closeQueue,
-                            onSelectTrack = controller::playTrack,
+                            onSelectTrack = { index -> controller.playTrack(index) },
                             modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
                         )
                     }
@@ -155,13 +155,13 @@ fun KaoriShell(
                     exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
                 ) {
                     QueuePanel(
-                        tracks = KaoriDemoData.tracks,
+                        tracks = state.queue,
                         currentTrack = state.currentTrack,
                         isPlaying = state.isPlaying,
                         backdrop = backdrop,
                         glassEnabled = glassPanels,
                         onClose = controller::closeQueue,
-                        onSelectTrack = controller::playTrack,
+                        onSelectTrack = { index -> controller.playTrack(index) },
                     )
                 }
                 PlayerBar(
@@ -298,6 +298,10 @@ private fun ScreenContent(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
+    if (state.albumDetailId != null) {
+        AlbumDetailScreen(state = state, controller = controller)
+        return
+    }
     Crossfade(
         targetState = state.selectedTab,
         animationSpec = tween(220),

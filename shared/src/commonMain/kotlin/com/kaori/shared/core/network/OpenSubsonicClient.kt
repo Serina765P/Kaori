@@ -1,0 +1,335 @@
+package com.kaori.shared.core.network
+
+import com.kaori.shared.core.model.Album
+import com.kaori.shared.core.model.Artist
+import com.kaori.shared.core.model.Genre
+import com.kaori.shared.core.model.Lyrics
+import com.kaori.shared.core.model.Playlist
+import com.kaori.shared.core.model.SearchResult
+import com.kaori.shared.core.model.ServerConfig
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.URLBuilder
+import kotlinx.coroutines.CancellationException
+
+enum class AlbumListType(val apiValue: String) {
+    Random("random"),
+    Newest("newest"),
+    Frequent("frequent"),
+    Recent("recent"),
+    Starred("starred"),
+    AlphabeticalByName("alphabeticalByName"),
+    AlphabeticalByArtist("alphabeticalByArtist"),
+    ByYear("byYear"),
+    ByGenre("byGenre"),
+}
+
+data class ServerPingInfo(
+    val version: String,
+    val type: String,
+    val serverVersion: String,
+    val openSubsonic: Boolean,
+)
+
+data class ServerConnectionInfo(
+    val apiVersion: String,
+    val serverType: String,
+    val serverVersion: String,
+    val openSubsonic: Boolean,
+    val extensions: List<OpenSubsonicExtensionDto> = emptyList(),
+) {
+    val supportsSongLyrics: Boolean
+        get() = extensions.any { it.name == "songLyrics" && 1 in it.versions }
+
+    val supportsApiKeyAuth: Boolean
+        get() = extensions.any { it.name == "apiKeyAuthentication" && 1 in it.versions }
+}
+
+sealed interface ConnectionTestResult {
+    data class Success(val info: ServerConnectionInfo) : ConnectionTestResult
+    data class Failure(val message: String, val code: Int? = null) : ConnectionTestResult
+}
+
+class OpenSubsonicClient(
+    baseUrl: String,
+    private val auth: SubsonicAuth,
+    private val httpClient: HttpClient = createKaoriHttpClient(),
+    private val saltProvider: () -> String = { SubsonicAuth.generateSalt() },
+) {
+    private val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
+
+    suspend fun getOpenSubsonicExtensions(): List<OpenSubsonicExtensionDto> =
+        execute("getOpenSubsonicExtensions", authenticated = false).openSubsonicExtensions
+
+    suspend fun ping(): ServerPingInfo {
+        val payload = execute("ping")
+        return ServerPingInfo(
+            version = payload.version,
+            type = payload.type,
+            serverVersion = payload.serverVersion,
+            openSubsonic = payload.openSubsonic,
+        )
+    }
+
+    suspend fun testConnection(): ConnectionTestResult {
+        val extensions = try {
+            getOpenSubsonicExtensions()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        return try {
+            val info = ping()
+            ConnectionTestResult.Success(
+                ServerConnectionInfo(
+                    apiVersion = info.version,
+                    serverType = info.type,
+                    serverVersion = info.serverVersion,
+                    openSubsonic = info.openSubsonic,
+                    extensions = extensions,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SubsonicException) {
+            ConnectionTestResult.Failure(e.message ?: "连接失败", e.apiCode)
+        } catch (e: Exception) {
+            ConnectionTestResult.Failure(e.message ?: "连接失败")
+        }
+    }
+
+    suspend fun getAlbumList2(
+        type: AlbumListType,
+        size: Int = 20,
+        offset: Int = 0,
+        fromYear: Int? = null,
+        toYear: Int? = null,
+        genre: String? = null,
+    ): List<Album> {
+        val params = buildList {
+            add("type" to type.apiValue)
+            add("size" to size.coerceIn(1, 500).toString())
+            add("offset" to offset.coerceAtLeast(0).toString())
+            fromYear?.let { add("fromYear" to it.toString()) }
+            toYear?.let { add("toYear" to it.toString()) }
+            genre?.takeIf { it.isNotBlank() }?.let { add("genre" to it) }
+        }
+        val payload = execute("getAlbumList2", params)
+        return payload.albumList2?.albums.orEmpty().map { it.toDomain(coverUrlBuilder) }
+    }
+
+    suspend fun getArtists(): List<Artist> {
+        val payload = execute("getArtists")
+        return payload.artists?.index?.flatMap { it.artists }.orEmpty().map { it.toDomain(coverUrlBuilder) }
+    }
+
+    suspend fun getArtist(id: String): Artist {
+        val payload = execute("getArtist", listOf("id" to id))
+        val artist = payload.artist ?: throw SubsonicProtocolException("服务器未返回艺术家信息。")
+        return artist.toDomain(coverUrlBuilder)
+    }
+
+    suspend fun getAlbum(id: String): Album {
+        val payload = execute("getAlbum", listOf("id" to id))
+        val album = payload.album ?: throw SubsonicProtocolException("服务器未返回专辑信息。")
+        return album.toDomain(coverUrlBuilder)
+    }
+
+    suspend fun getGenres(): List<Genre> {
+        val payload = execute("getGenres")
+        return payload.genres?.genres.orEmpty().map { it.toDomain() }
+    }
+
+    suspend fun getPlaylists(): List<Playlist> {
+        val payload = execute("getPlaylists")
+        return payload.playlists?.playlists.orEmpty().map { it.toDomain(coverUrlBuilder) }
+    }
+
+    suspend fun getPlaylist(id: String): Playlist {
+        val payload = execute("getPlaylist", listOf("id" to id))
+        val playlist = payload.playlist ?: throw SubsonicProtocolException("服务器未返回歌单信息。")
+        return playlist.toDomain(coverUrlBuilder)
+    }
+
+    suspend fun search3(
+        query: String,
+        artistCount: Int = 8,
+        albumCount: Int = 20,
+        songCount: Int = 40,
+        artistOffset: Int = 0,
+        albumOffset: Int = 0,
+        songOffset: Int = 0,
+    ): SearchResult {
+        if (query.isBlank()) return SearchResult()
+        val params = listOf(
+            "query" to query,
+            "artistCount" to artistCount.coerceAtLeast(0).toString(),
+            "artistOffset" to artistOffset.coerceAtLeast(0).toString(),
+            "albumCount" to albumCount.coerceAtLeast(0).toString(),
+            "albumOffset" to albumOffset.coerceAtLeast(0).toString(),
+            "songCount" to songCount.coerceAtLeast(0).toString(),
+            "songOffset" to songOffset.coerceAtLeast(0).toString(),
+        )
+        val payload = execute("search3", params)
+        val result = payload.searchResult3
+        return SearchResult(
+            tracks = result?.songs.orEmpty().map { it.toDomain(coverUrlBuilder) },
+            albums = result?.albums.orEmpty().map { it.toDomain(coverUrlBuilder) },
+            artists = result?.artists.orEmpty().map { it.toDomain(coverUrlBuilder) },
+        )
+    }
+
+    suspend fun star(
+        songIds: List<String> = emptyList(),
+        albumIds: List<String> = emptyList(),
+        artistIds: List<String> = emptyList(),
+    ) {
+        modifyStar("star", songIds, albumIds, artistIds)
+    }
+
+    suspend fun unstar(
+        songIds: List<String> = emptyList(),
+        albumIds: List<String> = emptyList(),
+        artistIds: List<String> = emptyList(),
+    ) {
+        modifyStar("unstar", songIds, albumIds, artistIds)
+    }
+
+    suspend fun getLyricsBySongId(
+        songId: String,
+        artist: String? = null,
+        title: String? = null,
+    ): Lyrics? {
+        val structured = try {
+            val payload = execute("getLyricsBySongId", listOf("id" to songId))
+            payload.lyricsList?.structuredLyrics?.pickBestLyrics()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SubsonicApiException) {
+            if (e.isCredentialError) throw e
+            null
+        } catch (_: SubsonicHttpException) {
+            null
+        }
+
+        if (structured != null) return structured
+        if (!artist.isNullOrBlank() && !title.isNullOrBlank()) {
+            return getLyrics(artist, title)
+        }
+        return null
+    }
+
+    suspend fun getLyrics(artist: String, title: String): Lyrics? {
+        val payload = execute("getLyrics", listOf("artist" to artist, "title" to title))
+        return payload.lyrics?.toDomain()
+    }
+
+    fun coverArtUrl(coverArtId: String?, size: Int? = null): String? {
+        val id = coverArtId?.takeIf { it.isNotBlank() } ?: return null
+        val params = buildList {
+            add("id" to id)
+            size?.let { add("size" to it.coerceAtLeast(1).toString()) }
+        }
+        return buildUrl("getCoverArt", params, authenticated = true)
+    }
+
+    private val coverUrlBuilder: CoverUrlBuilder = { id, size -> coverArtUrl(id, size) }
+
+    private suspend fun modifyStar(
+        endpoint: String,
+        songIds: List<String>,
+        albumIds: List<String>,
+        artistIds: List<String>,
+    ) {
+        val params = buildList {
+            songIds.forEach { add("id" to it) }
+            albumIds.forEach { add("albumId" to it) }
+            artistIds.forEach { add("artistId" to it) }
+        }
+        if (params.isEmpty()) return
+        execute(endpoint, params)
+    }
+
+    private fun buildUrl(
+        endpoint: String,
+        extraParameters: List<Pair<String, String>> = emptyList(),
+        authenticated: Boolean = true,
+    ): String {
+        val builder = URLBuilder("$normalizedBaseUrl/rest/$endpoint")
+        if (authenticated) {
+            SubsonicAuth.queryParameters(auth, saltProvider).forEach { (key, value) ->
+                builder.parameters.append(key, value)
+            }
+        }
+        builder.parameters.append("v", API_VERSION)
+        builder.parameters.append("c", CLIENT_NAME)
+        builder.parameters.append("f", "json")
+        extraParameters.forEach { (key, value) ->
+            builder.parameters.append(key, value)
+        }
+        return builder.buildString()
+    }
+
+    private suspend fun execute(
+        endpoint: String,
+        extraParameters: List<Pair<String, String>> = emptyList(),
+        authenticated: Boolean = true,
+    ): SubsonicResponseDto {
+        val url = buildUrl(endpoint, extraParameters, authenticated)
+        val response = try {
+            httpClient.get(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SubsonicNetworkException(cause = e)
+        }
+
+        if (response.status.value !in 200..299) {
+            throw SubsonicHttpException(response.status.value)
+        }
+
+        val body = try {
+            response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SubsonicNetworkException(cause = e)
+        }
+
+        val payload = try {
+            KaoriJson.decodeFromString<SubsonicEnvelope>(body).response
+        } catch (e: Exception) {
+            throw SubsonicProtocolException(cause = e)
+        }
+
+        if (payload.status != "ok" || payload.error != null) {
+            val error = payload.error
+            throw SubsonicApiException(
+                code = error?.code ?: SubsonicErrorCodes.GENERIC,
+                serverMessage = error?.message,
+                helpUrl = error?.helpUrl,
+            )
+        }
+        return payload
+    }
+
+    companion object {
+        const val API_VERSION = "1.16.1"
+        const val CLIENT_NAME = "NaviGlass"
+    }
+}
+
+class OpenSubsonicClientFactory(
+    private val httpClient: HttpClient = createKaoriHttpClient(),
+    private val saltProvider: () -> String = { SubsonicAuth.generateSalt() },
+) {
+    fun create(config: ServerConfig): OpenSubsonicClient = OpenSubsonicClient(
+        baseUrl = config.normalizedBaseUrl,
+        auth = config.toAuth(),
+        httpClient = httpClient,
+        saltProvider = saltProvider,
+    )
+}

@@ -1,7 +1,6 @@
 package com.kaori.shared.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,27 +19,36 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kaori.shared.core.model.AuthMode
+import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.state.ConnectionTestState
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
@@ -51,8 +58,11 @@ import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPalette
 import com.kaori.shared.theme.generated.KaoriPalettes
 import com.kaori.shared.theme.isDynamicColorAvailable
+import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.Badge
 import com.kaori.shared.ui.components.KaoriCard
+import com.kaori.shared.ui.components.KaoriSegmentedControl
+import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.PrimaryButton
 import com.kaori.shared.ui.components.ProgressBar
 import com.kaori.shared.ui.components.SectionHeader
@@ -89,12 +99,14 @@ fun SettingsScreen(
                 color = scheme.onSurface,
             )
             Text(
-                text = "外观修改会立即生效，无需重启应用。",
+                text = "服务器配置与外观修改会立即生效并保存在本机。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+
+        ServerSettingsSection(state = state, controller = controller)
 
         SectionHeader(title = "外观", subtitle = "配色引擎、明暗模式与液态玻璃")
         AppearancePreviewCard(
@@ -219,6 +231,420 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(4.dp))
     }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun ServerSettingsSection(
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var formVisible by remember { mutableStateOf(false) }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var name by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
+    var authMode by remember { mutableStateOf(AuthMode.Password) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var formError by remember { mutableStateOf<String?>(null) }
+
+    fun resetForm() {
+        editingId = null
+        name = ""
+        baseUrl = ""
+        authMode = AuthMode.Password
+        username = ""
+        password = ""
+        apiKey = ""
+        formError = null
+    }
+
+    fun fillForm(config: ServerConfig) {
+        editingId = config.id
+        name = config.name
+        baseUrl = config.baseUrl
+        authMode = config.authMode
+        username = config.username
+        password = config.password
+        apiKey = config.apiKey
+        formError = null
+    }
+
+    val draft = ServerConfig(
+        id = editingId ?: "",
+        name = name,
+        baseUrl = baseUrl,
+        authMode = authMode,
+        username = username,
+        password = password,
+        apiKey = apiKey,
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader(
+            title = "Navidrome 服务器",
+            subtitle = "支持多服务器切换、用户名密码与 API Key 双认证",
+            trailing = {
+                AccentChip(
+                    label = if (formVisible) "收起表单" else "添加服务器",
+                    selected = formVisible,
+                    onClick = {
+                        if (formVisible) {
+                            formVisible = false
+                            resetForm()
+                            controller.clearConnectionTest()
+                        } else {
+                            resetForm()
+                            formVisible = true
+                            controller.clearConnectionTest()
+                        }
+                    },
+                )
+            },
+        )
+
+        if (state.servers.isEmpty() && !formVisible) {
+            MessageCard(
+                title = "尚未添加服务器",
+                body = "点击“添加服务器”，填写地址与凭据并测试连接。连接成功后主页与曲库会自动载入。",
+                actionLabel = "添加服务器",
+                onAction = {
+                    resetForm()
+                    formVisible = true
+                    controller.clearConnectionTest()
+                },
+            )
+        }
+
+        state.servers.forEach { config ->
+            ServerCard(
+                config = config,
+                active = config.id == state.activeServerId,
+                onSwitch = { controller.selectServer(config.id) },
+                onEdit = {
+                    fillForm(config)
+                    formVisible = true
+                    controller.clearConnectionTest()
+                },
+                onDelete = { controller.deleteServer(config.id) },
+            )
+        }
+
+        if (formVisible) {
+            KaoriCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Text(
+                    text = if (editingId == null) "添加服务器" else "编辑服务器",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
+                Spacer(Modifier.height(12.dp))
+
+                FieldLabel("名称（可选）")
+                ServerTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        formError = null
+                    },
+                    placeholder = "家里的 Navidrome",
+                )
+                Spacer(Modifier.height(10.dp))
+
+                FieldLabel("服务器地址")
+                ServerTextField(
+                    value = baseUrl,
+                    onValueChange = {
+                        baseUrl = it
+                        formError = null
+                    },
+                    placeholder = "http://192.168.1.10:4533",
+                )
+                Spacer(Modifier.height(12.dp))
+
+                FieldLabel("认证方式")
+                KaoriSegmentedControl(
+                    options = AuthMode.entries.toList(),
+                    selected = authMode,
+                    label = { it.label },
+                    onSelect = {
+                        authMode = it
+                        formError = null
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+
+                if (authMode == AuthMode.Password) {
+                    FieldLabel("用户名")
+                    ServerTextField(
+                        value = username,
+                        onValueChange = {
+                            username = it
+                            formError = null
+                        },
+                        placeholder = "Navidrome 用户名",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FieldLabel("密码")
+                    ServerTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            formError = null
+                        },
+                        placeholder = "仅保存在本机，不会写入日志",
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                } else {
+                    FieldLabel("API Key")
+                    ServerTextField(
+                        value = apiKey,
+                        onValueChange = {
+                            apiKey = it
+                            formError = null
+                        },
+                        placeholder = "nds_...",
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    Text(
+                        text = "使用 Navidrome API Key（通常以 nds_ 开头），认证时仅发送 apiKey 参数。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                ConnectionTestStatus(state.connectionTest)
+                if (formError != null) {
+                    Text(
+                        text = formError ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AccentChip(
+                        label = "测试连接",
+                        selected = false,
+                        onClick = {
+                            val validation = draft.validationError()
+                            if (validation != null) {
+                                formError = validation
+                            } else {
+                                formError = null
+                                controller.testConnection(draft)
+                            }
+                        },
+                    )
+                    PrimaryButton(
+                        text = if (editingId == null) "保存并使用" else "保存并切换",
+                        onClick = {
+                            val validation = draft.validationError()
+                            if (validation != null) {
+                                formError = validation
+                            } else {
+                                formError = null
+                                if (controller.saveServer(draft)) {
+                                    formVisible = false
+                                    resetForm()
+                                    controller.clearConnectionTest()
+                                } else {
+                                    formError = "保存失败，请检查输入。"
+                                }
+                            }
+                        },
+                    )
+                    AccentChip(
+                        label = "取消",
+                        selected = false,
+                        onClick = {
+                            formVisible = false
+                            resetForm()
+                            controller.clearConnectionTest()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerCard(
+    config: ServerConfig,
+    active: Boolean,
+    onSwitch: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    KaoriCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = config.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (active) {
+                        Spacer(Modifier.width(8.dp))
+                        Badge(text = "当前")
+                    }
+                }
+                Text(
+                    text = config.normalizedBaseUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                val credentialLabel = when (config.authMode) {
+                    AuthMode.Password -> config.username.ifBlank { "未填写用户名" }
+                    AuthMode.ApiKey -> "API Key 已保存"
+                }
+                Text(
+                    text = "${config.authMode.label} · $credentialLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!active) {
+                AccentChip(label = "切换", selected = false, onClick = onSwitch)
+            }
+            AccentChip(label = "编辑", selected = false, onClick = onEdit)
+            AccentChip(label = "删除", selected = false, onClick = onDelete)
+        }
+    }
+}
+
+@Composable
+private fun ConnectionTestStatus(state: ConnectionTestState) {
+    val scheme = MaterialTheme.colorScheme
+    when (state) {
+        ConnectionTestState.Idle -> Unit
+        ConnectionTestState.Testing -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = scheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "正在测试连接，先探测扩展再 ping…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+        is ConnectionTestState.Success -> {
+            val info = state.info
+            Column {
+                Text(
+                    text = "连接成功：${info.serverType.ifBlank { "OpenSubsonic" }} ${info.serverVersion}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.primary,
+                )
+                val extensionNames = info.extensions.joinToString(", ") { it.name }
+                Text(
+                    text = buildString {
+                        append("协议 ${info.apiVersion} · ")
+                        append(if (info.openSubsonic) "OpenSubsonic 已启用" else "标准 Subsonic")
+                        append(" · ${info.extensions.size} 项扩展")
+                        if (extensionNames.isNotBlank()) append("（$extensionNames）")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        is ConnectionTestState.Failure -> {
+            Text(
+                text = "连接失败：${state.message}",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun ServerTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(18.dp)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        visualTransformation = visualTransformation,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(AppSurfaces.insetContainerColor)
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), shape)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
 }
 
 @Composable

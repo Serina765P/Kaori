@@ -1,0 +1,77 @@
+package com.kaori.shared.core.data
+
+import com.kaori.shared.core.model.ServerConfig
+import com.kaori.shared.core.network.KaoriJson
+import com.kaori.shared.theme.AppearanceSettings
+import com.kaori.shared.theme.ThemeMode
+import com.kaori.shared.theme.generated.KaoriPaletteId
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+
+interface KaoriSettingsStorage {
+    fun read(): String?
+    fun write(value: String)
+}
+
+class InMemorySettingsStorage(initial: String? = null) : KaoriSettingsStorage {
+    private var value: String? = initial
+
+    override fun read(): String? = value
+
+    override fun write(value: String) {
+        this.value = value
+    }
+}
+
+expect fun createPlatformSettingsStorage(): KaoriSettingsStorage
+
+@Serializable
+data class PersistedAppearance(
+    val themeMode: String = ThemeMode.System.name,
+    val paletteId: String = KaoriPaletteId.Periwinkle.name,
+    val dynamicColorEnabled: Boolean = false,
+    val amoledPureBlack: Boolean = false,
+    val glassBottomBarEnabled: Boolean = true,
+    val glassPanelsEnabled: Boolean = true,
+) {
+    fun toAppearance(): AppearanceSettings = AppearanceSettings(
+        themeMode = runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.System),
+        paletteId = runCatching { KaoriPaletteId.valueOf(paletteId) }.getOrDefault(KaoriPaletteId.Periwinkle),
+        dynamicColorEnabled = dynamicColorEnabled,
+        amoledPureBlack = amoledPureBlack,
+        glassBottomBarEnabled = glassBottomBarEnabled,
+        glassPanelsEnabled = glassPanelsEnabled,
+    )
+}
+
+fun AppearanceSettings.toPersisted(): PersistedAppearance = PersistedAppearance(
+    themeMode = themeMode.name,
+    paletteId = paletteId.name,
+    dynamicColorEnabled = dynamicColorEnabled,
+    amoledPureBlack = amoledPureBlack,
+    glassBottomBarEnabled = glassBottomBarEnabled,
+    glassPanelsEnabled = glassPanelsEnabled,
+)
+
+@Serializable
+data class PersistedSettings(
+    val appearance: PersistedAppearance = PersistedAppearance(),
+    val servers: List<ServerConfig> = emptyList(),
+    val activeServerId: String? = null,
+)
+
+class KaoriSettingsRepository(
+    private val storage: KaoriSettingsStorage,
+) {
+    fun load(): PersistedSettings {
+        val raw = storage.read()?.takeIf { it.isNotBlank() } ?: return PersistedSettings()
+        return runCatching {
+            KaoriJson.decodeFromString<PersistedSettings>(raw)
+        }.getOrDefault(PersistedSettings())
+    }
+
+    fun save(settings: PersistedSettings): Boolean {
+        val encoded = KaoriJson.encodeToString(settings)
+        return runCatching { storage.write(encoded) }.isSuccess
+    }
+}

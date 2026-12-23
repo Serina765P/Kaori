@@ -55,6 +55,37 @@ object KaoriIcons {
     }
     val Check: ImageVector by lazy { icon("Check", "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z") }
     val ChevronRight: ImageVector by lazy { icon("ChevronRight", "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z") }
+    val ArrowBack: ImageVector by lazy {
+        icon("ArrowBack", "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z")
+    }
+    val Star: ImageVector by lazy {
+        icon("Star", "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z")
+    }
+    val StarOutline: ImageVector by lazy {
+        icon(
+            "StarOutline",
+            "M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21" +
+                "l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04" +
+                " 4.38.38-3.32 2.88 1 4.28L12 15.4z",
+        )
+    }
+    val Refresh: ImageVector by lazy {
+        icon(
+            "Refresh",
+            "M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8" +
+                "c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6" +
+                "s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+        )
+    }
+    val Add: ImageVector by lazy {
+        icon("Add", "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
+    }
+    val Delete: ImageVector by lazy {
+        icon(
+            "Delete",
+            "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
+        )
+    }
     val MusicNote: ImageVector by lazy { icon("MusicNote", "M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z") }
     val Album: ImageVector by lazy {
         icon(

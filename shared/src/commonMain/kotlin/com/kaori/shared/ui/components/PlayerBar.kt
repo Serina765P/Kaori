@@ -25,7 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kaori.shared.state.DemoTrack
+import com.kaori.shared.core.model.Track
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
@@ -34,7 +34,7 @@ import com.kyant.shapes.Capsule
 
 @Composable
 fun PlayerBar(
-    track: DemoTrack,
+    track: Track,
     isPlaying: Boolean,
     backdrop: Backdrop,
     glassEnabled: Boolean,
@@ -99,7 +99,7 @@ fun PlayerBar(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = "${track.genre} · ${track.year}",
+                            text = "${track.genre ?: "未分类"} · ${track.year ?: "未知年份"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -188,8 +188,8 @@ private fun PlayerIconButton(
 
 @Composable
 fun QueuePanel(
-    tracks: List<DemoTrack>,
-    currentTrack: DemoTrack,
+    tracks: List<Track>,
+    currentTrack: Track,
     isPlaying: Boolean,
     backdrop: Backdrop,
     glassEnabled: Boolean,

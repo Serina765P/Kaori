@@ -23,8 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaori.shared.core.model.Album
 import com.kaori.shared.state.KaoriAppController
-import com.kaori.shared.state.KaoriDemoData
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
@@ -33,9 +33,10 @@ import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkTile
 import com.kaori.shared.ui.components.KaoriCard
+import com.kaori.shared.ui.components.LoadingCard
+import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.PrimaryButton
 import com.kaori.shared.ui.components.SectionHeader
-import com.kaori.shared.ui.components.TrackRow
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @Composable
@@ -46,7 +47,8 @@ fun HomeScreen(
     val resolved = LocalKaoriResolvedTheme.current
     val scheme = MaterialTheme.colorScheme
     val current = state.currentTrack
-    val tracks = KaoriDemoData.tracks
+    val feed = state.homeFeed
+    val server = state.activeServer
 
     Column(
         modifier = Modifier
@@ -71,7 +73,11 @@ fun HomeScreen(
                 color = scheme.onSurface,
             )
             Text(
-                text = "从你的 Navidrome 曲库里挑了些适合此刻的声音。",
+                text = if (state.hasActiveServer) {
+                    "正在浏览 ${server?.displayName ?: "Navidrome"} 的曲库。"
+                } else {
+                    "配置 Navidrome 后，这里会展示你的最近添加、常听与随机专辑。"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
@@ -104,7 +110,7 @@ fun HomeScreen(
                         modifier = Modifier.padding(top = 2.dp),
                     )
                     Text(
-                        text = "${current.artist} · ${current.album}",
+                        text = current.subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -126,7 +132,7 @@ fun HomeScreen(
                             },
                         )
                         AccentChip(
-                            label = if (state.queueOpen) "收起队列" else "队列 ${tracks.size}",
+                            label = if (state.queueOpen) "收起队列" else "队列 ${state.queue.size}",
                             selected = state.queueOpen,
                             onClick = controller::toggleQueue,
                         )
@@ -135,51 +141,119 @@ fun HomeScreen(
             }
         }
 
-        SectionHeader(
-            title = "最近添加",
-            subtitle = "来自你最近同步的专辑",
-            trailing = {
-                AccentChip(
-                    label = "查看曲库",
-                    selected = false,
-                    onClick = { controller.selectTab(KaoriTab.Library) },
-                )
-            },
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            KaoriDemoData.recentlyAdded.forEach { track ->
-                val index = tracks.indexOf(track)
-                AlbumCard(
-                    track = track,
-                    onClick = { controller.playTrack(index) },
-                    modifier = Modifier.width(148.dp),
-                )
-            }
-        }
+        if (!state.hasActiveServer) {
+            MessageCard(
+                title = "连接你的 Navidrome",
+                body = "在设置中添加服务器地址与凭据，支持用户名密码与 Navidrome API Key 两种认证方式。",
+                actionLabel = "前往设置",
+                onAction = { controller.selectTab(KaoriTab.Settings) },
+            )
+        } else {
+            when {
+                state.homeError != null && feed.isEmpty -> {
+                    MessageCard(
+                        title = "无法载入主页",
+                        body = state.homeError,
+                        actionLabel = "重试",
+                        onAction = controller::refreshHome,
+                        isError = true,
+                    )
+                }
+                state.homeLoading && feed.isEmpty -> {
+                    LoadingCard("正在从 ${server?.displayName ?: "Navidrome"} 载入专辑…")
+                }
+                feed.isEmpty -> {
+                    MessageCard(
+                        title = "曲库暂时为空",
+                        body = "连接成功，但最近添加、常听与随机推荐没有返回专辑。",
+                        actionLabel = "刷新",
+                        onAction = controller::refreshHome,
+                    )
+                }
+                else -> {
+                    if (feed.recentlyAdded.isNotEmpty()) {
+                        SectionHeader(
+                            title = "最近添加",
+                            subtitle = "来自 ${server?.displayName ?: "Navidrome"} 的新入库专辑",
+                            trailing = {
+                                AccentChip(
+                                    label = "打开曲库",
+                                    selected = false,
+                                    onClick = { controller.selectTab(KaoriTab.Library) },
+                                )
+                            },
+                        )
+                        AlbumRow(
+                            albums = feed.recentlyAdded,
+                            onAlbumClick = { controller.openAlbum(it.id) },
+                        )
+                    }
 
-        SectionHeader(
-            title = "为你推荐",
-            subtitle = "根据当前配色与聆听习惯混排",
-        )
-        KaoriCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(8.dp),
-        ) {
-            tracks.drop(1).take(4).forEachIndexed { offset, track ->
-                val index = offset + 1
-                TrackRow(
-                    track = track,
-                    active = index == state.currentTrackIndex,
-                    isPlaying = state.isPlaying,
-                    onClick = { controller.playTrack(index) },
-                )
+                    if (feed.frequentlyPlayed.isNotEmpty()) {
+                        SectionHeader(
+                            title = "常听专辑",
+                            subtitle = "播放次数最多的专辑",
+                        )
+                        AlbumRow(
+                            albums = feed.frequentlyPlayed,
+                            onAlbumClick = { controller.openAlbum(it.id) },
+                        )
+                    }
+
+                    if (feed.random.isNotEmpty()) {
+                        SectionHeader(
+                            title = "随机推荐",
+                            subtitle = "每次换一批，探索曲库里的其他角落",
+                            trailing = {
+                                AccentChip(
+                                    label = "换一批",
+                                    selected = false,
+                                    onClick = controller::refreshHome,
+                                )
+                            },
+                        )
+                        AlbumRow(
+                            albums = feed.random,
+                            onAlbumClick = { controller.openAlbum(it.id) },
+                        )
+                    }
+
+                    if (state.homeError != null) {
+                        MessageCard(
+                            title = "刷新失败",
+                            body = state.homeError,
+                            actionLabel = "重试",
+                            onAction = controller::refreshHome,
+                            isError = true,
+                        )
+                    }
+                    if (state.homeLoading && !feed.isEmpty) {
+                        LoadingCard("正在刷新专辑流…")
+                    }
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun AlbumRow(
+    albums: List<Album>,
+    onAlbumClick: (Album) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        albums.forEach { album ->
+            AlbumCard(
+                album = album,
+                onClick = { onAlbumClick(album) },
+                modifier = Modifier.width(156.dp),
+            )
+        }
     }
 }

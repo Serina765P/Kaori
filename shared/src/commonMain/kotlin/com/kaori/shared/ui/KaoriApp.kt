@@ -5,6 +5,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import com.kaori.shared.core.data.KaoriSettingsRepository
+import com.kaori.shared.core.data.createPlatformSettingsStorage
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.LocalKaoriResolvedTheme
@@ -15,7 +17,10 @@ fun KaoriApp(
     initialState: KaoriUiState = KaoriUiState(),
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
-    val controller = remember(initialState) { KaoriAppController(initialState) }
+    val settingsRepository = remember { KaoriSettingsRepository(createPlatformSettingsStorage()) }
+    val controller = remember(initialState) {
+        KaoriAppController(initialState = initialState, settingsRepository = settingsRepository)
+    }
     val state by controller.state.collectAsState()
 
     NaviGlassTheme(appearance = state.appearance) {
