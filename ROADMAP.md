@@ -57,7 +57,7 @@
 - 真实播放进度条（可拖动 + `WavyProgressIndicator` 可选）、队列操作（插播/下一首/移除/清空/循环/随机）
 - `reportPlayback`（`ignoreScrobble=true`）与 `scrobble` 统一队列
 
-### Phase 4 — 正在播放、歌词、详情闭环与离线缓存
+### Phase 4 — 正在播放、歌词、详情闭环与离线缓存 ✅
 - 全屏/侧栏“正在播放”页面（封面氛围极淡模糊背景 `0.22f`、逐行同步歌词 `getLyricsBySongId` + 旧接口回退）
 - 艺人详情、歌单详情与管理、流派筛选、分页加载与下拉刷新
 - Coil 3 `ImageLoader` 磁盘/内存缓存配置 + Room KMP / SQLDelight（离线曲目缓存元数据 + 待上报 scrobble 队列）
