@@ -63,7 +63,7 @@
 - Coil 3 `ImageLoader` 磁盘/内存缓存配置 + Room KMP / SQLDelight（离线曲目缓存元数据 + 待上报 scrobble 队列）
 - Android 系统返回键处理（收起专辑详情/队列/正在播放）；Desktop 键盘快捷键与滚动条
 
-### Phase 5 — 安全存储、诊断、发布打包
+### Phase 5 — 安全存储、诊断、发布打包（部分完成：Debug APK / 静态合规 / 截图终验 ✅）
 - 凭据安全存储（Android Keystore / 桌面系统钥匙串优先，无钥匙串环境明确提示）
 - 应用图标与窗口完善、错误横幅（`TopErrorMessageHost` 风格：可上滑关闭、一键复制、3s 自动消失）
 - Windows MSI / macOS DMG / Linux Deb 与 Android APK 构建验收
