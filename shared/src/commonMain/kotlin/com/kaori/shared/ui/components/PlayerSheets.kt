@@ -458,7 +458,7 @@ fun TrackActionsSheet(
                 .verticalScroll(rememberScrollState()),
         ) {
             SheetActionRow(
-                icon = KaoriIcons.Artist,
+                icon = KaoriIcons.Info,
                 label = "查看演职员",
                 onClick = onOpenCredits,
             )

@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
 import com.kaori.shared.core.cache.getAvailableStorageBytes
@@ -462,6 +463,8 @@ private fun PlaybackSettingsPage(
                         selectedIndex = TranscodeOption.entries.indexOf(selectedQuality),
                         isTop = false,
                         isBottom = false,
+                        chipHorizontalSpacing = 6.dp,
+                        chipHorizontalPadding = 12.dp,
                         onSelect = { index ->
                             val option = TranscodeOption.entries.getOrNull(index)
                             if (option != null) {
@@ -920,6 +923,8 @@ private fun ChoiceSettingRow(
     isBottom: Boolean,
     onSelect: (Int) -> Unit,
     trailingLabel: String? = null,
+    chipHorizontalSpacing: Dp = 8.dp,
+    chipHorizontalPadding: Dp = 14.dp,
 ) {
     val scheme = MaterialTheme.colorScheme
     SegmentedRowContainer(
@@ -958,7 +963,7 @@ private fun ChoiceSettingRow(
             Spacer(Modifier.height(10.dp))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(chipHorizontalSpacing),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 options.forEachIndexed { index, label ->
@@ -966,6 +971,7 @@ private fun ChoiceSettingRow(
                         label = label,
                         selected = index == selectedIndex,
                         onClick = { onSelect(index) },
+                        horizontalPadding = chipHorizontalPadding,
                     )
                 }
             }

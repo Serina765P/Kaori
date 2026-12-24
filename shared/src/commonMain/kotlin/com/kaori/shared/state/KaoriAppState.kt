@@ -54,6 +54,7 @@ import com.kaori.shared.core.playback.currentEpochMillis
 import com.kaori.shared.core.playback.shouldScrobble
 import com.kaori.shared.core.settings.PlaybackPreferences
 import com.kaori.shared.core.settings.toPlaybackPreferences
+import com.kaori.shared.core.util.synchronizedBlock
 import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.decodeCoverPixelsForPalette
@@ -251,6 +252,7 @@ class KaoriAppController(
     private var endedHandled: Boolean = false
     private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
     private val lyricsCache = mutableMapOf<String, Lyrics?>()
+    private val artworkSeedLock = Any()
     private val artworkSeedCache = mutableMapOf<String, Int?>()
     private var previousLoadedAlbumId: String? = null
     private var lastTrackSameAlbumTransition: Boolean = false
@@ -2207,6 +2209,44 @@ class KaoriAppController(
         }
     }
 
+    suspend fun resolveArtworkSeedColor(
+        coverArtId: String?,
+        artworkUrl: String?,
+    ): Int? {
+        val url = artworkUrl?.takeIf { it.isNotBlank() } ?: return null
+        val cacheKey = coverArtId?.trim()?.takeIf { it.isNotBlank() }
+        if (cacheKey != null) {
+            val cached = synchronizedBlock(artworkSeedLock) {
+                if (artworkSeedCache.containsKey(cacheKey)) {
+                    true to artworkSeedCache[cacheKey]
+                } else {
+                    false to null
+                }
+            }
+            if (cached.first) {
+                return cached.second
+            }
+        }
+        return withContext(Dispatchers.Default) {
+            try {
+                val bytes = fetchArtworkBytes(url)
+                if (bytes == null || bytes.isEmpty()) return@withContext null
+                val pixels = decodeCoverPixelsForPalette(bytes, maxDim = 48) ?: return@withContext null
+                val seed = extractSeedColor(pixels)
+                if (cacheKey != null) {
+                    synchronizedBlock(artworkSeedLock) {
+                        artworkSeedCache[cacheKey] = seed
+                    }
+                }
+                seed
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     private fun launchArtworkColorExtraction(track: Track) {
         artworkJob?.cancel()
         artworkJob = null
@@ -2217,9 +2257,18 @@ class KaoriAppController(
             return
         }
         val cacheKey = track.coverArtId?.takeIf { it.isNotBlank() }
-        if (cacheKey != null && artworkSeedCache.containsKey(cacheKey)) {
-            _state.update { it.copy(artworkSeedArgb = artworkSeedCache[cacheKey]) }
-            return
+        if (cacheKey != null) {
+            val cached = synchronizedBlock(artworkSeedLock) {
+                if (artworkSeedCache.containsKey(cacheKey)) {
+                    true to artworkSeedCache[cacheKey]
+                } else {
+                    false to null
+                }
+            }
+            if (cached.first) {
+                _state.update { it.copy(artworkSeedArgb = cached.second) }
+                return
+            }
         }
         _state.update { it.copy(artworkSeedArgb = null) }
         artworkJob = scope.launch(Dispatchers.Default) {
@@ -2237,7 +2286,9 @@ class KaoriAppController(
                 val pixels = decodeCoverPixelsForPalette(bytes, maxDim = 48)
                 val seed = pixels?.let { extractSeedColor(it) }
                 if (pixels != null && cacheKey != null) {
-                    artworkSeedCache[cacheKey] = seed
+                    synchronizedBlock(artworkSeedLock) {
+                        artworkSeedCache[cacheKey] = seed
+                    }
                 }
                 if (_state.value.currentTrack?.id == track.id &&
                     _state.value.playbackPreferences.artworkDynamicColorEnabled
@@ -2383,7 +2434,9 @@ class KaoriAppController(
         endedHandled = false
         streamAcceptRangesCache.clear()
         lyricsCache.clear()
-        artworkSeedCache.clear()
+        synchronizedBlock(artworkSeedLock) {
+            artworkSeedCache.clear()
+        }
         previousLoadedAlbumId = null
         lastTrackSameAlbumTransition = false
         lastPlaybackStatus = PlaybackStatus.Idle

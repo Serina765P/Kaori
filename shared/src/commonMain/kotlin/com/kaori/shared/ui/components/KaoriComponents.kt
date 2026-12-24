@@ -149,6 +149,7 @@ fun AccentChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 14.dp,
 ) {
     val colors = AppAccents.chipColors()
     val container by animateColorAsState(
@@ -170,7 +171,7 @@ fun AccentChip(
                 shape = shape,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
