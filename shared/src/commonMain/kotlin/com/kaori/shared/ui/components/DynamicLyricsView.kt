@@ -142,7 +142,7 @@ fun hasJapaneseKana(text: String): Boolean = text.any { ch ->
 }
 
 @Composable
-fun AppleMusicMeshBackground(
+fun DynamicMeshBackground(
     artworkSeedArgb: Int?,
     enabled: Boolean,
     modifier: Modifier = Modifier,
@@ -174,7 +174,7 @@ fun AppleMusicMeshBackground(
     val color2 by animateColorAsState(targets[2], animationSpec = tween(750), label = "MeshBlob2")
     val color3 by animateColorAsState(targets[3], animationSpec = tween(750), label = "MeshBlob3")
 
-    val infiniteTransition = rememberInfiniteTransition(label = "AppleMusicMesh")
+    val infiniteTransition = rememberInfiniteTransition(label = "DynamicMesh")
     val phaseA by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
@@ -292,7 +292,7 @@ private fun deriveMeshColors(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AppleMusicLyricsView(
+fun DynamicLyricsView(
     richLyrics: RichLyrics?,
     loading: Boolean,
     isPlaying: Boolean,
@@ -449,7 +449,7 @@ fun AppleMusicLyricsView(
                         key = { index, line -> "$index-${line.startMillis ?: -1L}-${line.text.hashCode()}" },
                     ) { index, line ->
                         if (synced) {
-                            AppleMusicSyncedLyricRow(
+                            DynamicSyncedLyricRow(
                                 index = index,
                                 activeIndex = activeIndex,
                                 line = line,
@@ -468,7 +468,7 @@ fun AppleMusicLyricsView(
                                 transformOrigin = transformOrigin,
                                 wordFadeWidthPx = wordFadeWidthPx,
                                 onSeek = {
-                                    val start = line.startMillis ?: return@AppleMusicSyncedLyricRow
+                                    val start = line.startMillis ?: return@DynamicSyncedLyricRow
                                     onSeekTo((start - effectiveOffsetMillis).coerceAtLeast(0L))
                                 },
                             )
@@ -513,7 +513,7 @@ fun AppleMusicLyricsView(
 }
 
 @Composable
-private fun AppleMusicSyncedLyricRow(
+private fun DynamicSyncedLyricRow(
     index: Int,
     activeIndex: Int,
     line: RichLyricLine,

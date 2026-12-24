@@ -85,8 +85,8 @@ import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.theme.deriveArtworkTint
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.theme.usesPureBlackSurfaces
-import com.kaori.shared.ui.components.AppleMusicLyricsView
-import com.kaori.shared.ui.components.AppleMusicMeshBackground
+import com.kaori.shared.ui.components.DynamicLyricsView
+import com.kaori.shared.ui.components.DynamicMeshBackground
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.PlayerSharedBoundsTransform
 import com.kaori.shared.ui.components.comfortableLineHeight
@@ -294,7 +294,7 @@ fun NowPlayingScreen(
             ),
     ) {
         val wide = maxWidth >= NowPlayingWideBreakpoint
-        AppleMusicMeshBackground(
+        DynamicMeshBackground(
             artworkSeedArgb = state.artworkSeedArgb,
             enabled = !pureBlack && lyricsPrefs.artworkDynamicColorEnabled,
             intensity = if (wide || state.nowPlayingLyricsOpen) 1f else 0.72f,
@@ -615,7 +615,7 @@ private fun WideNowPlayingBody(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                AppleMusicLyricsView(
+                DynamicLyricsView(
                     richLyrics = richLyrics,
                     loading = lyricsLoading,
                     isPlaying = isPlaying,
@@ -739,7 +739,7 @@ private fun CompactNowPlayingBody(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                AppleMusicLyricsView(
+                DynamicLyricsView(
                     richLyrics = richLyrics,
                     loading = lyricsLoading,
                     isPlaying = isPlaying,
