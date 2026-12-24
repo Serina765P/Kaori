@@ -3,6 +3,7 @@ package com.kaori.shared.core.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 internal class AndroidAudioPlayerEngine(
     private val context: Context,
@@ -44,6 +46,7 @@ internal class AndroidAudioPlayerEngine(
     private var timeOffsetMillis: Long = 0L
     private var currentVolume: Float = 1f
     private var hasExplicitVolume: Boolean = false
+    private var lastAppVolumeSetAtMs: Long = 0L
     private var lastErrorMessage: String? = null
     private var isLoadingRequest: Boolean = false
     private var pollJob: Job? = null
@@ -81,7 +84,14 @@ internal class AndroidAudioPlayerEngine(
         }
 
         override fun onVolumeChanged(volume: Float) {
-            currentVolume = volume.coerceIn(0f, 1f)
+            val clamped = volume.coerceIn(0f, 1f)
+            val elapsed = SystemClock.elapsedRealtime() - lastAppVolumeSetAtMs
+            if (hasExplicitVolume && elapsed < APP_VOLUME_GUARD_MS && abs(clamped - currentVolume) > 0.001f) {
+                // Ignore stale IPC volume callbacks fired right after connect or track transition.
+                updateSnapshotFromController()
+                return
+            }
+            currentVolume = clamped
             updateSnapshotFromController()
         }
 
@@ -109,9 +119,13 @@ internal class AndroidAudioPlayerEngine(
     }
 
     override fun load(request: PlaybackRequest, autoPlay: Boolean) {
+        val targetVolume = request.initialVolume.coerceIn(0f, 1f)
         scope.launch {
             if (isReleased) return@launch
             currentRequest = request
+            hasExplicitVolume = true
+            currentVolume = targetVolume
+            lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
             timeOffsetMillis = if (request.acceptRanges) {
                 0L
             } else {
@@ -130,7 +144,7 @@ internal class AndroidAudioPlayerEngine(
                 positionMillis = initialPosition,
                 durationMillis = initialDuration,
                 bufferedPositionMillis = initialPosition,
-                volume = currentVolume,
+                volume = targetVolume,
                 seekMode = currentSeekMode(request),
                 errorMessage = null,
             )
@@ -140,8 +154,8 @@ internal class AndroidAudioPlayerEngine(
                     .setTitle(request.track.title)
                     .setArtist(request.track.artist)
                     .setAlbumTitle(request.track.album)
-                request.track.artworkUrl
-                    ?.takeIf { it.isNotBlank() }
+                (request.track.highResArtworkUrl?.takeIf { it.isNotBlank() }
+                    ?: request.track.artworkUrl?.takeIf { it.isNotBlank() })
                     ?.let { metadataBuilder.setArtworkUri(Uri.parse(it)) }
 
                 val customCacheKey = KaoriAndroidAudioCache.buildCacheKey(request)
@@ -158,7 +172,9 @@ internal class AndroidAudioPlayerEngine(
                 } else {
                     0L
                 }
-                player.volume = currentVolume
+                currentVolume = targetVolume
+                lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
+                player.volume = targetVolume
                 player.setMediaItem(mediaItem, startPos)
                 player.prepare()
                 player.playWhenReady = autoPlay
@@ -244,10 +260,12 @@ internal class AndroidAudioPlayerEngine(
             if (isReleased) return@launch
             hasExplicitVolume = true
             currentVolume = clamped
+            lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
             _state.value = _state.value.copy(volume = clamped)
-            val active = controller
-            if (active != null) {
-                active.volume = clamped
+            withController { player ->
+                currentVolume = clamped
+                lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
+                player.volume = clamped
             }
         }
     }
@@ -312,6 +330,7 @@ internal class AndroidAudioPlayerEngine(
                 if (pendingCommands.isEmpty() && !hasExplicitVolume) {
                     currentVolume = resolved.volume.coerceIn(0f, 1f)
                 } else {
+                    lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
                     resolved.volume = currentVolume
                 }
                 while (pendingCommands.isNotEmpty() && !isReleased) {
@@ -411,5 +430,6 @@ internal class AndroidAudioPlayerEngine(
 
     private companion object {
         const val POSITION_POLL_INTERVAL_MS = 250L
+        const val APP_VOLUME_GUARD_MS = 1_000L
     }
 }

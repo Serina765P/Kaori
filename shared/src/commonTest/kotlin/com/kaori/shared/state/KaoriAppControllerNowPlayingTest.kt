@@ -265,10 +265,11 @@ class KaoriAppControllerNowPlayingTest {
 
             val expectedLimited = (0.8 / peak).toFloat()
             assertEquals(0.8f, controller.state.value.userVolume)
-            assertTrue(engine.volumes.isNotEmpty())
+            assertTrue(engine.volumes.isEmpty(), "Expected ReplayGain volume to be passed atomically via load(initialVolume)")
+            assertTrue(engine.loadedVolumes.isNotEmpty())
             assertTrue(
-                abs(engine.volumes.last() - expectedLimited) < 0.001f,
-                "Expected ~${expectedLimited}, got ${engine.volumes.last()}",
+                abs(engine.loadedVolumes.last() - expectedLimited) < 0.001f,
+                "Expected ~${expectedLimited}, got ${engine.loadedVolumes.last()}",
             )
 
             controller.setVolume(0.6f)
@@ -343,12 +344,15 @@ private class RecordingAudioEngine : AudioPlayerEngine {
     override val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
 
     val volumes = mutableListOf<Float>()
+    val loadedVolumes = mutableListOf<Float>()
 
     override fun load(request: PlaybackRequest, autoPlay: Boolean) {
+        loadedVolumes += request.initialVolume
         _state.value = _state.value.copy(
             status = if (autoPlay) PlaybackStatus.Playing else PlaybackStatus.Paused,
             positionMillis = request.startPositionMillis,
             durationMillis = request.track.durationSeconds * 1000L,
+            volume = request.initialVolume,
         )
     }
 

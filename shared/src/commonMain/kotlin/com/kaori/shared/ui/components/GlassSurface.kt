@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.theme.usesDarkSurfaces
+import com.kaori.shared.ui.LocalSharedTransitionActive
 import com.kaori.shared.ui.platform.isLiquidGlassSupported
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
@@ -75,7 +76,7 @@ fun Modifier.panelGlassSurface(
     shadow: () -> Shadow = { Shadow.Default },
     layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
 ): Modifier {
-    if (!glassEnabled || !isLiquidGlassSupported()) {
+    if (!glassEnabled || !isLiquidGlassSupported() || LocalSharedTransitionActive.current) {
         return this
             .then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
             .shadow(elevation = shadowElevation, shape = shape, clip = false)
@@ -138,54 +139,66 @@ fun GlassSurface(
     contentAlignment: Alignment = Alignment.CenterStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val active = glassEnabled && rememberLiquidGlassAvailable()
+    val sharedTransitionActive = LocalSharedTransitionActive.current
+    val active = glassEnabled && rememberLiquidGlassAvailable() && !sharedTransitionActive
     val isLightTheme = !MaterialTheme.colorScheme.usesDarkSurfaces()
     val luminance = if (isLightTheme) 0.58f else 0.42f
     val highlight = Highlight.Plain.copy(alpha = if (isLightTheme) 0.75f else 0.28f)
 
     Box(modifier = modifier, contentAlignment = contentAlignment) {
-        Crossfade(
-            targetState = active,
-            modifier = Modifier.matchParentSize(),
-            animationSpec = tween(durationMillis = 240),
-            label = "GlassSurfaceBackground",
-        ) { glass ->
-            if (glass) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .drawBackdrop(
-                            backdrop = backdrop,
-                            shape = { shape },
-                            effects = {
-                                val l = (luminance * 2f - 1f).let { sign(it) * it * it }
-                                colorControls(
-                                    brightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l),
-                                    contrast = if (l > 0f) lerp(1f, 0f, l) else 1f,
-                                    saturation = 1.5f,
-                                )
-                                blur(style.blurRadiusDp.dp.toPx())
-                                lens(
-                                    style.refractionHeightDp.dp.toPx(),
-                                    size.minDimension * style.refractionAmountFrac.coerceIn(0f, 1f),
-                                    depthEffect = true,
-                                    chromaticAberration = style.chromaticAberration,
-                                )
-                            },
-                            highlight = { highlight },
-                            shadow = { Shadow.Default },
-                            onDrawSurface = { drawRect(containerColor) },
-                        ),
-                )
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .shadow(elevation = shadowElevation, shape = shape, clip = false)
-                        .background(fallbackColor, shape)
-                        .appDialogBorder(shape)
-                        .clip(shape),
-                )
+        if (sharedTransitionActive) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .shadow(elevation = shadowElevation, shape = shape, clip = false)
+                    .background(fallbackColor, shape)
+                    .appDialogBorder(shape)
+                    .clip(shape),
+            )
+        } else {
+            Crossfade(
+                targetState = active,
+                modifier = Modifier.matchParentSize(),
+                animationSpec = tween(durationMillis = 240),
+                label = "GlassSurfaceBackground",
+            ) { glass ->
+                if (glass) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { shape },
+                                effects = {
+                                    val l = (luminance * 2f - 1f).let { sign(it) * it * it }
+                                    colorControls(
+                                        brightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l),
+                                        contrast = if (l > 0f) lerp(1f, 0f, l) else 1f,
+                                        saturation = 1.5f,
+                                    )
+                                    blur(style.blurRadiusDp.dp.toPx())
+                                    lens(
+                                        style.refractionHeightDp.dp.toPx(),
+                                        size.minDimension * style.refractionAmountFrac.coerceIn(0f, 1f),
+                                        depthEffect = true,
+                                        chromaticAberration = style.chromaticAberration,
+                                    )
+                                },
+                                highlight = { highlight },
+                                shadow = { Shadow.Default },
+                                onDrawSurface = { drawRect(containerColor) },
+                            ),
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .shadow(elevation = shadowElevation, shape = shape, clip = false)
+                            .background(fallbackColor, shape)
+                            .appDialogBorder(shape)
+                            .clip(shape),
+                    )
+                }
             }
         }
         Box(

@@ -134,7 +134,10 @@ fun PlayerBar(
                 sharedContentState = rememberSharedContentState(key = "player_container_${track.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
                 boundsTransform = PlayerSharedBoundsTransform,
-                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                    contentScale = ContentScale.FillBounds,
+                    alignment = Alignment.Center,
+                ),
                 clipInOverlayDuringTransition = OverlayClip(shape),
             )
         }

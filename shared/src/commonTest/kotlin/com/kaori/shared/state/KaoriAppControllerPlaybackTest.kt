@@ -2,14 +2,17 @@ package com.kaori.shared.state
 
 import com.kaori.shared.core.data.InMemorySettingsStorage
 import com.kaori.shared.core.model.AuthMode
+import com.kaori.shared.core.model.ReplayGainInfo
 import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.network.OpenSubsonicClientFactory
 import com.kaori.shared.core.playback.AudioPlayerEngine
+import com.kaori.shared.core.playback.KaoriMediaSessionActions
 import com.kaori.shared.core.playback.PlaybackRequest
 import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.RepeatMode
+import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.core.playback.ScrobbleQueue
 import com.kaori.shared.core.playback.SeekMode
 import io.ktor.client.HttpClient
@@ -301,6 +304,78 @@ class KaoriAppControllerPlaybackTest {
 
         assertEquals(1, engine.releaseCalls)
     }
+
+    @Test
+    fun trackSwitchPassesReplayGainVolumeAtomicallyInsideLoadWithoutPreBoost() = runTest {
+        val engine = FakeAudioPlayerEngine(autoEmitOnLoad = true)
+        val quietTrack = realTrack("quiet").copy(
+            replayGain = ReplayGainInfo(trackGain = -12.0, trackPeak = 1.0),
+        )
+        val loudTrack = realTrack("loud").copy(
+            replayGain = ReplayGainInfo(trackGain = 0.0, trackPeak = 1.0),
+        )
+        val controller = createController(
+            engine = engine,
+            queue = listOf(quietTrack, loudTrack),
+            factory = testClientFactory(),
+        )
+        try {
+            controller.updatePlaybackPreferences {
+                it.copy(replayGainMode = ReplayGainMode.Track, replayGainPreAmpDb = 0.0)
+            }
+            engine.volumeCalls.clear()
+            engine.events.clear()
+
+            controller.playTrack(0)
+            controller.awaitState { it.playback.status == PlaybackStatus.Playing }
+            assertEquals(1, engine.loads.size)
+            val quietExpected = engine.loads[0].request.initialVolume
+            assertTrue(quietExpected < 0.3f, "Expected attenuated ReplayGain volume for -12dB track, got $quietExpected")
+            assertTrue(
+                engine.events.first() == "load:quiet",
+                "Expected load() to be called directly without pre-load setVolume(), events=${engine.events}",
+            )
+
+            engine.events.clear()
+            controller.nextTrack()
+            controller.awaitState { it.currentTrackIndex == 1 }
+            assertEquals(2, engine.loads.size)
+            val loudExpected = engine.loads[1].request.initialVolume
+            assertTrue(loudExpected > 0.9f, "Expected full ReplayGain volume for 0dB track, got $loudExpected")
+            assertTrue(
+                engine.events.first() == "load:loud",
+                "Expected nextTrack() NOT to call setVolume() before load() (avoids outgoing blast), events=${engine.events}",
+            )
+            assertTrue(
+                engine.volumeCalls.isEmpty(),
+                "Expected zero standalone setVolume() calls during track switches, got ${engine.volumeCalls}",
+            )
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun mediaSessionSkipActionsDelegateToControllerQueueAndClearOnClose() = runTest {
+        val engine = FakeAudioPlayerEngine(autoEmitOnLoad = true)
+        val controller = createController(
+            engine = engine,
+            queue = listOf(realTrack("t-1"), realTrack("t-2")),
+            factory = testClientFactory(),
+        )
+        controller.playTrack(0)
+        controller.awaitState { it.currentTrackIndex == 0 }
+
+        KaoriMediaSessionActions.onSkipNext?.invoke()
+        controller.awaitState { it.currentTrackIndex == 1 }
+
+        KaoriMediaSessionActions.onSkipPrevious?.invoke()
+        controller.awaitState { it.currentTrackIndex == 0 }
+
+        controller.close()
+        assertEquals(null, KaoriMediaSessionActions.onSkipNext)
+        assertEquals(null, KaoriMediaSessionActions.onSkipPrevious)
+    }
 }
 
 private class FakeAudioPlayerEngine(
@@ -316,10 +391,13 @@ private class FakeAudioPlayerEngine(
 
     val loads = mutableListOf<LoadedRequest>()
     val seeks = mutableListOf<Long>()
+    val volumeCalls = mutableListOf<Float>()
+    val events = mutableListOf<String>()
     var stopCalls = 0
     var releaseCalls = 0
 
     override fun load(request: PlaybackRequest, autoPlay: Boolean) {
+        events += "load:${request.track.id}"
         loads += LoadedRequest(request, autoPlay)
         if (autoEmitOnLoad) {
             _state.value = PlaybackSnapshot(
@@ -327,7 +405,7 @@ private class FakeAudioPlayerEngine(
                 positionMillis = request.startPositionMillis,
                 durationMillis = request.track.durationSeconds.coerceAtLeast(0) * 1000L,
                 seekMode = if (request.acceptRanges) SeekMode.Range else SeekMode.TimeOffset,
-                volume = _state.value.volume,
+                volume = request.initialVolume,
             )
         }
     }
@@ -351,6 +429,8 @@ private class FakeAudioPlayerEngine(
     }
 
     override fun setVolume(volume: Float) {
+        events += "setVolume:$volume"
+        volumeCalls += volume
         _state.value = _state.value.copy(volume = volume)
     }
 

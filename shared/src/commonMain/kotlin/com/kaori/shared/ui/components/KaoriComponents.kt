@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.theme.AppAccents
@@ -190,6 +192,7 @@ fun ArtworkCover(
     modifier: Modifier = Modifier,
     size: Dp? = 52.dp,
     cornerRadius: Dp = 12.dp,
+    placeholderMemoryCacheKey: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(cornerRadius)
@@ -201,8 +204,19 @@ fun ArtworkCover(
         contentAlignment = Alignment.Center,
     ) {
         if (!artworkUrl.isNullOrBlank()) {
+            val context = LocalPlatformContext.current
+            val model = remember(context, artworkUrl, placeholderMemoryCacheKey) {
+                if (!placeholderMemoryCacheKey.isNullOrBlank() && placeholderMemoryCacheKey != artworkUrl) {
+                    ImageRequest.Builder(context)
+                        .data(artworkUrl)
+                        .placeholderMemoryCacheKey(placeholderMemoryCacheKey)
+                        .build()
+                } else {
+                    artworkUrl
+                }
+            }
             AsyncImage(
-                model = artworkUrl,
+                model = model,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -299,6 +313,7 @@ fun TrackRow(
     showDuration: Boolean = true,
     showArtwork: Boolean = true,
     indexLabel: String? = null,
+    subtitleOverride: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     showDivider: Boolean = false,
@@ -347,7 +362,7 @@ fun TrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val outerArtist = track.outerArtist
-                val subtitle = when {
+                val subtitle = subtitleOverride ?: when {
                     outerArtist.isBlank() && track.album.isBlank() -> ""
                     track.album.isBlank() -> outerArtist
                     outerArtist.isBlank() -> track.album

@@ -6,7 +6,10 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -78,6 +81,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.kaori.shared.core.index.CreditMatch
+import com.kaori.shared.core.model.Album
+import com.kaori.shared.core.model.Artist
+import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
@@ -100,6 +107,7 @@ import com.kaori.shared.ui.components.trackArtistCandidates
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
 import com.kaori.shared.ui.platform.KaoriBackHandler
+import com.kaori.shared.ui.platform.KaoriPredictiveBackHandler
 import com.kaori.shared.ui.screens.AlbumDetailScreen
 import com.kaori.shared.ui.screens.ArtistDetailScreen
 import com.kaori.shared.ui.screens.HomeScreen
@@ -122,8 +130,15 @@ private val CompactBottomBarClearance = 72.dp
 private const val SecondaryParallaxFraction = 0.24f
 private const val SecondaryPopThreshold = 0.70f
 private const val SecondaryFlingVelocityPx = 1200f
+private val SecondaryEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+private val SecondaryExitEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+private val SecondaryEnterFloatSpec = tween<Float>(durationMillis = 380, easing = SecondaryEnterEasing)
+private val SecondaryExitFloatSpec = tween<Float>(durationMillis = 260, easing = SecondaryExitEasing)
+private val SecondaryEnterOffsetSpec = tween<IntOffset>(durationMillis = 380, easing = SecondaryEnterEasing)
+private val SecondaryExitOffsetSpec = tween<IntOffset>(durationMillis = 260, easing = SecondaryExitEasing)
 
 val LocalKaoriContentBottomPadding = compositionLocalOf { 0.dp }
+val LocalSharedTransitionActive = compositionLocalOf { false }
 
 private sealed interface SecondaryPage {
     val isSettingsSubpage: Boolean get() = false
@@ -175,17 +190,50 @@ fun KaoriShell(
     val activeSecondary = resolveSecondaryPage(state)
     var displayedSecondary by remember { mutableStateOf<SecondaryPage?>(activeSecondary) }
     val slideProgress = remember { Animatable(if (activeSecondary != null) 1f else 0f) }
-    val spatialFloatSpec = motionScheme.defaultSpatialSpec<Float>()
+    val nowPlayingBackProgress = remember { Animatable(0f) }
     val currentActiveSecondary by rememberUpdatedState(activeSecondary)
+
+    var cachedAlbumDetail by remember { mutableStateOf<Album?>(null) }
+    var cachedAlbumDetailId by remember { mutableStateOf<String?>(null) }
+    if (state.albumDetail != null) {
+        cachedAlbumDetail = state.albumDetail
+        cachedAlbumDetailId = state.albumDetailId ?: state.albumDetail.id
+    }
+    var cachedArtistDetail by remember { mutableStateOf<Artist?>(null) }
+    var cachedArtistDetailName by remember { mutableStateOf<String?>(null) }
+    var cachedArtistDetailId by remember { mutableStateOf<String?>(null) }
+    var cachedArtistCreditWorks by remember { mutableStateOf<List<CreditMatch>>(emptyList()) }
+    if (state.artistDetailName != null) {
+        cachedArtistDetailName = state.artistDetailName
+        cachedArtistDetailId = state.artistDetailId
+        cachedArtistCreditWorks = state.artistCreditWorks
+        if (state.artistDetail != null) {
+            cachedArtistDetail = state.artistDetail
+        }
+    }
+    var cachedPlaylistDetail by remember { mutableStateOf<Playlist?>(null) }
+    var cachedPlaylistDetailId by remember { mutableStateOf<String?>(null) }
+    if (state.playlistDetail != null) {
+        cachedPlaylistDetail = state.playlistDetail
+        cachedPlaylistDetailId = state.playlistDetailId ?: state.playlistDetail.id
+    }
 
     LaunchedEffect(activeSecondary) {
         if (activeSecondary != null) {
             displayedSecondary = activeSecondary
-            slideProgress.animateTo(1f, animationSpec = spatialFloatSpec)
+            slideProgress.animateTo(1f, animationSpec = SecondaryEnterFloatSpec)
         } else if (displayedSecondary != null) {
-            slideProgress.animateTo(0f, animationSpec = spatialFloatSpec)
+            slideProgress.animateTo(0f, animationSpec = SecondaryExitFloatSpec)
             if (currentActiveSecondary == null) {
                 displayedSecondary = null
+                cachedAlbumDetail = null
+                cachedAlbumDetailId = null
+                cachedArtistDetail = null
+                cachedArtistDetailName = null
+                cachedArtistDetailId = null
+                cachedArtistCreditWorks = emptyList()
+                cachedPlaylistDetail = null
+                cachedPlaylistDetailId = null
             }
         }
     }
@@ -193,14 +241,53 @@ fun KaoriShell(
     val currentTrack = state.currentTrack
     val nowPlayingVisible = state.nowPlayingOpen && currentTrack != null
 
-    val hasOverlay = state.trackActionsTrack != null ||
+    LaunchedEffect(nowPlayingVisible) {
+        nowPlayingBackProgress.snapTo(0f)
+    }
+
+    val hasModalOverlay = state.trackActionsTrack != null ||
         state.artistPickerTrack != null ||
         state.creditsTrack != null ||
         state.queueOpen ||
-        state.nowPlayingLyricsOpen ||
-        state.nowPlayingOpen ||
-        activeSecondary != null
-    KaoriBackHandler(enabled = hasOverlay) {
+        state.nowPlayingLyricsOpen
+
+    // LIFO order: secondary page (lowest) -> now playing -> modals/sheets/lyrics (highest)
+    KaoriPredictiveBackHandler(
+        enabled = activeSecondary != null,
+        onProgress = { progress ->
+            scope.launch {
+                slideProgress.snapTo((1f - progress).coerceIn(0f, 1f))
+            }
+        },
+        onCancel = {
+            scope.launch {
+                slideProgress.animateTo(1f, animationSpec = SecondaryEnterFloatSpec)
+            }
+        },
+        onBack = {
+            val target = activeSecondary
+            if (target != null) {
+                popSecondaryPage(target, controller)
+            }
+        },
+    )
+    KaoriPredictiveBackHandler(
+        enabled = nowPlayingVisible && !hasModalOverlay,
+        onProgress = { progress ->
+            scope.launch {
+                nowPlayingBackProgress.snapTo(progress.coerceIn(0f, 1f))
+            }
+        },
+        onCancel = {
+            scope.launch {
+                nowPlayingBackProgress.animateTo(0f, animationSpec = SecondaryEnterFloatSpec)
+            }
+        },
+        onBack = {
+            controller.closeNowPlaying()
+        },
+    )
+    KaoriBackHandler(enabled = hasModalOverlay) {
         controller.handleBack()
     }
 
@@ -221,16 +308,71 @@ fun KaoriShell(
         lastCreditsTrack = state.creditsTrack
     }
 
-    val shellScale by animateFloatAsState(
-        targetValue = if (nowPlayingVisible) 0.96f else 1f,
-        animationSpec = motionScheme.defaultSpatialSpec(),
-        label = "NowPlayingShellScale",
-    )
-    val shellAlpha by animateFloatAsState(
-        targetValue = if (nowPlayingVisible) 0.85f else 1f,
+    val nowPlayingScrimTarget = if (nowPlayingVisible) {
+        (if (isDark) 0.36f else 0.22f) * (1f - nowPlayingBackProgress.value.coerceIn(0f, 1f))
+    } else {
+        0f
+    }
+    val nowPlayingScrimAlpha by animateFloatAsState(
+        targetValue = nowPlayingScrimTarget,
         animationSpec = motionScheme.defaultEffectsSpec(),
-        label = "NowPlayingShellAlpha",
+        label = "NowPlayingDimScrim",
     )
+    val playerTransition = updateTransition(
+        targetState = nowPlayingVisible,
+        label = "PlayerNowPlayingTransition",
+    )
+    val isPlayerTransitionRunning = playerTransition.currentState != playerTransition.targetState ||
+        playerTransition.isRunning
+
+    fun snapshotStateFor(page: SecondaryPage): KaoriUiState = when (page) {
+        is SecondaryPage.Album -> {
+            if (
+                state.albumDetail == null &&
+                state.albumDetailId == null &&
+                cachedAlbumDetailId == page.albumId &&
+                cachedAlbumDetail != null
+            ) {
+                state.copy(
+                    albumDetailId = page.albumId,
+                    albumDetail = cachedAlbumDetail,
+                    albumDetailLoading = false,
+                )
+            } else {
+                state
+            }
+        }
+        is SecondaryPage.Artist -> {
+            if (state.artistDetailName == null && cachedArtistDetailName == page.name) {
+                state.copy(
+                    artistDetailName = cachedArtistDetailName,
+                    artistDetailId = cachedArtistDetailId,
+                    artistDetail = cachedArtistDetail,
+                    artistDetailLoading = false,
+                    artistCreditWorks = cachedArtistCreditWorks,
+                )
+            } else {
+                state
+            }
+        }
+        is SecondaryPage.Playlist -> {
+            if (
+                state.playlistDetail == null &&
+                state.playlistDetailId == null &&
+                cachedPlaylistDetailId == page.playlistId &&
+                cachedPlaylistDetail != null
+            ) {
+                state.copy(
+                    playlistDetailId = page.playlistId,
+                    playlistDetail = cachedPlaylistDetail,
+                    playlistDetailLoading = false,
+                )
+            } else {
+                state
+            }
+        }
+        is SecondaryPage.Settings -> state
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -301,16 +443,11 @@ fun KaoriShell(
 
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             val sharedTransitionScope = this
-
+            CompositionLocalProvider(LocalSharedTransitionActive provides isPlayerTransitionRunning) {
             // Background shell (primary tabs + bottom bar/rail + independent secondary pages)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = shellScale
-                        scaleY = shellScale
-                        alpha = shellAlpha
-                    }
                     .layerBackdrop(playerBackdrop),
             ) {
                 if (wide) {
@@ -320,6 +457,7 @@ fun KaoriShell(
                         searchFocusRequest = searchFocusRequest,
                         activeSecondary = activeSecondary,
                         backdrop = primaryBackdrop,
+                        secondaryStateProvider = ::snapshotStateFor,
                     )
                 } else {
                     // Layer 1A: Primary tab shell + bottom navigation bar with parallax & dim scrim
@@ -421,12 +559,12 @@ fun KaoriShell(
                                                     val shouldPop = slideProgress.value < SecondaryPopThreshold || vx > SecondaryFlingVelocityPx
                                                     if (shouldPop) {
                                                         scope.launch {
-                                                            slideProgress.animateTo(0f, animationSpec = spatialFloatSpec)
+                                                            slideProgress.animateTo(0f, animationSpec = SecondaryExitFloatSpec)
                                                             popSecondaryPage(secondaryToRender, controller)
                                                         }
                                                     } else {
                                                         scope.launch {
-                                                            slideProgress.animateTo(1f, animationSpec = spatialFloatSpec)
+                                                            slideProgress.animateTo(1f, animationSpec = SecondaryEnterFloatSpec)
                                                         }
                                                     }
                                                 }
@@ -469,7 +607,7 @@ fun KaoriShell(
                                 ) { page ->
                                     SecondaryPageContent(
                                         page = page,
-                                        state = state,
+                                        state = snapshotStateFor(page),
                                         controller = controller,
                                     )
                                 }
@@ -479,22 +617,30 @@ fun KaoriShell(
                 }
             }
 
+            // Lightweight translucent dim scrim behind NowPlayingScreen (no full-screen GPU scale/alpha blit)
+            if (nowPlayingScrimAlpha > 0.001f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = nowPlayingScrimAlpha)),
+                )
+            }
+
             // Layer 2: Floating PlayerBar <-> Full-screen NowPlayingScreen with Shared Elements
-            AnimatedContent(
-                targetState = nowPlayingVisible,
+            playerTransition.AnimatedContent(
                 transitionSpec = {
                     fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
                         fadeOut(motionScheme.fastEffectsSpec()) using
                         SizeTransform(clip = false)
                 },
                 modifier = Modifier.fillMaxSize(),
-                label = "PlayerNowPlayingTransition",
             ) { expandedNowPlaying ->
                 val animatedVisibilityScope = this
                 if (expandedNowPlaying) {
                     NowPlayingScreen(
                         state = state,
                         controller = controller,
+                        backProgress = nowPlayingBackProgress.value,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
                     )
@@ -627,6 +773,7 @@ fun KaoriShell(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -771,6 +918,7 @@ private fun WideScaffold(
     searchFocusRequest: Int,
     activeSecondary: SecondaryPage?,
     backdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
+    secondaryStateProvider: (SecondaryPage) -> KaoriUiState,
 ) {
     val motionScheme = MaterialTheme.motionScheme
     val contentBottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
@@ -844,18 +992,18 @@ private fun WideScaffold(
                     targetState = activeSecondary,
                     transitionSpec = {
                         if (targetState != null && initialState == null) {
-                            (slideInHorizontally(motionScheme.defaultSpatialSpec()) { it / 6 } +
-                                fadeIn(motionScheme.defaultEffectsSpec())) togetherWith
-                                fadeOut(motionScheme.fastEffectsSpec())
+                            (slideInHorizontally(SecondaryEnterOffsetSpec) { it / 6 } +
+                                fadeIn(tween(320, easing = SecondaryEnterEasing))) togetherWith
+                                fadeOut(tween(180, easing = SecondaryExitEasing))
                         } else if (targetState == null && initialState != null) {
-                            fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
-                                (slideOutHorizontally(motionScheme.defaultSpatialSpec()) { it / 6 } +
-                                    fadeOut(motionScheme.fastEffectsSpec()))
+                            fadeIn(tween(220, easing = SecondaryEnterEasing)) togetherWith
+                                (slideOutHorizontally(SecondaryExitOffsetSpec) { it / 6 } +
+                                    fadeOut(tween(220, easing = SecondaryExitEasing)))
                         } else {
-                            (slideInHorizontally(motionScheme.defaultSpatialSpec()) { it / 8 } +
-                                fadeIn(motionScheme.defaultEffectsSpec())) togetherWith
-                                (slideOutHorizontally(motionScheme.fastSpatialSpec()) { -it / 10 } +
-                                    fadeOut(motionScheme.fastEffectsSpec()))
+                            (slideInHorizontally(SecondaryEnterOffsetSpec) { it / 8 } +
+                                fadeIn(tween(280, easing = SecondaryEnterEasing))) togetherWith
+                                (slideOutHorizontally(SecondaryExitOffsetSpec) { -it / 10 } +
+                                    fadeOut(tween(200, easing = SecondaryExitEasing)))
                         }
                     },
                     label = "WideSecondaryContent",
@@ -873,7 +1021,7 @@ private fun WideScaffold(
                         ) {
                             SecondaryPageContent(
                                 page = page,
-                                state = state,
+                                state = secondaryStateProvider(page),
                                 controller = controller,
                             )
                         }

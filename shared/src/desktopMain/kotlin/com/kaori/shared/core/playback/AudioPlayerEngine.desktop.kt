@@ -67,6 +67,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
     private var currentRequest: PlaybackRequest? = null
     private var timeOffsetMillis: Long = 0L
+    private val volumeLock = Any()
+    @Volatile
     private var currentVolume: Float = 1f
     private var lastErrorMessage: String? = null
     private var isLoadingRequest: Boolean = false
@@ -77,6 +79,10 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     private var latestMediaProperties: MediaProperties = MediaProperties.Empty
 
     override fun load(request: PlaybackRequest, autoPlay: Boolean) {
+        val targetVolume = request.initialVolume.coerceIn(0f, 1f)
+        synchronized(volumeLock) {
+            currentVolume = targetVolume
+        }
         scope.launch {
             if (isReleased) return@launch
             loadJob?.cancel()
@@ -104,12 +110,13 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
             } else {
                 timeOffsetMillis
             }
+            val effectiveVolume = synchronized(volumeLock) { currentVolume }
             _state.value = PlaybackSnapshot(
                 status = PlaybackStatus.Loading,
                 positionMillis = initialPosition,
                 durationMillis = initialDuration,
                 bufferedPositionMillis = initialPosition,
-                volume = currentVolume,
+                volume = effectiveVolume,
                 seekMode = currentSeekMode(request),
                 errorMessage = null,
             )
@@ -132,7 +139,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
                         null
                     }
                     val targetUri = cachedUri ?: request.streamUrl
-                    activePlayer.features[AudioLevelController.Key]?.setVolume(currentVolume)
+                    val volumeToApply = synchronized(volumeLock) { currentVolume }
+                    activePlayer.features[AudioLevelController.Key]?.setVolume(volumeToApply)
                     activePlayer.setMediaData(
                         data = UriMediaData(uri = targetUri),
                         playWhenReady = autoPlay,
@@ -226,11 +234,14 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
     override fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
+        synchronized(volumeLock) {
+            currentVolume = clamped
+        }
         scope.launch {
             if (isReleased) return@launch
-            currentVolume = clamped
-            _state.value = _state.value.copy(volume = clamped)
-            player?.features?.get(AudioLevelController.Key)?.setVolume(clamped)
+            val latest = synchronized(volumeLock) { currentVolume }
+            _state.value = _state.value.copy(volume = latest)
+            player?.features?.get(AudioLevelController.Key)?.setVolume(latest)
         }
     }
 

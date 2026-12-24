@@ -35,6 +35,7 @@ import com.kaori.shared.core.network.SubsonicException
 import com.kaori.shared.core.network.SubsonicHttpException
 import com.kaori.shared.core.network.createKaoriHttpClient
 import com.kaori.shared.core.playback.AudioPlayerEngine
+import com.kaori.shared.core.playback.KaoriMediaSessionActions
 import com.kaori.shared.core.playback.NoOpAudioPlayerEngine
 import com.kaori.shared.core.playback.PlaybackRequest
 import com.kaori.shared.core.playback.PlaybackSession
@@ -261,6 +262,11 @@ class KaoriAppController(
     private var indexSyncToken: Long = 0L
 
     init {
+        KaoriMediaSessionActions.register(
+            owner = this,
+            onSkipNext = { nextTrack() },
+            onSkipPrevious = { previousTrack() },
+        )
         contributorIndex?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
         playbackSessionStore?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
         engineJob = scope.launch {
@@ -337,6 +343,7 @@ class KaoriAppController(
     }
 
     fun close() {
+        KaoriMediaSessionActions.clear(this)
         if (_state.value.currentTrack != null) {
             persistPlaybackSession()
         }
@@ -1693,6 +1700,7 @@ class KaoriAppController(
                 audioEngine.pause()
                 persistPlaybackSession(positionMillis = snapshotState.playback.positionMillis)
             } else {
+                applyEffectiveVolume(track, lastTrackSameAlbumTransition)
                 audioEngine.play()
             }
         }
@@ -1799,6 +1807,7 @@ class KaoriAppController(
             is SeekAction.Direct -> audioEngine.seekTo(action.positionMillis)
             is SeekAction.ReloadWithTimeOffset -> {
                 val url = streamUrlFor(client, track.id, timeOffsetSeconds = action.offsetSeconds)
+                val effectiveVolume = computeEffectiveVolume(track, lastTrackSameAlbumTransition)
                 audioEngine.load(
                     PlaybackRequest(
                         track = track,
@@ -1806,6 +1815,7 @@ class KaoriAppController(
                         acceptRanges = false,
                         startPositionMillis = action.displayPositionMillis,
                         timeOffsetSeconds = action.offsetSeconds,
+                        initialVolume = effectiveVolume,
                     ),
                     autoPlay = wasPlaying,
                 )
@@ -1942,7 +1952,7 @@ class KaoriAppController(
             _state.update { it.copy(playbackError = null) }
         }
         currentLoadedTrackId = track.id
-        applyEffectiveVolume(track, lastTrackSameAlbumTransition)
+        val effectiveVolume = computeEffectiveVolume(track, lastTrackSameAlbumTransition)
         val url = streamUrlFor(client, track.id, timeOffsetSeconds)
         audioEngine.load(
             PlaybackRequest(
@@ -1951,6 +1961,7 @@ class KaoriAppController(
                 acceptRanges = acceptRanges,
                 startPositionMillis = startPositionMillis,
                 timeOffsetSeconds = timeOffsetSeconds ?: 0,
+                initialVolume = effectiveVolume,
             ),
             autoPlay = autoPlay,
         )
@@ -2140,15 +2151,18 @@ class KaoriAppController(
         previousLoadedAlbumId = nextAlbumId
     }
 
-    private fun applyEffectiveVolume(track: Track, isSameAlbumTransition: Boolean) {
+    private fun computeEffectiveVolume(track: Track, isSameAlbumTransition: Boolean): Float {
         val current = _state.value
         val result = ReplayGainCalculator.calculate(
             info = track.replayGain,
             settings = current.playbackPreferences.toReplayGainSettings(),
             isSameAlbumTransition = isSameAlbumTransition,
         )
-        val effectiveVolume = (current.userVolume * result.linearMultiplier).coerceIn(0f, 1f)
-        audioEngine.setVolume(effectiveVolume)
+        return (current.userVolume * result.linearMultiplier).coerceIn(0f, 1f)
+    }
+
+    private fun applyEffectiveVolume(track: Track, isSameAlbumTransition: Boolean) {
+        audioEngine.setVolume(computeEffectiveVolume(track, isSameAlbumTransition))
     }
 
     private fun resetTrackMetadata() {
@@ -2638,6 +2652,7 @@ class KaoriAppController(
                 )
             }
             currentLoadedTrackId = track.id
+            applyEffectiveVolume(track, isSameAlbumTransition = false)
             return
         }
         val media = (audioEngine as? ReconnectedMediaProvider)?.reconnectedMedia?.value ?: return

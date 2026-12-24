@@ -40,7 +40,6 @@ import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
-import com.kaori.shared.ui.components.Badge
 import com.kaori.shared.ui.components.LoadingCard
 import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
@@ -122,23 +121,17 @@ fun ArtistDetailScreen(
                         workCount = works.size,
                     )
                 }
-                item(key = "albumsHeader") {
-                    Box(modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) {
-                        SectionHeader(title = "专辑")
+                if (albums.isNotEmpty() || state.artistDetailLoading) {
+                    item(key = "albumsHeader") {
+                        Box(modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) {
+                            SectionHeader(title = "专辑")
+                        }
                     }
-                }
-                when {
-                    albums.isEmpty() && state.artistDetailLoading -> {
+                    if (albums.isEmpty() && state.artistDetailLoading) {
                         item(key = "albumsLoading") {
                             LoadingCard("正在载入…")
                         }
-                    }
-                    albums.isEmpty() -> {
-                        item(key = "albumsEmpty") {
-                            MessageCard(title = "暂无专辑", body = "")
-                        }
-                    }
-                    else -> {
+                    } else {
                         itemsIndexed(
                             items = albums.chunked(columns),
                             key = { index, row -> "albums-$index-${row.joinToString("|") { it.id }}" },
@@ -163,16 +156,12 @@ fun ArtistDetailScreen(
                         }
                     }
                 }
-                item(key = "worksHeader") {
-                    Box(modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) {
-                        SectionHeader(title = "参与作品")
+                if (works.isNotEmpty()) {
+                    item(key = "worksHeader") {
+                        Box(modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) {
+                            SectionHeader(title = "参与作品")
+                        }
                     }
-                }
-                if (works.isEmpty()) {
-                    item(key = "worksEmpty") {
-                        MessageCard(title = "暂无参与作品", body = "")
-                    }
-                } else {
                     val queueContext = works.map { it.track }
                     itemsIndexed(
                         items = works,
@@ -186,6 +175,13 @@ fun ArtistDetailScreen(
                             onPlay = { controller.playTrack(match.track, queueContext, source = source) },
                             onOpenCredits = { controller.openCredits(match.track) },
                         )
+                    }
+                }
+                if (albums.isEmpty() && works.isEmpty() && !state.artistDetailLoading && error == null) {
+                    item(key = "emptyArtist") {
+                        Box(modifier = Modifier.padding(top = 18.dp)) {
+                            MessageCard(title = "暂无作品", body = "")
+                        }
                     }
                 }
             }
@@ -260,24 +256,22 @@ private fun ArtistWorkRow(
     onOpenCredits: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val subtitleText = buildList {
+        val artist = track.outerArtist.trim()
+        if (artist.isNotEmpty()) add(artist)
+        roleLabels.forEach { label ->
+            val trimmed = label.trim()
+            if (trimmed.isNotEmpty()) add(trimmed)
+        }
+    }.joinToString(" · ")
     TrackRow(
         track = track,
         active = active,
         isPlaying = isPlaying,
         showDivider = true,
+        subtitleOverride = subtitleText,
         onClick = onPlay,
         trailing = {
-            if (roleLabels.isNotEmpty()) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    roleLabels.forEach { label ->
-                        Badge(text = label)
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-            }
             Box(
                 modifier = Modifier
                     .size(34.dp)

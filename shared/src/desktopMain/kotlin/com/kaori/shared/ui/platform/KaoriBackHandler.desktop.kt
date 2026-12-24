@@ -4,3 +4,11 @@ import androidx.compose.runtime.Composable
 
 @Composable
 actual fun KaoriBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
+
+@Composable
+actual fun KaoriPredictiveBackHandler(
+    enabled: Boolean,
+    onProgress: (Float) -> Unit,
+    onCancel: () -> Unit,
+    onBack: () -> Unit,
+) = Unit

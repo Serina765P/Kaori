@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +117,7 @@ fun NowPlayingScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
     modifier: Modifier = Modifier,
+    backProgress: Float = 0f,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
@@ -180,7 +182,10 @@ fun NowPlayingScreen(
                 sharedContentState = rememberSharedContentState(key = "player_container_${track.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
                 boundsTransform = PlayerSharedBoundsTransform,
-                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                    contentScale = ContentScale.FillBounds,
+                    alignment = Alignment.Center,
+                ),
             )
         }
     } else {
@@ -239,9 +244,19 @@ fun NowPlayingScreen(
         Modifier
     }
 
+    val clampedBack = backProgress.coerceIn(0f, 1f)
     BoxWithConstraints(
         modifier = modifier
             .then(containerSharedModifier)
+            .graphicsLayer {
+                if (clampedBack > 0f) {
+                    val scale = 1f - 0.08f * clampedBack
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = size.height * 0.12f * clampedBack
+                    alpha = 1f - 0.15f * clampedBack
+                }
+            }
             .fillMaxSize()
             .background(pageBase)
             .background(
@@ -1166,6 +1181,7 @@ private fun CoverArtDisplay(
     ) {
         ArtworkCover(
             artworkUrl = track.highResArtworkUrl?.takeIf { it.isNotBlank() } ?: track.artworkUrl,
+            placeholderMemoryCacheKey = track.artworkUrl?.takeIf { it.isNotBlank() },
             contentDescription = "${track.title} 封面",
             modifier = Modifier.fillMaxSize(),
             size = null,

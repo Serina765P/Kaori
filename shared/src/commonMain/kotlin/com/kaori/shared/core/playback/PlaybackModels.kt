@@ -35,6 +35,7 @@ data class PlaybackRequest(
     val acceptRanges: Boolean,
     val startPositionMillis: Long = 0L,
     val timeOffsetSeconds: Int = 0,
+    val initialVolume: Float = 1f,
 )
 
 data class PlaybackSnapshot(
