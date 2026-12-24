@@ -146,6 +146,12 @@ sealed interface ConnectionTestState {
     data class Failure(val message: String, val code: Int? = null) : ConnectionTestState
 }
 
+sealed interface DetailRoute {
+    data class Album(val albumId: String) : DetailRoute
+    data class Artist(val name: String, val artistId: String?) : DetailRoute
+    data class Playlist(val playlistId: String) : DetailRoute
+}
+
 object KaoriDemoData {
     val tracks: List<Track> = listOf(
         Track("blue-hour", "Blue Hour", "Lumen Ensemble", album = "After Rain", durationSeconds = 238, year = 2026, genre = "Indie"),
@@ -211,6 +217,7 @@ data class KaoriUiState(
     val playlistDetailLoading: Boolean = false,
     val playlistDetailError: String? = null,
     val playlistDetailErrorIsCredential: Boolean = false,
+    val detailBackStack: List<DetailRoute> = emptyList(),
     val settingsSection: SettingsSection? = null,
     val searchResult: SearchResult = SearchResult(),
     val creditSearchMatches: List<CreditMatch> = emptyList(),
@@ -267,6 +274,9 @@ data class KaoriUiState(
 
     val searchResults: List<Track>
         get() = searchResult.tracks
+
+    val activeDetailRoute: DetailRoute?
+        get() = detailBackStack.lastOrNull()
 }
 
 class KaoriAppController(
@@ -971,10 +981,22 @@ class KaoriAppController(
     }
 
     fun openAlbum(albumId: String) {
+        val route = DetailRoute.Album(albumId)
+        showAlbumDetail(albumId) { stack ->
+            if (stack.lastOrNull() == route) stack else stack + route
+        }
+    }
+
+    private fun showAlbumDetail(
+        albumId: String,
+        stackTransform: (List<DetailRoute>) -> List<DetailRoute>,
+    ) {
         albumJob?.cancel()
+        albumJob = null
         val cached = findAlbum(albumId)
         _state.update {
             it.copy(
+                detailBackStack = stackTransform(it.detailBackStack),
                 albumDetailId = albumId,
                 albumDetail = cached,
                 albumDetailLoading = true,
@@ -1022,24 +1044,63 @@ class KaoriAppController(
     }
 
     fun closeAlbum() {
+        val current = _state.value
+        val top = current.detailBackStack.lastOrNull()
+        if (top != null && top !is DetailRoute.Album) return
         albumJob?.cancel()
-        _state.update {
-            it.copy(
-                albumDetailId = null,
-                albumDetail = null,
-                albumDetailLoading = false,
-                albumDetailError = null,
-                albumDetailErrorIsCredential = false,
-            )
+        albumJob = null
+        if (top == null) {
+            _state.update {
+                it.copy(
+                    albumDetailId = null,
+                    albumDetail = null,
+                    albumDetailLoading = false,
+                    albumDetailError = null,
+                    albumDetailErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        val remaining = current.detailBackStack.dropLast(1)
+        val previous = remaining.lastOrNull { it is DetailRoute.Album } as? DetailRoute.Album
+        if (previous != null) {
+            showAlbumDetail(previous.albumId) { remaining }
+        } else {
+            _state.update {
+                it.copy(
+                    detailBackStack = remaining,
+                    albumDetailId = null,
+                    albumDetail = null,
+                    albumDetailLoading = false,
+                    albumDetailError = null,
+                    albumDetailErrorIsCredential = false,
+                )
+            }
         }
     }
 
     fun openArtist(name: String, id: String? = null) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
+        val resolvedId = id?.trim()?.takeIf { it.isNotBlank() }
+        val route = DetailRoute.Artist(trimmed, resolvedId)
+        showArtistDetail(
+            trimmed = trimmed,
+            resolvedId = resolvedId,
+            clearOverlays = true,
+        ) { stack ->
+            if (stack.lastOrNull() == route) stack else stack + route
+        }
+    }
+
+    private fun showArtistDetail(
+        trimmed: String,
+        resolvedId: String?,
+        clearOverlays: Boolean,
+        stackTransform: (List<DetailRoute>) -> List<DetailRoute>,
+    ) {
         artistJob?.cancel()
         artistJob = null
-        val resolvedId = id?.trim()?.takeIf { it.isNotBlank() }
         val snapshot = _state.value
         val serverId = snapshot.activeServerId?.takeIf { it.isNotBlank() }
         val localArtist = snapshot.libraryArtists.firstOrNull { artist ->
@@ -1066,18 +1127,25 @@ class KaoriAppController(
             else -> null
         }
         val client = activeClient
-        _state.update {
-            it.copy(
-                creditsTrack = null,
-                trackActionsTrack = null,
-                artistPickerTrack = null,
-                addToPlaylistTrack = null,
-                addToPlaylistSubmitting = false,
-                addToPlaylistError = null,
-                addToPlaylistErrorIsCredential = false,
-                nowPlayingOpen = false,
-                nowPlayingLyricsOpen = false,
-                queueOpen = false,
+        _state.update { state ->
+            val base = if (clearOverlays) {
+                state.copy(
+                    creditsTrack = null,
+                    trackActionsTrack = null,
+                    artistPickerTrack = null,
+                    addToPlaylistTrack = null,
+                    addToPlaylistSubmitting = false,
+                    addToPlaylistError = null,
+                    addToPlaylistErrorIsCredential = false,
+                    nowPlayingOpen = false,
+                    nowPlayingLyricsOpen = false,
+                    queueOpen = false,
+                )
+            } else {
+                state
+            }
+            base.copy(
+                detailBackStack = stackTransform(state.detailBackStack),
                 artistDetailName = trimmed,
                 artistDetailId = resolvedId,
                 artistDetail = localDetail,
@@ -1143,26 +1211,66 @@ class KaoriAppController(
     }
 
     fun closeArtist() {
+        val current = _state.value
+        val top = current.detailBackStack.lastOrNull()
+        if (top != null && top !is DetailRoute.Artist) return
         artistJob?.cancel()
         artistJob = null
-        _state.update {
-            it.copy(
-                artistDetailName = null,
-                artistDetailId = null,
-                artistDetail = null,
-                artistDetailLoading = false,
-                artistDetailError = null,
-                artistDetailErrorIsCredential = false,
-                artistCreditWorks = emptyList(),
-            )
+        if (top == null) {
+            _state.update {
+                it.copy(
+                    artistDetailName = null,
+                    artistDetailId = null,
+                    artistDetail = null,
+                    artistDetailLoading = false,
+                    artistDetailError = null,
+                    artistDetailErrorIsCredential = false,
+                    artistCreditWorks = emptyList(),
+                )
+            }
+            return
+        }
+        val remaining = current.detailBackStack.dropLast(1)
+        val previous = remaining.lastOrNull { it is DetailRoute.Artist } as? DetailRoute.Artist
+        if (previous != null) {
+            showArtistDetail(
+                trimmed = previous.name,
+                resolvedId = previous.artistId,
+                clearOverlays = false,
+            ) { remaining }
+        } else {
+            _state.update {
+                it.copy(
+                    detailBackStack = remaining,
+                    artistDetailName = null,
+                    artistDetailId = null,
+                    artistDetail = null,
+                    artistDetailLoading = false,
+                    artistDetailError = null,
+                    artistDetailErrorIsCredential = false,
+                    artistCreditWorks = emptyList(),
+                )
+            }
         }
     }
 
     fun openPlaylist(playlistId: String) {
+        val route = DetailRoute.Playlist(playlistId)
+        showPlaylistDetail(playlistId) { stack ->
+            if (stack.lastOrNull() == route) stack else stack + route
+        }
+    }
+
+    private fun showPlaylistDetail(
+        playlistId: String,
+        stackTransform: (List<DetailRoute>) -> List<DetailRoute>,
+    ) {
         playlistJob?.cancel()
+        playlistJob = null
         val cached = findPlaylist(playlistId)
         _state.update {
             it.copy(
+                detailBackStack = stackTransform(it.detailBackStack),
                 playlistDetailId = playlistId,
                 playlistDetail = cached,
                 playlistDetailLoading = true,
@@ -1241,16 +1349,38 @@ class KaoriAppController(
     }
 
     fun closePlaylist() {
+        val current = _state.value
+        val top = current.detailBackStack.lastOrNull()
+        if (top != null && top !is DetailRoute.Playlist) return
         playlistJob?.cancel()
         playlistJob = null
-        _state.update {
-            it.copy(
-                playlistDetailId = null,
-                playlistDetail = null,
-                playlistDetailLoading = false,
-                playlistDetailError = null,
-                playlistDetailErrorIsCredential = false,
-            )
+        if (top == null) {
+            _state.update {
+                it.copy(
+                    playlistDetailId = null,
+                    playlistDetail = null,
+                    playlistDetailLoading = false,
+                    playlistDetailError = null,
+                    playlistDetailErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        val remaining = current.detailBackStack.dropLast(1)
+        val previous = remaining.lastOrNull { it is DetailRoute.Playlist } as? DetailRoute.Playlist
+        if (previous != null) {
+            showPlaylistDetail(previous.playlistId) { remaining }
+        } else {
+            _state.update {
+                it.copy(
+                    detailBackStack = remaining,
+                    playlistDetailId = null,
+                    playlistDetail = null,
+                    playlistDetailLoading = false,
+                    playlistDetailError = null,
+                    playlistDetailErrorIsCredential = false,
+                )
+            }
         }
     }
 
@@ -1368,7 +1498,14 @@ class KaoriAppController(
             ?: before.playlistDetail?.takeIf { it.id == playlistId }
         if (target?.readonly == true) return
         val client = activeClient
-        val detailContext = before.playlistDetailId == playlistId || before.playlistDetail?.id == playlistId
+        val removedRoute = DetailRoute.Playlist(playlistId)
+        val previousStack = before.detailBackStack
+        val routeContext = previousStack.lastOrNull() == removedRoute
+        val hadRoute = previousStack.any { it == removedRoute }
+        val optimisticStack = previousStack.filterNot { it == removedRoute }
+        val detailContext = routeContext ||
+            before.playlistDetailId == playlistId ||
+            before.playlistDetail?.id == playlistId
         if (client == null) {
             val message = "未连接服务器"
             _state.update { state ->
@@ -1391,6 +1528,7 @@ class KaoriAppController(
         }
         _state.update { state ->
             state.copy(
+                detailBackStack = state.detailBackStack.filterNot { it == removedRoute },
                 libraryPlaylists = state.libraryPlaylists.filterNot { it.id == playlistId },
                 playlistDetailId = if (state.playlistDetailId == playlistId) null else state.playlistDetailId,
                 playlistDetail = if (state.playlistDetail?.id == playlistId) null else state.playlistDetail,
@@ -1405,6 +1543,12 @@ class KaoriAppController(
                 libraryErrorIsCredential = false,
             )
         }
+        if (routeContext) {
+            val previousPlaylist = optimisticStack.lastOrNull { it is DetailRoute.Playlist } as? DetailRoute.Playlist
+            if (previousPlaylist != null) {
+                showPlaylistDetail(previousPlaylist.playlistId) { optimisticStack }
+            }
+        }
         scope.launch {
             try {
                 client.deletePlaylist(playlistId)
@@ -1417,7 +1561,13 @@ class KaoriAppController(
                 val message = e.userMessage()
                 val credential = e.isCredentialError()
                 val restoreEntry = target ?: previousDetail
+                val current = _state.value
+                if (hadRoute && current.detailBackStack == optimisticStack) {
+                    playlistJob?.cancel()
+                    playlistJob = null
+                }
                 _state.update { state ->
+                    val restoreRoute = hadRoute && state.detailBackStack == optimisticStack
                     val restoredList = if (
                         restoreEntry != null &&
                         previousIndex >= 0 &&
@@ -1430,18 +1580,19 @@ class KaoriAppController(
                         state.libraryPlaylists
                     }
                     state.copy(
+                        detailBackStack = if (restoreRoute) previousStack else state.detailBackStack,
                         libraryPlaylists = restoredList,
-                        playlistDetailId = if (detailContext && state.playlistDetailId == null) {
+                        playlistDetailId = if (detailContext && (state.playlistDetailId == null || restoreRoute)) {
                             previousDetailId
                         } else {
                             state.playlistDetailId
                         },
-                        playlistDetail = if (detailContext && state.playlistDetail == null) {
+                        playlistDetail = if (detailContext && (state.playlistDetail == null || restoreRoute)) {
                             previousDetail
                         } else {
                             state.playlistDetail
                         },
-                        playlistDetailLoading = if (detailContext && state.playlistDetail == null) {
+                        playlistDetailLoading = if (detailContext && (state.playlistDetail == null || restoreRoute)) {
                             previousLoading
                         } else {
                             state.playlistDetailLoading
@@ -2124,6 +2275,7 @@ class KaoriAppController(
                             playlistDetailLoading = false,
                             playlistDetailError = null,
                             playlistDetailErrorIsCredential = false,
+                            detailBackStack = emptyList(),
                             settingsSection = null,
                             selectedTab = KaoriTab.Search,
                         )
@@ -2207,6 +2359,7 @@ class KaoriAppController(
                 playlistDetailLoading = false,
                 playlistDetailError = null,
                 playlistDetailErrorIsCredential = false,
+                detailBackStack = emptyList(),
                 settingsSection = null,
                 starredOpen = false,
                 cachedOpen = false,
@@ -2355,6 +2508,14 @@ class KaoriAppController(
             }
             current.nowPlayingOpen -> {
                 closeNowPlaying()
+                true
+            }
+            current.detailBackStack.isNotEmpty() -> {
+                when (current.detailBackStack.last()) {
+                    is DetailRoute.Artist -> closeArtist()
+                    is DetailRoute.Playlist -> closePlaylist()
+                    is DetailRoute.Album -> closeAlbum()
+                }
                 true
             }
             current.artistDetailName != null -> {
@@ -3751,6 +3912,7 @@ class KaoriAppController(
                 playlistDetailLoading = false,
                 playlistDetailError = null,
                 playlistDetailErrorIsCredential = false,
+                detailBackStack = emptyList(),
                 settingsSection = null,
                 searchResult = SearchResult(),
                 creditSearchMatches = emptyList(),
@@ -4218,11 +4380,13 @@ class KaoriAppController(
 
     private fun findAlbum(albumId: String): Album? {
         val state = _state.value
-        return state.homeFeed.recentlyAdded.firstOrNull { it.id == albumId }
+        return state.albumDetail?.takeIf { it.id == albumId }
+            ?: state.homeFeed.recentlyAdded.firstOrNull { it.id == albumId }
             ?: state.homeFeed.frequentlyPlayed.firstOrNull { it.id == albumId }
             ?: state.homeFeed.random.firstOrNull { it.id == albumId }
             ?: state.libraryAlbums.firstOrNull { it.id == albumId }
             ?: state.searchResult.albums.firstOrNull { it.id == albumId }
+            ?: state.artistDetail?.albums?.firstOrNull { it.id == albumId }
     }
 
     private fun findPlaylist(playlistId: String): Playlist? {

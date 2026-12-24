@@ -83,6 +83,7 @@ import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.state.DetailRoute
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
@@ -153,7 +154,7 @@ private val PredictiveBackCardShadow = 18.dp
 val LocalKaoriContentBottomPadding = compositionLocalOf { 0.dp }
 val LocalSharedTransitionActive = compositionLocalOf { false }
 
-private sealed interface SecondaryPage {
+internal sealed interface SecondaryPage {
     val isSettingsSubpage: Boolean get() = false
 
     data class Settings(val section: SettingsSection) : SecondaryPage {
@@ -167,14 +168,22 @@ private sealed interface SecondaryPage {
     data object Cached : SecondaryPage
 }
 
-private fun resolveSecondaryPage(state: KaoriUiState): SecondaryPage? = when {
-    state.artistDetailName != null -> SecondaryPage.Artist(state.artistDetailName, state.artistDetailId)
-    state.playlistDetailId != null -> SecondaryPage.Playlist(state.playlistDetailId)
-    state.albumDetailId != null -> SecondaryPage.Album(state.albumDetailId)
-    state.starredOpen -> SecondaryPage.Starred
-    state.cachedOpen -> SecondaryPage.Cached
-    state.settingsSection != null -> SecondaryPage.Settings(state.settingsSection)
-    else -> null
+internal fun resolveSecondaryPage(state: KaoriUiState): SecondaryPage? {
+    when (val route = state.activeDetailRoute) {
+        is DetailRoute.Artist -> return SecondaryPage.Artist(route.name, route.artistId)
+        is DetailRoute.Playlist -> return SecondaryPage.Playlist(route.playlistId)
+        is DetailRoute.Album -> return SecondaryPage.Album(route.albumId)
+        null -> Unit
+    }
+    return when {
+        state.artistDetailName != null -> SecondaryPage.Artist(state.artistDetailName, state.artistDetailId)
+        state.playlistDetailId != null -> SecondaryPage.Playlist(state.playlistDetailId)
+        state.albumDetailId != null -> SecondaryPage.Album(state.albumDetailId)
+        state.starredOpen -> SecondaryPage.Starred
+        state.cachedOpen -> SecondaryPage.Cached
+        state.settingsSection != null -> SecondaryPage.Settings(state.settingsSection)
+        else -> null
+    }
 }
 
 private fun popSecondaryPage(page: SecondaryPage, controller: KaoriAppController) {

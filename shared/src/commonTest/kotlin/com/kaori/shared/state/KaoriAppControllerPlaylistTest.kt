@@ -120,6 +120,7 @@ class KaoriAppControllerPlaylistTest {
     @Test
     fun openPlaylistShowsCacheThenFetchesFreshTracksIntoIndex() = runTest {
         val index = ContributorIndex(InMemorySettingsStorage())
+        val allowPlaylistResponse = CompletableDeferred<Unit>()
         val freshTrack = Track(
             id = "t-fresh",
             title = "Fresh Track",
@@ -144,16 +145,19 @@ class KaoriAppControllerPlaylistTest {
                         HttpStatusCode.OK,
                         jsonHeaders(),
                     )
-                    "/rest/getPlaylist" -> respond(
-                        jsonEnvelope(
-                            """"playlist":{"id":"pl-1","name":"Fresh","songCount":1,"duration":200,"changed":"c2","entry":[{""" +
-                                """"id":"t-fresh","title":"Fresh Track","artist":"Idol","album":"Test Album","albumId":"al-1",""" +
-                                """"duration":200,"coverArt":"cover-fresh","track":1,"discNumber":1,""" +
-                                """"contributors":[{"role":"composer","artist":{"id":"c-1","name":"佐藤貴文"}}]}]}""",
-                        ),
-                        HttpStatusCode.OK,
-                        jsonHeaders(),
-                    )
+                    "/rest/getPlaylist" -> {
+                        allowPlaylistResponse.await()
+                        respond(
+                            jsonEnvelope(
+                                """"playlist":{"id":"pl-1","name":"Fresh","songCount":1,"duration":200,"changed":"c2","entry":[{""" +
+                                    """"id":"t-fresh","title":"Fresh Track","artist":"Idol","album":"Test Album","albumId":"al-1",""" +
+                                    """"duration":200,"coverArt":"cover-fresh","track":1,"discNumber":1,""" +
+                                    """"contributors":[{"role":"composer","artist":{"id":"c-1","name":"佐藤貴文"}}]}]}""",
+                            ),
+                            HttpStatusCode.OK,
+                            jsonHeaders(),
+                        )
+                    }
                     else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
                 }
             },
@@ -169,6 +173,7 @@ class KaoriAppControllerPlaylistTest {
             controller.openPlaylist("pl-1")
             assertEquals(cached, controller.state.value.playlistDetail)
             assertTrue(controller.state.value.playlistDetailLoading)
+            allowPlaylistResponse.complete(Unit)
 
             controller.awaitState { it.playlistDetail?.name == "Fresh" && !it.playlistDetailLoading }
             val state = controller.state.value
