@@ -63,12 +63,12 @@ import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
-import com.kaori.shared.core.playback.ReconnectedMediaInfo
 import com.kaori.shared.core.playback.ReconnectedMediaProvider
 import com.kaori.shared.core.playback.RepeatMode
 import com.kaori.shared.core.playback.ReplayGainCalculator
 import com.kaori.shared.core.playback.ScrobbleQueue
 import com.kaori.shared.core.playback.SeekAction
+import com.kaori.shared.core.playback.SeekMode
 import com.kaori.shared.core.playback.StreamSeekStrategy
 import com.kaori.shared.core.playback.currentEpochMillis
 import com.kaori.shared.core.playback.shouldScrobble
@@ -89,6 +89,7 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -322,7 +323,10 @@ class KaoriAppController(
     private var serverCapabilitiesJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var playSessionId: String = ""
-    private var currentLoadedTrackId: String? = null
+    private val loadedPlayback = MutableStateFlow<LoadedPlayback?>(null)
+    private val currentLoadedTrackId: String? get() = loadedPlayback.value?.trackId
+    private val playbackStateLock = Any()
+    private var awaitingPlaybackReconnect = true
     private var scrobbledSessionId: String? = null
     private var endedHandled: Boolean = false
     private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
@@ -352,21 +356,6 @@ class KaoriAppController(
         )
         contributorIndex?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
         playbackSessionStore?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
-        engineJob = scope.launch {
-            audioEngine.state.collect { snapshot ->
-                onPlaybackSnapshot(snapshot)
-            }
-        }
-        val reconnectProvider = audioEngine as? ReconnectedMediaProvider
-        if (reconnectProvider != null) {
-            reconnectJob = scope.launch {
-                reconnectProvider.reconnectedMedia.collect { media ->
-                    if (media != null && _state.value.currentTrack == null) {
-                        restorePlaybackSessionOnReconnect(audioEngine.state.value)
-                    }
-                }
-            }
-        }
         val repository = settingsRepository
         val persisted = preloadedSettings ?: repository?.load()
         if (persisted != null) {
@@ -452,18 +441,22 @@ class KaoriAppController(
                 bindActiveClient(activeId, refresh = false)
             }
         }
-        val engineSnapshot = audioEngine.state.value
-        if (_state.value.currentTrack == null &&
-            (engineSnapshot.status == PlaybackStatus.Playing || engineSnapshot.status == PlaybackStatus.Paused)
-        ) {
-            if (asyncStartupHydration) {
-                scope.launch {
-                    if (_state.value.currentTrack == null) {
+        if (!asyncStartupHydration) {
+            restorePlaybackSessionOnReconnect(audioEngine.state.value)
+        }
+        engineJob = scope.launch {
+            audioEngine.state.collect { snapshot ->
+                onPlaybackSnapshot(snapshot)
+            }
+        }
+        val reconnectProvider = audioEngine as? ReconnectedMediaProvider
+        if (reconnectProvider != null) {
+            reconnectJob = scope.launch(Dispatchers.IO) {
+                reconnectProvider.reconnectedMedia.collect { media ->
+                    if (media != null && currentLoadedTrackId == null) {
                         restorePlaybackSessionOnReconnect(audioEngine.state.value)
                     }
                 }
-            } else {
-                restorePlaybackSessionOnReconnect(engineSnapshot)
             }
         }
         if (!asyncStartupHydration) {
@@ -1911,6 +1904,7 @@ class KaoriAppController(
         val updated = _state.value.servers.toMutableList()
         val index = updated.indexOfFirst { it.id == normalized.id }
         if (index >= 0) updated[index] = normalized else updated.add(normalized)
+        if (activate) cancelPlaybackReconnect()
         _state.update {
             it.copy(
                 servers = updated,
@@ -1924,6 +1918,7 @@ class KaoriAppController(
 
     fun selectServer(id: String): Boolean {
         if (_state.value.servers.none { it.id == id }) return false
+        cancelPlaybackReconnect()
         _state.update { it.copy(activeServerId = id) }
         persistSettings()
         bindActiveClient(id, refresh = true)
@@ -1936,6 +1931,7 @@ class KaoriAppController(
         val remaining = current.servers.filterNot { it.id == id }
         val wasActive = current.activeServerId == id
         val nextActive = if (wasActive) remaining.firstOrNull()?.id else current.activeServerId
+        if (wasActive) cancelPlaybackReconnect()
         _state.update {
             it.copy(
                 servers = remaining,
@@ -2428,7 +2424,9 @@ class KaoriAppController(
             }
         }
         val activeTrack = _state.value.currentTrack
-        if (activeTrack != null) {
+        if (activeTrack != null && currentLoadedTrackId == activeTrack.id &&
+            previous.toReplayGainSettings() != updated.toReplayGainSettings()
+        ) {
             applyEffectiveVolume(activeTrack, lastTrackSameAlbumTransition)
         }
     }
@@ -2576,7 +2574,6 @@ class KaoriAppController(
                 audioEngine.pause()
                 persistPlaybackSession(positionMillis = snapshotState.playback.positionMillis)
             } else {
-                applyEffectiveVolume(track, lastTrackSameAlbumTransition)
                 audioEngine.play()
             }
         }
@@ -2719,6 +2716,7 @@ class KaoriAppController(
     }
 
     fun clearQueue() {
+        cancelPlaybackReconnect()
         probeJob?.cancel()
         probeJob = null
         lyricsJob?.cancel()
@@ -2768,6 +2766,7 @@ class KaoriAppController(
         val queue = if (context.any { it.id == track.id }) context else listOf(track)
         if (queue.isEmpty()) return
         val index = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        cancelPlaybackReconnect()
         _state.update {
             it.copy(
                 queue = queue,
@@ -2840,25 +2839,22 @@ class KaoriAppController(
         val client = activeClient ?: return
         if (isDemoTrack(track)) return
         val durationMillis = effectiveDurationMillis(track, current.playback)
-        val acceptRanges = streamAcceptRangesCache[track.id] ?: true
-        val wasPlaying = current.isPlaying || current.playback.status == PlaybackStatus.Playing
+        val enginePlayback = audioEngine.state.value
+        val usesTimeOffset = currentLoadedTrackId == track.id && enginePlayback.seekMode == SeekMode.TimeOffset
+        val acceptRanges = !usesTimeOffset && streamAcceptRangesCache[track.id] != false
+        val wasPlaying = enginePlayback.playWhenReady
+            ?: (current.isPlaying || current.playback.status == PlaybackStatus.Playing)
         when (val action = StreamSeekStrategy.resolveSeek(positionMillis, durationMillis, acceptRanges)) {
             is SeekAction.Direct -> audioEngine.seekTo(action.positionMillis)
-            is SeekAction.ReloadWithTimeOffset -> {
-                val url = streamUrlFor(client, track.id, timeOffsetSeconds = action.offsetSeconds)
-                val effectiveVolume = computeEffectiveVolume(track, lastTrackSameAlbumTransition)
-                audioEngine.load(
-                    PlaybackRequest(
-                        track = track,
-                        streamUrl = url,
-                        acceptRanges = false,
-                        startPositionMillis = action.displayPositionMillis,
-                        timeOffsetSeconds = action.offsetSeconds,
-                        initialVolume = effectiveVolume,
-                    ),
-                    autoPlay = wasPlaying,
-                )
-            }
+            is SeekAction.ReloadWithTimeOffset -> startRealPlayback(
+                client = client,
+                track = track,
+                acceptRanges = false,
+                startPositionMillis = action.displayPositionMillis,
+                timeOffsetSeconds = action.offsetSeconds,
+                autoPlay = wasPlaying,
+                newSession = false,
+            )
         }
     }
 
@@ -2938,36 +2934,45 @@ class KaoriAppController(
     }
 
     private fun onPlaybackSnapshot(snapshot: PlaybackSnapshot) {
-        val previousStatus = lastPlaybackStatus
-        lastPlaybackStatus = snapshot.status
         if (
-            _state.value.currentTrack == null &&
+            currentLoadedTrackId == null &&
             (snapshot.status == PlaybackStatus.Playing || snapshot.status == PlaybackStatus.Paused)
         ) {
             restorePlaybackSessionOnReconnect(snapshot)
         }
-        val isDefaultIdle = snapshot.status == PlaybackStatus.Idle &&
-            snapshot.positionMillis == 0L &&
-            snapshot.durationMillis == 0L
-        val preserveRestoredPlayback = restoredPlaybackPending && isDefaultIdle
-        if (!preserveRestoredPlayback) {
-            restoredPlaybackPending = false
-        }
-        _state.update { current ->
-            val mirrorIsPlaying = snapshot.status != PlaybackStatus.Idle ||
-                currentLoadedTrackId != null ||
-                activeClient != null ||
-                current.queue.isEmpty()
-            current.copy(
-                playback = if (preserveRestoredPlayback) current.playback else snapshot,
-                isPlaying = if (mirrorIsPlaying) snapshot.status == PlaybackStatus.Playing else current.isPlaying,
-                playbackError = if (snapshot.status == PlaybackStatus.Error) {
-                    sanitizePlaybackError(snapshot.errorMessage)
-                } else {
-                    current.playbackError
-                },
-            )
-        }
+        val previousStatus = synchronizedBlock(playbackStateLock) {
+            if (snapshot.requestId != null && playSessionId.isNotEmpty() && snapshot.requestId != playSessionId) {
+                return@synchronizedBlock null
+            }
+            if (!awaitingPlaybackReconnect && currentLoadedTrackId == null && snapshot.status != PlaybackStatus.Idle) {
+                return@synchronizedBlock null
+            }
+            val previous = lastPlaybackStatus
+            lastPlaybackStatus = snapshot.status
+            val isDefaultIdle = snapshot.status == PlaybackStatus.Idle &&
+                snapshot.positionMillis == 0L &&
+                snapshot.durationMillis == 0L
+            val preserveRestoredPlayback = restoredPlaybackPending && isDefaultIdle
+            if (!preserveRestoredPlayback) {
+                restoredPlaybackPending = false
+            }
+            _state.update { current ->
+                val mirrorIsPlaying = snapshot.status != PlaybackStatus.Idle ||
+                    currentLoadedTrackId != null ||
+                    activeClient != null ||
+                    current.queue.isEmpty()
+                current.copy(
+                    playback = if (preserveRestoredPlayback) current.playback else snapshot,
+                    isPlaying = if (mirrorIsPlaying) snapshot.status == PlaybackStatus.Playing else current.isPlaying,
+                    playbackError = if (snapshot.status == PlaybackStatus.Error) {
+                        sanitizePlaybackError(snapshot.errorMessage)
+                    } else {
+                        current.playbackError
+                    },
+                )
+            }
+            previous
+        } ?: return
         val current = _state.value
         val track = current.currentTrack
         if (track != null && hasRealPlayback(track) && playSessionId.isNotEmpty()) {
@@ -2996,6 +3001,7 @@ class KaoriAppController(
         if (queueSize == 0) return
         val resolved = index.mod(queueSize)
         val track = current.queue[resolved]
+        cancelPlaybackReconnect()
         _state.update { it.copy(currentTrackIndex = resolved) }
         val client = activeClient
         if (client == null || isDemoTrack(track)) {
@@ -3028,15 +3034,17 @@ class KaoriAppController(
         autoPlay: Boolean,
         newSession: Boolean,
     ) {
+        cancelPlaybackReconnect()
+        val previousPlayback = loadedPlayback.value?.takeIf { it.trackId == track.id }
         if (newSession) {
             restoredPlaybackPending = false
             playSessionId = generatePlaySessionId()
             scrobbledSessionId = null
-            updateTrackTransition(track)
+            if (previousPlayback == null) updateTrackTransition(track)
             _state.update { it.copy(playbackError = null) }
         }
-        currentLoadedTrackId = track.id
-        val effectiveVolume = computeEffectiveVolume(track, lastTrackSameAlbumTransition)
+        val effectiveVolume = previousPlayback?.volume ?: computeEffectiveVolume(track, lastTrackSameAlbumTransition)
+        loadedPlayback.value = LoadedPlayback(track.id, effectiveVolume)
         val url = streamUrlFor(client, track.id, timeOffsetSeconds)
         audioEngine.load(
             PlaybackRequest(
@@ -3046,6 +3054,7 @@ class KaoriAppController(
                 startPositionMillis = startPositionMillis,
                 timeOffsetSeconds = timeOffsetSeconds ?: 0,
                 initialVolume = effectiveVolume,
+                requestId = playSessionId.takeIf { it.isNotEmpty() },
             ),
             autoPlay = autoPlay,
         )
@@ -3245,10 +3254,16 @@ class KaoriAppController(
     private fun resetPlaybackSession() {
         probeJob?.cancel()
         probeJob = null
-        playSessionId = ""
-        currentLoadedTrackId = null
-        scrobbledSessionId = null
-        restoredPlaybackPending = false
+        synchronizedBlock(playbackStateLock) {
+            playSessionId = ""
+            loadedPlayback.value = null
+            scrobbledSessionId = null
+            restoredPlaybackPending = false
+        }
+    }
+
+    private fun cancelPlaybackReconnect() = synchronizedBlock(playbackStateLock) {
+        awaitingPlaybackReconnect = false
     }
 
     private fun updateTrackTransition(track: Track) {
@@ -3270,8 +3285,16 @@ class KaoriAppController(
     }
 
     private fun applyEffectiveVolume(track: Track, isSameAlbumTransition: Boolean) {
-        audioEngine.setVolume(computeEffectiveVolume(track, isSameAlbumTransition))
+        val currentPlayback = loadedPlayback.value
+        val volume = computeEffectiveVolume(track, isSameAlbumTransition)
+        if (currentPlayback != null) {
+            if (currentPlayback.trackId != track.id) return
+            if (!loadedPlayback.compareAndSet(currentPlayback, currentPlayback.copy(volume = volume))) return
+        }
+        audioEngine.setVolume(volume)
     }
+
+    private data class LoadedPlayback(val trackId: String, val volume: Float)
 
     private fun resetTrackMetadata() {
         lyricsJob?.cancel()
@@ -4153,24 +4176,47 @@ class KaoriAppController(
     }
 
     private fun restorePlaybackSessionOnReconnect(snapshot: PlaybackSnapshot) {
-        if (_state.value.currentTrack != null) return
         if (snapshot.status != PlaybackStatus.Playing && snapshot.status != PlaybackStatus.Paused) return
-        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() }
+        if (!synchronizedBlock(playbackStateLock) { awaitingPlaybackReconnect && currentLoadedTrackId == null }) return
+        val current = _state.value
+        val provider = audioEngine as? ReconnectedMediaProvider
+        val media = provider?.reconnectedMedia?.value
+        if (media == null && (provider != null || current.currentTrack != null)) return
+        val serverId = current.activeServerId?.takeIf { it.isNotBlank() }
         val session = serverId?.let { loadStoredSession(it) }
-        if (session != null) {
-            val index = session.currentTrackIndex.coerceIn(0, session.queue.lastIndex)
-            val track = session.queue.getOrNull(index) ?: return
-            val durationMillis = snapshot.durationMillis.takeIf { it > 0L }
-                ?: track.durationSeconds.coerceAtLeast(0).toLong() * 1000L
-            val positionMillis = snapshot.positionMillis.coerceAtLeast(0L).let { pos ->
-                if (durationMillis > 0L) pos.coerceAtMost(durationMillis) else pos
+        val savedIndex = session?.let { saved ->
+            when {
+                media == null || saved.queue[saved.currentTrackIndex].id == media.mediaId -> saved.currentTrackIndex
+                else -> saved.queue.indexOfFirst { it.id == media.mediaId }
             }
+        } ?: -1
+        val savedTrack = session?.queue?.getOrNull(savedIndex)
+        val track = savedTrack ?: media?.takeIf { it.mediaId.isNotBlank() }?.let { active ->
+            Track(
+                id = active.mediaId,
+                title = active.title?.trim()?.takeIf { it.isNotEmpty() } ?: "未命名曲目",
+                artist = active.artist?.trim().orEmpty(),
+                album = active.albumTitle?.trim().orEmpty(),
+                durationSeconds = (active.durationMillis.coerceAtLeast(0L) / 1000L).toInt(),
+                artworkUrl = active.artworkUri?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        } ?: return
+        val durationMillis = snapshot.durationMillis.takeIf { it > 0L }
+            ?: media?.durationMillis?.takeIf { it > 0L }
+            ?: track.durationSeconds.coerceAtLeast(0) * 1000L
+        val positionMillis = snapshot.positionMillis.coerceAtLeast(0L).let { pos ->
+            if (durationMillis > 0L) pos.coerceAtMost(durationMillis) else pos
+        }
+        val reconnected = LoadedPlayback(track.id, snapshot.volume.coerceIn(0f, 1f))
+        synchronizedBlock(playbackStateLock) {
+            if (!awaitingPlaybackReconnect || !loadedPlayback.compareAndSet(null, reconnected)) return@synchronizedBlock
+            awaitingPlaybackReconnect = false
+            previousLoadedAlbumId = track.albumId?.takeIf { it.isNotBlank() }
             _state.update { state ->
-                if (state.currentTrack != null) return@update state
                 state.copy(
-                    queue = session.queue,
-                    currentTrackIndex = index,
-                    playbackSource = session.playbackSource,
+                    queue = session?.queue?.takeIf { savedTrack != null } ?: listOf(track),
+                    currentTrackIndex = savedIndex.coerceAtLeast(0),
+                    playbackSource = session?.playbackSource?.takeIf { savedTrack != null },
                     playback = snapshot.copy(
                         positionMillis = positionMillis,
                         durationMillis = durationMillis,
@@ -4178,49 +4224,7 @@ class KaoriAppController(
                     isPlaying = snapshot.status == PlaybackStatus.Playing,
                 )
             }
-            currentLoadedTrackId = track.id
-            applyEffectiveVolume(track, isSameAlbumTransition = false)
-            return
         }
-        val media = (audioEngine as? ReconnectedMediaProvider)?.reconnectedMedia?.value ?: return
-        restoreFromReconnectedMedia(media, snapshot)
-    }
-
-    private fun restoreFromReconnectedMedia(
-        media: ReconnectedMediaInfo,
-        snapshot: PlaybackSnapshot,
-    ) {
-        if (_state.value.currentTrack != null) return
-        if (media.mediaId.isBlank()) return
-        val durationMillis = snapshot.durationMillis.takeIf { it > 0L }
-            ?: media.durationMillis.takeIf { it > 0L }
-            ?: 0L
-        val durationSeconds = (durationMillis / 1000L).coerceAtLeast(0L).toInt()
-        val track = Track(
-            id = media.mediaId,
-            title = media.title?.trim()?.takeIf { it.isNotEmpty() } ?: "未命名曲目",
-            artist = media.artist?.trim().orEmpty(),
-            album = media.albumTitle?.trim().orEmpty(),
-            durationSeconds = durationSeconds,
-            artworkUrl = media.artworkUri?.trim()?.takeIf { it.isNotEmpty() },
-        )
-        val positionMillis = snapshot.positionMillis.coerceAtLeast(0L).let { pos ->
-            if (durationMillis > 0L) pos.coerceAtMost(durationMillis) else pos
-        }
-        _state.update { state ->
-            if (state.currentTrack != null) return@update state
-            state.copy(
-                queue = listOf(track),
-                currentTrackIndex = 0,
-                playbackSource = null,
-                playback = snapshot.copy(
-                    positionMillis = positionMillis,
-                    durationMillis = durationMillis,
-                ),
-                isPlaying = snapshot.status == PlaybackStatus.Playing,
-            )
-        }
-        currentLoadedTrackId = track.id
     }
 
     private fun albumMatchesArtist(album: Album, name: String, id: String?): Boolean {

@@ -17,6 +17,10 @@ import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
+import com.kaori.shared.core.playback.ReconnectedMediaInfo
+import com.kaori.shared.core.playback.ReconnectedMediaProvider
+import com.kaori.shared.core.playback.SeekMode
+import com.kaori.shared.core.settings.PlaybackPreferences
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -202,6 +206,64 @@ class KaoriAppControllerPlaybackSessionTest {
     }
 
     @Test
+    fun reconnectingToAnotherTrackPreservesItsLiveGainWhenSeeking() = runTest {
+        val server = ServerConfig(
+            id = "srv-reconnect",
+            name = "Test",
+            baseUrl = "http://localhost:4533",
+            authMode = AuthMode.ApiKey,
+        )
+        val sessionStore = PlaybackSessionStore(InMemorySettingsStorage())
+        sessionStore.save(
+            PlaybackSession(
+                activeServerId = server.id,
+                queue = listOf(sessionTrack("saved")),
+                currentTrackIndex = 0,
+                playbackSource = null,
+                positionMillis = 0L,
+            ),
+        )
+        val engine = ReconnectingSessionFakeEngine()
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(servers = listOf(server), activeServerId = server.id),
+            clientFactory = sessionClientFactory(),
+            audioEngine = engine,
+            playbackSessionStore = sessionStore,
+        )
+        try {
+            assertEquals("saved", controller.state.value.currentTrack?.id)
+            engine.reconnectedMedia.value = ReconnectedMediaInfo(
+                mediaId = "live",
+                title = "Live",
+                artist = null,
+                albumTitle = null,
+                artworkUri = null,
+                durationMillis = 210_000L,
+            )
+            engine.emit(
+                PlaybackSnapshot(
+                    status = PlaybackStatus.Playing,
+                    positionMillis = 33_500L,
+                    durationMillis = 210_000L,
+                    volume = 0.25f,
+                    seekMode = SeekMode.TimeOffset,
+                    requestId = "previous-session",
+                ),
+            )
+            controller.awaitState { it.currentTrack?.id == "live" && it.playback.status == PlaybackStatus.Playing }
+
+            controller.seekTo(50_000L)
+
+            val reload = engine.loads.single().request
+            assertEquals("live", reload.track.id)
+            assertEquals(50, reload.timeOffsetSeconds)
+            assertEquals(0.25f, reload.initialVolume)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun syncLibraryIndexSkipsIndexedAlbumsAndRebuildRefetchesAllInBatches() = runTest {
         val server = ServerConfig(
             id = "srv-index",
@@ -247,6 +309,7 @@ class KaoriAppControllerPlaybackSessionTest {
             initialState = KaoriUiState(
                 servers = listOf(server),
                 activeServerId = server.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
             ),
             clientFactory = OpenSubsonicClientFactory(
                 httpClient = HttpClient(engine),
@@ -296,7 +359,7 @@ private class CountingStorage : KaoriSettingsStorage {
     }
 }
 
-private class SessionFakeEngine : AudioPlayerEngine {
+private open class SessionFakeEngine : AudioPlayerEngine {
     data class Loaded(val request: PlaybackRequest, val autoPlay: Boolean)
 
     private val _state = MutableStateFlow(PlaybackSnapshot())
@@ -337,6 +400,10 @@ private class SessionFakeEngine : AudioPlayerEngine {
     fun emit(snapshot: PlaybackSnapshot) {
         _state.value = snapshot
     }
+}
+
+private class ReconnectingSessionFakeEngine : SessionFakeEngine(), ReconnectedMediaProvider {
+    override val reconnectedMedia = MutableStateFlow<ReconnectedMediaInfo?>(null)
 }
 
 private fun sessionTrack(

@@ -36,6 +36,7 @@ data class PlaybackRequest(
     val startPositionMillis: Long = 0L,
     val timeOffsetSeconds: Int = 0,
     val initialVolume: Float = 1f,
+    val requestId: String? = null,
 )
 
 data class PlaybackSnapshot(
@@ -46,4 +47,6 @@ data class PlaybackSnapshot(
     val volume: Float = 1f,
     val seekMode: SeekMode = SeekMode.Range,
     val errorMessage: String? = null,
+    val requestId: String? = null,
+    val playWhenReady: Boolean? = null,
 )

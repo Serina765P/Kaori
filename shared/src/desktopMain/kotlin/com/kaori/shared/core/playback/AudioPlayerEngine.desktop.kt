@@ -66,6 +66,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     private var isReleased: Boolean = false
 
     private var currentRequest: PlaybackRequest? = null
+    private var currentMediaData: UriMediaData? = null
     private var timeOffsetMillis: Long = 0L
     private val volumeLock = Any()
     @Volatile
@@ -89,6 +90,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
             cacheJob?.cancel()
             cacheJob = null
             currentRequest = request
+            currentMediaData = null
             timeOffsetMillis = if (request.acceptRanges) {
                 0L
             } else {
@@ -119,6 +121,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
                 volume = effectiveVolume,
                 seekMode = currentSeekMode(request),
                 errorMessage = null,
+                requestId = request.requestId,
             )
 
             val activePlayer = ensurePlayerInitialized() ?: return@launch
@@ -128,7 +131,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
                 0L
             }
 
-            loadJob = scope.launch {
+            loadJob = scope.launch loadMedia@{
                 try {
                     val cacheKey = DesktopAudioStreamCache.buildCacheKey(request)
                     val cachedUri = if (cacheKey != null) {
@@ -141,11 +144,15 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
                     val targetUri = cachedUri ?: request.streamUrl
                     val volumeToApply = synchronized(volumeLock) { currentVolume }
                     activePlayer.features[AudioLevelController.Key]?.setVolume(volumeToApply)
+                    val mediaData = UriMediaData(uri = targetUri)
                     activePlayer.setMediaData(
-                        data = UriMediaData(uri = targetUri),
+                        data = mediaData,
                         playWhenReady = autoPlay,
                         startPositionMillis = startPos,
                     )
+                    if (currentRequest !== request) return@loadMedia
+                    currentMediaData = mediaData
+                    latestPlayerState = activePlayer.state.value
                     updateSnapshot()
                     if (cacheKey != null && cachedUri == null) {
                         cacheJob = scope.launch(Dispatchers.IO) {
@@ -379,6 +386,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
     private fun updateSnapshot() {
         val request = currentRequest
+        val mediaData = currentMediaData
+        val requestId = request?.requestId?.takeIf { mediaData != null && player?.mediaData?.value === mediaData }
         val seekMode = request?.let(::currentSeekMode) ?: SeekMode.Range
         val trackDurationMillis = request?.track?.durationSeconds?.coerceAtLeast(0)?.times(1000L) ?: 0L
         val mediaDurationMillis = latestMediaProperties.durationMillis?.takeIf { it > 0L } ?: 0L
@@ -421,6 +430,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
             volume = currentVolume,
             seekMode = seekMode,
             errorMessage = lastErrorMessage,
+            requestId = requestId,
         )
     }
 

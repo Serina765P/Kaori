@@ -3,6 +3,7 @@ package com.kaori.shared.core.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -147,6 +148,8 @@ internal class AndroidAudioPlayerEngine(
                 volume = targetVolume,
                 seekMode = currentSeekMode(request),
                 errorMessage = null,
+                requestId = request.requestId,
+                playWhenReady = autoPlay,
             )
 
             withController { player ->
@@ -154,6 +157,13 @@ internal class AndroidAudioPlayerEngine(
                     .setTitle(request.track.title)
                     .setArtist(request.track.artist)
                     .setAlbumTitle(request.track.album)
+                    .setExtras(Bundle().apply {
+                        putString(EXTRA_REQUEST_ID, request.requestId)
+                        if (!request.acceptRanges) {
+                            putInt(EXTRA_TIME_OFFSET_SECONDS, request.timeOffsetSeconds.coerceAtLeast(0))
+                            putLong(EXTRA_TRACK_DURATION_MILLIS, initialDuration)
+                        }
+                    })
                 (request.track.highResArtworkUrl?.takeIf { it.isNotBlank() }
                     ?: request.track.artworkUrl?.takeIf { it.isNotBlank() })
                     ?.let { metadataBuilder.setArtworkUri(Uri.parse(it)) }
@@ -174,10 +184,7 @@ internal class AndroidAudioPlayerEngine(
                 }
                 currentVolume = targetVolume
                 lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
-                player.volume = targetVolume
-                player.setMediaItem(mediaItem, startPos)
-                player.prepare()
-                player.playWhenReady = autoPlay
+                player.loadMediaItemWithVolume(mediaItem, startPos, targetVolume, autoPlay)
                 syncReconnectedMediaFromController()
                 updateSnapshotFromController()
                 syncPolling()
@@ -327,11 +334,8 @@ internal class AndroidAudioPlayerEngine(
                 }
                 controller = resolved
                 resolved.addListener(playerListener)
-                if (pendingCommands.isEmpty() && !hasExplicitVolume) {
+                if (!hasExplicitVolume) {
                     currentVolume = resolved.volume.coerceIn(0f, 1f)
-                } else {
-                    lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
-                    resolved.volume = currentVolume
                 }
                 while (pendingCommands.isNotEmpty() && !isReleased) {
                     pendingCommands.removeFirst().invoke(resolved)
@@ -368,20 +372,28 @@ internal class AndroidAudioPlayerEngine(
     private fun updateSnapshotFromController() {
         val player = controller ?: return
         val request = currentRequest
-        val seekMode = request?.let(::currentSeekMode) ?: SeekMode.Range
-        val trackDurationMillis = request?.track?.durationSeconds?.coerceAtLeast(0)?.times(1000L) ?: 0L
+        val extras = player.currentMediaItem?.mediaMetadata?.extras
+        val seekMode = request?.let(::currentSeekMode)
+            ?: if (extras?.containsKey(EXTRA_TIME_OFFSET_SECONDS) == true) SeekMode.TimeOffset else SeekMode.Range
+        val positionOffsetMillis = if (request == null) {
+            (extras?.getInt(EXTRA_TIME_OFFSET_SECONDS) ?: 0) * 1000L
+        } else {
+            timeOffsetMillis
+        }
+        val trackDurationMillis = request?.track?.durationSeconds?.coerceAtLeast(0)?.times(1000L)
+            ?: extras?.getLong(EXTRA_TRACK_DURATION_MILLIS) ?: 0L
         val rawDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val durationMillis = when {
-            request != null && !request.acceptRanges && trackDurationMillis > 0L -> trackDurationMillis
-            rawDuration > 0L -> rawDuration
+            seekMode == SeekMode.TimeOffset && trackDurationMillis > 0L -> trackDurationMillis
+            rawDuration > 0L -> positionOffsetMillis + rawDuration
             else -> trackDurationMillis
         }
         val rawPosition = player.currentPosition.coerceAtLeast(0L)
         val rawBuffered = player.bufferedPosition.coerceAtLeast(0L)
-        val positionMillis = (timeOffsetMillis + rawPosition).let { pos ->
+        val positionMillis = (positionOffsetMillis + rawPosition).let { pos ->
             if (durationMillis > 0L) pos.coerceAtMost(durationMillis) else pos
         }
-        val bufferedPositionMillis = (timeOffsetMillis + rawBuffered).let { buf ->
+        val bufferedPositionMillis = (positionOffsetMillis + rawBuffered).let { buf ->
             if (durationMillis > 0L) buf.coerceAtMost(durationMillis) else buf
         }
 
@@ -404,6 +416,8 @@ internal class AndroidAudioPlayerEngine(
             volume = currentVolume,
             seekMode = seekMode,
             errorMessage = lastErrorMessage,
+            requestId = extras?.getString(EXTRA_REQUEST_ID),
+            playWhenReady = player.playWhenReady,
         )
     }
 
@@ -429,7 +443,23 @@ internal class AndroidAudioPlayerEngine(
     }
 
     private companion object {
+        const val EXTRA_REQUEST_ID = "com.kaori.playback.REQUEST_ID"
+        const val EXTRA_TIME_OFFSET_SECONDS = "com.kaori.playback.TIME_OFFSET_SECONDS"
+        const val EXTRA_TRACK_DURATION_MILLIS = "com.kaori.playback.TRACK_DURATION_MILLIS"
         const val POSITION_POLL_INTERVAL_MS = 250L
         const val APP_VOLUME_GUARD_MS = 1_000L
     }
+}
+
+internal fun Player.loadMediaItemWithVolume(
+    mediaItem: MediaItem,
+    startPositionMillis: Long,
+    volume: Float,
+    autoPlay: Boolean,
+) {
+    if (currentMediaItem != null) stop()
+    setMediaItem(mediaItem, startPositionMillis)
+    this.volume = volume
+    playWhenReady = autoPlay
+    prepare()
 }

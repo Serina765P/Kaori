@@ -75,7 +75,11 @@ class KaoriAppControllerPlaybackTest {
 
     @Test
     fun seekToUsesDirectForRangeStreamsAndReloadForTimeOffsetStreams() = runTest {
-        val tracks = listOf(realTrack("t-1", durationSeconds = 200))
+        val tracks = listOf(
+            realTrack("t-1", durationSeconds = 200).copy(
+                replayGain = ReplayGainInfo(trackGain = -12.0, trackPeak = 1.0),
+            ),
+        )
 
         val rangeEngine = FakeAudioPlayerEngine(autoEmitOnLoad = true)
         val rangeController = createController(rangeEngine, tracks, testClientFactory(acceptRanges = "bytes"))
@@ -114,8 +118,18 @@ class KaoriAppControllerPlaybackTest {
             assertEquals(90, reload.request.timeOffsetSeconds)
             assertEquals(90_500L, reload.request.startPositionMillis)
             assertTrue(reload.request.streamUrl.contains("timeOffset=90"))
+            assertEquals(timeOffsetEngine.loads.first().request.initialVolume, reload.request.initialVolume)
             assertTrue(reload.autoPlay)
             assertTrue(timeOffsetEngine.seeks.isEmpty())
+
+            timeOffsetEngine.emit(timeOffsetEngine.state.value.copy(status = PlaybackStatus.Loading, playWhenReady = true))
+            timeOffsetController.awaitState { it.playback.status == PlaybackStatus.Loading }
+            timeOffsetController.seekTo(112_000L)
+
+            val secondReload = timeOffsetEngine.loads.last()
+            assertEquals(112, secondReload.request.timeOffsetSeconds)
+            assertEquals(reload.request.initialVolume, secondReload.request.initialVolume)
+            assertTrue(secondReload.autoPlay)
         } finally {
             timeOffsetController.close()
         }
@@ -391,6 +405,29 @@ class KaoriAppControllerPlaybackTest {
                 engine.volumeCalls.isEmpty(),
                 "Expected zero standalone setVolume() calls during track switches, got ${engine.volumeCalls}",
             )
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun replayingTheSameTrackKeepsItsOriginalSmartGain() = runTest {
+        val engine = FakeAudioPlayerEngine(autoEmitOnLoad = true)
+        val track = realTrack("t-1").copy(
+            albumId = "album-1",
+            replayGain = ReplayGainInfo(trackGain = -12.0, albumGain = 0.0),
+        )
+        val controller = createController(engine, listOf(track), testClientFactory())
+        try {
+            controller.playTrack(0)
+            controller.awaitState { it.playback.status == PlaybackStatus.Playing }
+
+            controller.playTrack(0)
+
+            assertEquals(2, engine.loads.size)
+            val initialGain = engine.loads.first().request.initialVolume
+            assertTrue(initialGain < 0.3f)
+            assertEquals(initialGain, engine.loads.last().request.initialVolume)
         } finally {
             controller.close()
         }

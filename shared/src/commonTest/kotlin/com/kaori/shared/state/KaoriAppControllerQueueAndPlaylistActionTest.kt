@@ -12,16 +12,20 @@ import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
+import com.kaori.shared.core.playback.ReconnectedMediaInfo
+import com.kaori.shared.core.playback.ReconnectedMediaProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
@@ -57,8 +61,8 @@ class KaoriAppControllerQueueAndPlaylistActionTest {
             assertEquals(listOf("t-a"), state.queue.map { it.id })
             assertEquals(0, state.currentTrackIndex)
             assertEquals("t-a", state.currentTrack?.id)
-            assertTrue(state.isPlaying)
-            assertEquals(1, engine.loads.size)
+            assertTrue(engine.loads.single().autoPlay)
+            controller.awaitState { it.isPlaying && it.playback.status == PlaybackStatus.Playing }
             assertEquals(listOf("t-a"), store.load(queueTestServer.id)?.queue?.map { it.id })
         } finally {
             controller.close()
@@ -127,7 +131,8 @@ class KaoriAppControllerQueueAndPlaylistActionTest {
             controller.addToQueue(a)
             assertEquals(listOf("t-a"), controller.state.value.queue.map { it.id })
             assertEquals(0, controller.state.value.currentTrackIndex)
-            assertTrue(controller.state.value.isPlaying)
+            assertTrue(engine.loads.single().autoPlay)
+            controller.awaitState { it.isPlaying && it.playback.status == PlaybackStatus.Playing }
 
             controller.addToQueue(b)
             assertEquals(listOf("t-a", "t-b"), controller.state.value.queue.map { it.id })
@@ -399,6 +404,45 @@ class KaoriAppControllerQueueAndPlaylistActionTest {
     }
 
     @Test
+    fun latePlaybackSnapshotCannotRestoreAClearedQueue() = runTest {
+        val track = testTrack("t-a")
+        val lateSnapshot = PlaybackSnapshot(status = PlaybackStatus.Playing, positionMillis = 123L)
+        val lateSnapshotProcessed = CompletableDeferred<Unit>()
+        val engine = QueueTestAudioEngine {
+            if (it == lateSnapshot) lateSnapshotProcessed.complete(Unit)
+        }
+        val media = MutableStateFlow<ReconnectedMediaInfo?>(null)
+        val reconnectingEngine = object : AudioPlayerEngine by engine, ReconnectedMediaProvider {
+            override val reconnectedMedia = media
+        }
+        val store = PlaybackSessionStore(InMemorySettingsStorage())
+        val controller = queueController(
+            initialState = KaoriUiState(servers = listOf(queueTestServer), activeServerId = queueTestServer.id),
+            audioEngine = reconnectingEngine,
+            sessionStore = store,
+        )
+        try {
+            controller.addToQueue(track)
+            controller.awaitState { it.isPlaying }
+            media.value = ReconnectedMediaInfo(track.id, track.title, track.artist, track.album, null, 0L)
+
+            controller.clearQueue()
+            engine.emit(lateSnapshot)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000L) { lateSnapshotProcessed.await() }
+            }
+
+            val cleared = controller.state.value
+            assertTrue(cleared.queue.isEmpty())
+            assertFalse(cleared.isPlaying)
+            assertEquals(PlaybackStatus.Idle, cleared.playback.status)
+            assertNull(store.load(queueTestServer.id))
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun createPlaylistAndAddTrackCreatesPlaylistWithSongIdAndClosesSheet() = runTest {
         val track = testTrack("t-new")
         val createdSongIds = MutableStateFlow<List<String>>(emptyList())
@@ -468,11 +512,20 @@ class KaoriAppControllerQueueAndPlaylistActionTest {
     }
 }
 
-private class QueueTestAudioEngine : AudioPlayerEngine {
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+private class QueueTestAudioEngine(
+    private val onSnapshotProcessed: (PlaybackSnapshot) -> Unit = {},
+) : AudioPlayerEngine {
     data class Loaded(val request: PlaybackRequest, val autoPlay: Boolean)
 
     private val _state = MutableStateFlow(PlaybackSnapshot())
-    override val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
+    override val state: StateFlow<PlaybackSnapshot> = object : StateFlow<PlaybackSnapshot> by _state {
+        override suspend fun collect(collector: FlowCollector<PlaybackSnapshot>): Nothing =
+            _state.collect(FlowCollector { snapshot ->
+                collector.emit(snapshot)
+                onSnapshotProcessed(snapshot)
+            })
+    }
     val loads = mutableListOf<Loaded>()
     var stopCalls = 0
 
@@ -507,6 +560,10 @@ private class QueueTestAudioEngine : AudioPlayerEngine {
     }
 
     override fun release() = Unit
+
+    fun emit(snapshot: PlaybackSnapshot) {
+        _state.value = snapshot
+    }
 }
 
 private val queueTestServer = ServerConfig(
