@@ -21,7 +21,7 @@
 
 ## v2 升级路线
 
-### Phase 6 — 秒开冷启动、永久封面缓存与 SQLite 迁移（高优）
+### Phase 6 — 秒开冷启动、永久封面缓存与 SQLite 迁移（高优） ✅
 - **6A. 永久封面缓存与异步首帧**：
   - 在 `OpenSubsonicClient` / Coil 3 `ImageLoader` 中添加去 salt `Keyer<String>`（剥离 `s`/`t`/`u`/`p`/`apiKey`），并在 `ArtworkCover` 显式设置稳定 `memoryCacheKey`/`diskCacheKey`，彻底消除重启后封面 100% 重下。
   - `clearCoverCache()` 同步清空 Coil 活跃 `DiskCache` 与 `MemoryCache` journal；封面取色复用 Coil 缓存减少重复请求。
@@ -33,13 +33,13 @@
   - 启动时无感迁移现有 `library_catalog.json` / `contributor_index.json`（保留旧数据，不丢用户索引）。
   - 所有全量目录展示、演职员反查、最近搜索、最近播放、已点赞列表全部走索引 SQL 查询。
 
-### Phase 7 — Material 3 原生预测性返回与渲染性能
+### Phase 7 — Material 3 原生预测性返回与渲染性能 ✅
 - 二级页 push/pop 切换为 Material 3 `FadeForwards`（`300ms`，`easeInOutCubicEmphasized`，`±25%` 横向位移 + 淡入 `0..0.75` / 淡出 `0..0.25`），并提供可选 `SharedAxis` / `Zoom` 过渡风格。
 - Android 预测性返回升级为 **`PredictiveBackPageTransitionsBuilder` 等价模型**：`scale 1.0 → 0.90`、跟随 `swipeEdge` 左右偏移、`0 → 32.dp` 动态圆角、松手提交 `300ms` 淡出。
 - 压平 `KaoriShell` 中嵌套的双层 `layerBackdrop` 为单层。
 - 消除 `NowPlayingScreen` 4Hz 整页重组：`positionMillis` 与 `backProgress` 下沉到叶子组件/lambda 读取。
 
-### Phase 8 — 逐字歌词动效、日语注音与多源歌词
+### Phase 8 — 逐字歌词动效、日语注音与多源歌词 ✅
 - **8A. 多源歌词与逐字模型**：
   - `LyricLine` 扩展 `words: List<LyricWord>`（逐字起止时间）、`translation`、`romaji`。
   - 新增 **网易云音乐** `NeteaseLyricsClient`（`lrc` + `tlyric` 中文译文 + `romalrc` 罗马音 + `yrc` 逐字时间轴）。
@@ -55,7 +55,7 @@
   - 有逐字时间轴时渲染**卡拉 OK 渐变扫光**（`wordFadeWidth = 0.5 * height`）；无逐字时保持平滑双语整行高亮。
   - 缓慢漂移/旋转的封面主色网格氛围底图（隐藏/AMOLED 纯黑时自动暂停）。
 
-### Phase 9 — 艺人页、三态搜索、排序底栏与功能补完
+### Phase 9 — 艺人页、三态搜索、排序底栏与功能补完 ✅
 - **9A. 艺人页**：全出血头像渐变大标题、收藏/随机/大播放圆钮、吸顶下划线子标签（`音乐` / `专辑` / `参与作品`）、`已点赞的歌曲` 入口、`热门` 编号列表（含 `查看更多`）、`作品` 分类筛选（`全部`/`专辑`/`单曲`/`EP`）、`相关艺人` 圆头像横排与 `参与的专辑` 横架。
 - **9B. 三态搜索页**：
   - 空态聚焦：`最近搜索`（SQLite 持久化，可删单条/清空）。
@@ -67,7 +67,7 @@
   - 首页顶部筛选芯片（`全部` / `专辑` / `歌单`）+ **`最近播放`** 横向书架（基于 SQLite `play_history`）。
   - 曲目行支持左/右滑快捷“下一首播放 / 加入队列”操作提示，专辑/歌单增加音质/大小信息详情。
 
-### Phase 10 — 全面构建、测试、实渲染截图验收与交付
+### Phase 10 — 全面构建、测试、实渲染截图验收与交付 ✅
 - 全量单元测试（新增 SQLite、网易云 `yrc` 解析、Furigana 分词对齐、Coil 去 salt 键、历史/收藏/排序测试）。
 - Desktop 与 Android Debug APK 双端构建 + `kuromoji` APK 打包与 R8 规则核对 + Windows 可分发包更新。
 - 关键页面（动态歌词+日语注音、艺人页、三态搜索、排序底栏、缓存明细）离屏截图逐项核验。
