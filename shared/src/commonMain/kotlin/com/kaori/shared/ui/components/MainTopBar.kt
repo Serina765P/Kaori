@@ -61,7 +61,7 @@ val MainTopBarCollapsedHeight: Dp = 56.dp
 val MainTopBarExpandedHeight: Dp = 96.dp
 
 /** 宽屏上二级页面内容的最大宽度，两侧留出页面底色。 */
-val SubpagePaneMaxWidth: Dp = 600.dp
+val SubpagePaneMaxWidth: Dp = 720.dp
 
 /** 主界面底部导航区占据的高度，不含系统安全边距。 */
 val MainBottomBarHeight: Dp = 80.dp
@@ -232,7 +232,7 @@ fun Modifier.collapsingTopBarOffset(heightOffset: () -> Float): Modifier =
 
 /**
  * 二级页面的统一骨架：
- * - 宽屏下内容居中并限制最大宽度 600.dp，两侧留出页面底色；
+ * - 宽屏下内容居中并限制最大宽度 720.dp，两侧留出页面底色；
  * - 使用 M3 Expressive LargeFlexibleTopAppBar，containerColor 与 scrolledContainerColor 同为 pageContainerColor；
  * - 返回按钮为悬浮在底色上的圆形 FilledTonalIconButton（cardContainerColor）。
  */

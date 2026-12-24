@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
@@ -39,6 +40,7 @@ private data class CreditSection(
 
 private data class CreditPerson(
     val name: String,
+    val id: String? = null,
     val roleLabel: String? = null,
 )
 
@@ -46,7 +48,7 @@ private data class CreditPerson(
 fun CreditsSheet(
     track: Track,
     onDismiss: () -> Unit,
-    onPersonClick: (String) -> Unit,
+    onPersonClick: (String, String?) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val groups = track.creditGroups()
@@ -57,7 +59,9 @@ fun CreditsSheet(
             add(
                 CreditSection(
                     title = "歌手",
-                    entries = groups.idols.map { CreditPerson(name = it.name) },
+                    entries = groups.idols.map {
+                        CreditPerson(name = it.name, id = it.id.takeIf(String::isNotBlank))
+                    },
                 ),
             )
         }
@@ -66,7 +70,11 @@ fun CreditsSheet(
                 CreditSection(
                     title = "演唱",
                     entries = groups.performers.map {
-                        CreditPerson(name = it.name, roleLabel = it.subRole?.takeIf(String::isNotBlank))
+                        CreditPerson(
+                            name = it.name,
+                            id = it.artistId?.takeIf(String::isNotBlank),
+                            roleLabel = it.subRole?.takeIf(String::isNotBlank),
+                        )
                     },
                 ),
             )
@@ -76,7 +84,11 @@ fun CreditsSheet(
                 CreditSection(
                     title = "作曲",
                     entries = groups.composers.map {
-                        CreditPerson(name = it.name, roleLabel = it.subRole?.takeIf(String::isNotBlank))
+                        CreditPerson(
+                            name = it.name,
+                            id = it.artistId?.takeIf(String::isNotBlank),
+                            roleLabel = it.subRole?.takeIf(String::isNotBlank),
+                        )
                     },
                 ),
             )
@@ -86,7 +98,11 @@ fun CreditsSheet(
                 CreditSection(
                     title = "作词",
                     entries = groups.lyricists.map {
-                        CreditPerson(name = it.name, roleLabel = it.subRole?.takeIf(String::isNotBlank))
+                        CreditPerson(
+                            name = it.name,
+                            id = it.artistId?.takeIf(String::isNotBlank),
+                            roleLabel = it.subRole?.takeIf(String::isNotBlank),
+                        )
                     },
                 ),
             )
@@ -96,7 +112,11 @@ fun CreditsSheet(
                 CreditSection(
                     title = "编曲",
                     entries = groups.arrangers.map {
-                        CreditPerson(name = it.name, roleLabel = it.subRole?.takeIf(String::isNotBlank))
+                        CreditPerson(
+                            name = it.name,
+                            id = it.artistId?.takeIf(String::isNotBlank),
+                            roleLabel = it.subRole?.takeIf(String::isNotBlank),
+                        )
                     },
                 ),
             )
@@ -112,6 +132,7 @@ fun CreditsSheet(
                         ).joinToString(" · ")
                         CreditPerson(
                             name = contributor.name,
+                            id = contributor.artistId?.takeIf(String::isNotBlank),
                             roleLabel = detail.takeIf(String::isNotBlank),
                         )
                     },
@@ -180,7 +201,7 @@ fun CreditsSheet(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onPersonClick(person.name) }
+                                        .clickable { onPersonClick(person.name, person.id) }
                                         .padding(horizontal = 6.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -239,4 +260,13 @@ fun CreditsSheet(
             }
         },
     )
+}
+
+internal fun creditRoleLabels(roles: Set<String>): List<String> = buildList {
+    if (ContributorIndex.ROLE_COMPOSER in roles) add("作曲")
+    if (ContributorIndex.ROLE_LYRICIST in roles) add("作词")
+    if (ContributorIndex.ROLE_ARRANGER in roles) add("编曲")
+    if (ContributorIndex.ROLE_PERFORMER in roles) add("演唱")
+    if (ContributorIndex.ROLE_IDOL in roles) add("歌手")
+    if (ContributorIndex.ROLE_OTHER in roles) add("其他")
 }

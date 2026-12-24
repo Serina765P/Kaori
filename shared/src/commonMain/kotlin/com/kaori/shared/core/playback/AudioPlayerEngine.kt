@@ -22,6 +22,19 @@ interface AudioPlayerEngine {
     fun release()
 }
 
+data class ReconnectedMediaInfo(
+    val mediaId: String,
+    val title: String?,
+    val artist: String?,
+    val albumTitle: String?,
+    val artworkUri: String?,
+    val durationMillis: Long,
+)
+
+interface ReconnectedMediaProvider {
+    val reconnectedMedia: StateFlow<ReconnectedMediaInfo?>
+}
+
 class NoOpAudioPlayerEngine(
     initial: PlaybackSnapshot = PlaybackSnapshot(),
 ) : AudioPlayerEngine {

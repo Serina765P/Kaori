@@ -171,6 +171,31 @@ class ContributorIndex(
         }
     }
 
+    fun findCreditMatchesByPerson(serverId: String, name: String): List<CreditMatch> {
+        val normalizedName = normalizePerson(name)
+        if (normalizedName.isEmpty()) return emptyList()
+        return synchronizedBlock(lock) {
+            ensureLoadedLocked()
+            val state = serverStates[serverId] ?: return@synchronizedBlock emptyList()
+            val roles = inverted[serverId]?.get(normalizedName) ?: return@synchronizedBlock emptyList()
+            val rolesByTrack = HashMap<String, MutableSet<String>>()
+            roles.forEach { (roleKey, trackIds) ->
+                trackIds.forEach { trackId ->
+                    rolesByTrack.getOrPut(trackId) { LinkedHashSet() }.add(roleKey)
+                }
+            }
+            if (rolesByTrack.isEmpty()) return@synchronizedBlock emptyList()
+            state.tracks.values
+                .filter { it.id in rolesByTrack }
+                .map { track ->
+                    CreditMatch(
+                        track = track.toTrack(),
+                        matchedRoles = rolesByTrack[track.id]?.toSet() ?: emptySet(),
+                    )
+                }
+        }
+    }
+
     fun stats(serverId: String): ContributorIndexStats = synchronizedBlock(lock) {
         ensureLoadedLocked()
         val state = serverStates[serverId]

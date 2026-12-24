@@ -5,6 +5,8 @@ import com.kaori.shared.core.cache.clearCoverCache as clearPlatformCoverCache
 import com.kaori.shared.core.cache.coverCacheSizeBytes as platformCoverCacheSizeBytes
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
 import com.kaori.shared.core.cache.getAvailableStorageBytes
+import com.kaori.shared.core.cache.platformAudioCacheSizeBytes
+import com.kaori.shared.core.cache.platformClearAudioCache
 import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.data.toPersisted
@@ -40,6 +42,8 @@ import com.kaori.shared.core.playback.PlaybackSessionStore
 import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.PlaybackStatus
+import com.kaori.shared.core.playback.ReconnectedMediaInfo
+import com.kaori.shared.core.playback.ReconnectedMediaProvider
 import com.kaori.shared.core.playback.RepeatMode
 import com.kaori.shared.core.playback.ReplayGainCalculator
 import com.kaori.shared.core.playback.ScrobbleQueue
@@ -94,6 +98,13 @@ enum class LibrarySection(val label: String) {
     Genres("流派"),
 }
 
+enum class SettingsSection(val title: String) {
+    Server("服务器"),
+    Playback("播放与音质"),
+    Cache("缓存与索引"),
+    Appearance("外观"),
+}
+
 sealed interface ConnectionTestState {
     data object Idle : ConnectionTestState
     data object Testing : ConnectionTestState
@@ -145,11 +156,19 @@ data class KaoriUiState(
     val albumDetailLoading: Boolean = false,
     val albumDetailError: String? = null,
     val albumDetailErrorIsCredential: Boolean = false,
+    val artistDetailName: String? = null,
+    val artistDetailId: String? = null,
+    val artistDetail: Artist? = null,
+    val artistDetailLoading: Boolean = false,
+    val artistDetailError: String? = null,
+    val artistDetailErrorIsCredential: Boolean = false,
+    val artistCreditWorks: List<CreditMatch> = emptyList(),
     val playlistDetailId: String? = null,
     val playlistDetail: Playlist? = null,
     val playlistDetailLoading: Boolean = false,
     val playlistDetailError: String? = null,
     val playlistDetailErrorIsCredential: Boolean = false,
+    val settingsSection: SettingsSection? = null,
     val searchResult: SearchResult = SearchResult(),
     val creditSearchMatches: List<CreditMatch> = emptyList(),
     val searchLoading: Boolean = false,
@@ -212,11 +231,13 @@ class KaoriAppController(
     private var homeJob: Job? = null
     private val libraryJobs = mutableMapOf<LibrarySection, Job>()
     private var albumJob: Job? = null
+    private var artistJob: Job? = null
     private var playlistJob: Job? = null
     private var searchJob: Job? = null
     private var indexSyncJob: Job? = null
     private var testConnectionJob: Job? = null
     private var engineJob: Job? = null
+    private var reconnectJob: Job? = null
     private var probeJob: Job? = null
     private var lyricsJob: Job? = null
     private var artworkJob: Job? = null
@@ -239,6 +260,16 @@ class KaoriAppController(
         engineJob = scope.launch {
             audioEngine.state.collect { snapshot ->
                 onPlaybackSnapshot(snapshot)
+            }
+        }
+        val reconnectProvider = audioEngine as? ReconnectedMediaProvider
+        if (reconnectProvider != null) {
+            reconnectJob = scope.launch {
+                reconnectProvider.reconnectedMedia.collect { media ->
+                    if (media != null && _state.value.currentTrack == null) {
+                        restorePlaybackSessionOnReconnect(audioEngine.state.value)
+                    }
+                }
             }
         }
         val repository = settingsRepository
@@ -288,7 +319,12 @@ class KaoriAppController(
     }
 
     fun selectTab(tab: KaoriTab) {
-        _state.update { it.copy(selectedTab = tab) }
+        _state.update { state ->
+            state.copy(
+                selectedTab = tab,
+                settingsSection = if (tab == KaoriTab.Settings) state.settingsSection else null,
+            )
+        }
         if (tab == KaoriTab.Library) {
             ensureLibrarySectionLoaded(_state.value.librarySection)
         }
@@ -307,6 +343,8 @@ class KaoriAppController(
         artworkJob = null
         engineJob?.cancel()
         engineJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
         scope.cancel()
         ownedArtworkHttpClient?.close()
         ownedArtworkHttpClient = null
@@ -341,6 +379,14 @@ class KaoriAppController(
     fun setGlassPanelsEnabled(enabled: Boolean) {
         _state.update { it.copy(appearance = it.appearance.copy(glassPanelsEnabled = enabled)) }
         persistSettings()
+    }
+
+    fun openSettingsSection(section: SettingsSection) {
+        _state.update { it.copy(settingsSection = section) }
+    }
+
+    fun closeSettingsSection() {
+        _state.update { it.copy(settingsSection = null) }
     }
 
     fun setSearchQuery(query: String) {
@@ -565,6 +611,123 @@ class KaoriAppController(
                 albumDetailLoading = false,
                 albumDetailError = null,
                 albumDetailErrorIsCredential = false,
+            )
+        }
+    }
+
+    fun openArtist(name: String, id: String? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        artistJob?.cancel()
+        artistJob = null
+        val resolvedId = id?.trim()?.takeIf { it.isNotBlank() }
+        val snapshot = _state.value
+        val serverId = snapshot.activeServerId?.takeIf { it.isNotBlank() }
+        val localArtist = snapshot.libraryArtists.firstOrNull { artist ->
+            (resolvedId != null && artist.id == resolvedId) ||
+                artist.name.trim().equals(trimmed, ignoreCase = true)
+        }
+        val localAlbums = snapshot.libraryAlbums.filter { album ->
+            albumMatchesArtist(album, trimmed, resolvedId)
+        }
+        val localWorks = loadArtistCreditWorks(serverId, trimmed)
+        val localAlbumList = mergeArtistAlbums(localAlbums, localArtist?.albums.orEmpty())
+        val localDetail = when {
+            localArtist != null -> localArtist.copy(
+                albums = mergeArtistAlbums(localArtist.albums, localAlbums),
+                albumCount = maxOf(localArtist.albumCount, localAlbumList.size),
+            )
+            localAlbums.isNotEmpty() -> Artist(
+                id = resolvedId.orEmpty(),
+                name = trimmed,
+                albumCount = localAlbums.size,
+                artworkUrl = localAlbums.firstNotNullOfOrNull { it.artworkUrl },
+                albums = localAlbums,
+            )
+            else -> null
+        }
+        val client = activeClient
+        _state.update {
+            it.copy(
+                creditsTrack = null,
+                nowPlayingOpen = false,
+                queueOpen = false,
+                artistDetailName = trimmed,
+                artistDetailId = resolvedId,
+                artistDetail = localDetail,
+                artistDetailLoading = resolvedId != null && client != null,
+                artistDetailError = null,
+                artistDetailErrorIsCredential = false,
+                artistCreditWorks = localWorks,
+            )
+        }
+        if (resolvedId == null || client == null) return
+        artistJob = scope.launch {
+            try {
+                val remote = client.getArtist(resolvedId)
+                if (
+                    activeClient !== client ||
+                    _state.value.artistDetailName != trimmed ||
+                    _state.value.artistDetailId != resolvedId
+                ) {
+                    return@launch
+                }
+                val mergedAlbums = mergeArtistAlbums(remote.albums, localAlbumList)
+                val merged = remote.copy(
+                    name = remote.name.takeIf { it.isNotBlank() } ?: trimmed,
+                    artworkUrl = remote.artworkUrl
+                        ?: localArtist?.artworkUrl
+                        ?: localAlbums.firstNotNullOfOrNull { it.artworkUrl },
+                    albumCount = maxOf(remote.albumCount, mergedAlbums.size),
+                    albums = mergedAlbums,
+                )
+                _state.update { state ->
+                    if (
+                        state.artistDetailName != trimmed ||
+                        state.artistDetailId != resolvedId
+                    ) {
+                        return@update state
+                    }
+                    state.copy(
+                        artistDetail = merged,
+                        artistDetailLoading = false,
+                        artistDetailError = null,
+                        artistDetailErrorIsCredential = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (
+                    activeClient !== client ||
+                    _state.value.artistDetailName != trimmed ||
+                    _state.value.artistDetailId != resolvedId
+                ) {
+                    return@launch
+                }
+                _state.update { state ->
+                    state.copy(
+                        artistDetailLoading = false,
+                        artistDetailError = e.userMessage(),
+                        artistDetailErrorIsCredential = e.isCredentialError(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeArtist() {
+        artistJob?.cancel()
+        artistJob = null
+        _state.update {
+            it.copy(
+                artistDetailName = null,
+                artistDetailId = null,
+                artistDetail = null,
+                artistDetailLoading = false,
+                artistDetailError = null,
+                artistDetailErrorIsCredential = false,
+                artistCreditWorks = emptyList(),
             )
         }
     }
@@ -1229,11 +1392,19 @@ class KaoriAppController(
                 albumDetailLoading = false,
                 albumDetailError = null,
                 albumDetailErrorIsCredential = false,
+                artistDetailName = null,
+                artistDetailId = null,
+                artistDetail = null,
+                artistDetailLoading = false,
+                artistDetailError = null,
+                artistDetailErrorIsCredential = false,
+                artistCreditWorks = emptyList(),
                 playlistDetailId = null,
                 playlistDetail = null,
                 playlistDetailLoading = false,
                 playlistDetailError = null,
                 playlistDetailErrorIsCredential = false,
+                settingsSection = null,
                 selectedTab = KaoriTab.Search,
             )
         }
@@ -1269,12 +1440,24 @@ class KaoriAppController(
     }
 
     suspend fun audioCacheSizeBytes(): Long = withContext(Dispatchers.Default) {
-        audioCacheManager?.totalSizeBytes() ?: 0L
+        val manager = audioCacheManager
+        if (manager == null || manager.usesPlatformStorage) {
+            val platformBytes = runCatching { platformAudioCacheSizeBytes() }.getOrDefault(0L)
+            if (platformBytes > 0L) platformBytes else manager?.totalSizeBytes() ?: 0L
+        } else {
+            manager.totalSizeBytes()
+        }
     }
 
     suspend fun clearAudioCache() {
         withContext(Dispatchers.Default) {
-            audioCacheManager?.clear()
+            val manager = audioCacheManager
+            if (manager == null || manager.usesPlatformStorage) {
+                runCatching { platformClearAudioCache() }
+                manager?.clear()
+            } else {
+                manager.clear()
+            }
         }
     }
 
@@ -1303,12 +1486,20 @@ class KaoriAppController(
                 closeQueue()
                 true
             }
+            current.artistDetailName != null -> {
+                closeArtist()
+                true
+            }
             current.playlistDetailId != null -> {
                 closePlaylist()
                 true
             }
             current.albumDetailId != null -> {
                 closeAlbum()
+                true
+            }
+            current.settingsSection != null -> {
+                closeSettingsSection()
                 true
             }
             else -> false
@@ -2116,11 +2307,19 @@ class KaoriAppController(
                 albumDetailLoading = false,
                 albumDetailError = null,
                 albumDetailErrorIsCredential = false,
+                artistDetailName = null,
+                artistDetailId = null,
+                artistDetail = null,
+                artistDetailLoading = false,
+                artistDetailError = null,
+                artistDetailErrorIsCredential = false,
+                artistCreditWorks = emptyList(),
                 playlistDetailId = null,
                 playlistDetail = null,
                 playlistDetailLoading = false,
                 playlistDetailError = null,
                 playlistDetailErrorIsCredential = false,
+                settingsSection = null,
                 searchResult = SearchResult(),
                 creditSearchMatches = emptyList(),
                 searchLoading = false,
@@ -2163,6 +2362,8 @@ class KaoriAppController(
         libraryJobs.clear()
         albumJob?.cancel()
         albumJob = null
+        artistJob?.cancel()
+        artistJob = null
         playlistJob?.cancel()
         playlistJob = null
         searchJob?.cancel()
@@ -2204,21 +2405,64 @@ class KaoriAppController(
 
     private fun restorePlaybackSessionOnReconnect(snapshot: PlaybackSnapshot) {
         if (_state.value.currentTrack != null) return
-        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
-        val session = loadStoredSession(serverId) ?: return
-        val index = session.currentTrackIndex.coerceIn(0, session.queue.lastIndex)
-        val track = session.queue.getOrNull(index) ?: return
+        if (snapshot.status != PlaybackStatus.Playing && snapshot.status != PlaybackStatus.Paused) return
+        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() }
+        val session = serverId?.let { loadStoredSession(it) }
+        if (session != null) {
+            val index = session.currentTrackIndex.coerceIn(0, session.queue.lastIndex)
+            val track = session.queue.getOrNull(index) ?: return
+            val durationMillis = snapshot.durationMillis.takeIf { it > 0L }
+                ?: track.durationSeconds.coerceAtLeast(0).toLong() * 1000L
+            val positionMillis = snapshot.positionMillis.coerceAtLeast(0L).let { pos ->
+                if (durationMillis > 0L) pos.coerceAtMost(durationMillis) else pos
+            }
+            _state.update { state ->
+                if (state.currentTrack != null) return@update state
+                state.copy(
+                    queue = session.queue,
+                    currentTrackIndex = index,
+                    playbackSource = session.playbackSource,
+                    playback = snapshot.copy(
+                        positionMillis = positionMillis,
+                        durationMillis = durationMillis,
+                    ),
+                    isPlaying = snapshot.status == PlaybackStatus.Playing,
+                )
+            }
+            currentLoadedTrackId = track.id
+            return
+        }
+        val media = (audioEngine as? ReconnectedMediaProvider)?.reconnectedMedia?.value ?: return
+        restoreFromReconnectedMedia(media, snapshot)
+    }
+
+    private fun restoreFromReconnectedMedia(
+        media: ReconnectedMediaInfo,
+        snapshot: PlaybackSnapshot,
+    ) {
+        if (_state.value.currentTrack != null) return
+        if (media.mediaId.isBlank()) return
         val durationMillis = snapshot.durationMillis.takeIf { it > 0L }
-            ?: track.durationSeconds.coerceAtLeast(0).toLong() * 1000L
+            ?: media.durationMillis.takeIf { it > 0L }
+            ?: 0L
+        val durationSeconds = (durationMillis / 1000L).coerceAtLeast(0L).toInt()
+        val track = Track(
+            id = media.mediaId,
+            title = media.title?.trim()?.takeIf { it.isNotEmpty() } ?: "未命名曲目",
+            artist = media.artist?.trim().orEmpty(),
+            album = media.albumTitle?.trim().orEmpty(),
+            durationSeconds = durationSeconds,
+            artworkUrl = media.artworkUri?.trim()?.takeIf { it.isNotEmpty() },
+        )
         val positionMillis = snapshot.positionMillis.coerceAtLeast(0L).let { pos ->
             if (durationMillis > 0L) pos.coerceAtMost(durationMillis) else pos
         }
         _state.update { state ->
             if (state.currentTrack != null) return@update state
             state.copy(
-                queue = session.queue,
-                currentTrackIndex = index,
-                playbackSource = session.playbackSource,
+                queue = listOf(track),
+                currentTrackIndex = 0,
+                playbackSource = null,
                 playback = snapshot.copy(
                     positionMillis = positionMillis,
                     durationMillis = durationMillis,
@@ -2227,6 +2471,74 @@ class KaoriAppController(
             )
         }
         currentLoadedTrackId = track.id
+    }
+
+    private fun albumMatchesArtist(album: Album, name: String, id: String?): Boolean {
+        if (!id.isNullOrBlank() && (album.artistId == id || album.artists.any { it.id == id })) {
+            return true
+        }
+        val normalized = name.trim().lowercase()
+        if (normalized.isEmpty()) return false
+        fun matches(value: String?): Boolean {
+            val raw = value?.trim().orEmpty()
+            if (raw.isEmpty()) return false
+            if (raw.lowercase() == normalized) return true
+            return raw.split('•', '·', '、').any { it.trim().lowercase() == normalized }
+        }
+        return matches(album.artist) ||
+            matches(album.displayArtist) ||
+            album.artists.any { matches(it.name) }
+    }
+
+    private fun mergeArtistAlbums(primary: List<Album>, fallback: List<Album>): List<Album> {
+        val seen = HashSet<String>()
+        val merged = ArrayList<Album>(primary.size + fallback.size)
+        (primary + fallback).forEach { album ->
+            val key = album.id.takeIf { it.isNotBlank() }
+                ?: "name:${album.name.lowercase()}:${album.artist.lowercase()}"
+            if (seen.add(key)) merged += album
+        }
+        return merged
+    }
+
+    private fun loadArtistCreditWorks(serverId: String?, name: String): List<CreditMatch> {
+        val resolvedServerId = serverId?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val index = contributorIndex ?: return emptyList()
+        val raw = runCatching {
+            index.findCreditMatchesByPerson(resolvedServerId, name)
+        }.getOrDefault(emptyList())
+        if (raw.isEmpty()) return emptyList()
+        val client = activeClient
+        val libraryAlbumCovers = _state.value.libraryAlbums
+            .mapNotNull { album ->
+                album.artworkUrl?.takeIf { it.isNotBlank() }?.let { album.id to it }
+            }
+            .toMap()
+        val seen = HashSet<String>()
+        val result = ArrayList<CreditMatch>(raw.size)
+        raw.forEach { match ->
+            val track = match.track
+            if (track.id.isBlank() || !seen.add(track.id)) return@forEach
+            val coverId = track.coverArtId?.takeIf { it.isNotBlank() }
+            val artworkUrl = track.artworkUrl?.takeIf { it.isNotBlank() }
+                ?: coverId?.let { client?.coverArtUrl(it, 200) }
+                ?: track.albumId?.let { libraryAlbumCovers[it] }
+            val highResArtworkUrl = track.highResArtworkUrl?.takeIf { it.isNotBlank() }
+                ?: coverId?.let { client?.coverArtUrl(it, 1000) }
+            val enrichedTrack = if (
+                artworkUrl != track.artworkUrl ||
+                highResArtworkUrl != track.highResArtworkUrl
+            ) {
+                track.copy(
+                    artworkUrl = artworkUrl,
+                    highResArtworkUrl = highResArtworkUrl,
+                )
+            } else {
+                track
+            }
+            result += match.copy(track = enrichedTrack)
+        }
+        return result
     }
 
     private fun updateAlbumStarred(albumId: String, starred: Boolean) {

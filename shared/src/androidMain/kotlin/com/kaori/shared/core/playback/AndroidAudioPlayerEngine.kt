@@ -23,24 +23,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-internal data class ReconnectedMediaMetadata(
-    val mediaId: String,
-    val title: String?,
-    val artist: String?,
-    val albumTitle: String?,
-    val artworkUri: String?,
-    val durationMillis: Long,
-)
-
 internal class AndroidAudioPlayerEngine(
     private val context: Context,
-) : AudioPlayerEngine {
+) : AudioPlayerEngine, ReconnectedMediaProvider {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlaybackSnapshot())
     override val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
 
-    private val _reconnectedMedia = MutableStateFlow<ReconnectedMediaMetadata?>(null)
-    val reconnectedMedia: StateFlow<ReconnectedMediaMetadata?> = _reconnectedMedia.asStateFlow()
+    private val _reconnectedMedia = MutableStateFlow<ReconnectedMediaInfo?>(null)
+    override val reconnectedMedia: StateFlow<ReconnectedMediaInfo?> = _reconnectedMedia.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -345,7 +336,7 @@ internal class AndroidAudioPlayerEngine(
         val rawDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val trackDurationMillis = currentRequest?.track?.durationSeconds?.coerceAtLeast(0)?.times(1000L) ?: 0L
         val durationMillis = if (rawDuration > 0L) rawDuration else trackDurationMillis
-        _reconnectedMedia.value = ReconnectedMediaMetadata(
+        _reconnectedMedia.value = ReconnectedMediaInfo(
             mediaId = mediaItem.mediaId,
             title = metadata.title?.toString(),
             artist = metadata.artist?.toString(),

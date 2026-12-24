@@ -2,6 +2,8 @@ package com.kaori.shared.core.cache
 
 import android.os.StatFs
 import com.kaori.shared.core.data.kaoriAndroidApplicationContext
+import com.kaori.shared.core.playback.clearKaoriAndroidAudioCache
+import com.kaori.shared.core.playback.kaoriAndroidAudioCacheSizeBytes
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -21,9 +23,21 @@ actual fun createPlatformAudioCacheFileSystem(): AudioCacheFileSystem {
     return AndroidAudioCacheFileSystem(File(cacheDir, "kaori_audio"))
 }
 
+actual fun platformAudioCacheSizeBytes(): Long {
+    val context = kaoriAndroidApplicationContext() ?: return 0L
+    return runCatching { kaoriAndroidAudioCacheSizeBytes(context) }.getOrDefault(0L)
+}
+
+actual fun platformClearAudioCache() {
+    val context = kaoriAndroidApplicationContext() ?: return
+    runCatching { clearKaoriAndroidAudioCache(context) }
+}
+
 private class AndroidAudioCacheFileSystem(
     private val directory: File,
 ) : AudioCacheFileSystem {
+    override val isPlatformStorage: Boolean = true
+
     override fun directoryPath(): String = directory.absolutePath
 
     override fun readIndexText(): String? {

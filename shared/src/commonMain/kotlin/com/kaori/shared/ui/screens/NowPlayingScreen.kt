@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.model.activeGroupIndexAt
@@ -69,6 +70,7 @@ import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.theme.usesPureBlackSurfaces
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.Badge
+import com.kaori.shared.ui.components.comfortableLineHeight
 import com.kaori.shared.ui.icons.KaoriIcons
 
 private val NowPlayingWideBreakpoint = 840.dp
@@ -395,7 +397,7 @@ private fun CompactNowPlayingBody(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = track.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.comfortableLineHeight(20.sp),
                                     fontWeight = FontWeight.SemiBold,
                                     color = scheme.onSurface,
                                     maxLines = 1,
@@ -403,7 +405,7 @@ private fun CompactNowPlayingBody(
                                 )
                                 Text(
                                     text = track.outerArtist.ifBlank { "未知艺人" },
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
                                     color = scheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -514,7 +516,7 @@ private fun TrackMetadataHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title.ifBlank { "未命名曲目" },
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineSmall.comfortableLineHeight(32.sp),
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
                 maxLines = 2,
@@ -523,7 +525,7 @@ private fun TrackMetadataHeader(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = track.outerArtist.ifBlank { "未知艺人" },
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.comfortableLineHeight(24.sp),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -540,7 +542,7 @@ private fun TrackMetadataHeader(
                     if (track.album.isNotBlank()) {
                         Text(
                             text = track.album,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
                             color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -849,22 +851,22 @@ private fun SyncedLyricsPanel(
                 ) {
                     Text(
                         text = group.primaryText.ifBlank { " " },
-                        style = if (active) {
+                        style = (if (active) {
                             MaterialTheme.typography.titleLarge
                         } else {
                             MaterialTheme.typography.titleMedium
-                        },
+                        }).comfortableLineHeight(),
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         color = primaryColor,
                     )
                     group.secondaryText?.let { secondary ->
                         Text(
                             text = secondary,
-                            style = if (active) {
+                            style = (if (active) {
                                 MaterialTheme.typography.titleMedium
                             } else {
                                 MaterialTheme.typography.bodyMedium
-                            },
+                            }).comfortableLineHeight(),
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = secondaryColor,
                             modifier = Modifier.padding(top = 2.dp),
@@ -874,7 +876,7 @@ private fun SyncedLyricsPanel(
             } else {
                 Text(
                     text = group.primaryText,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.comfortableLineHeight(),
                     color = scheme.onSurface,
                     modifier = Modifier
                         .fillMaxWidth()

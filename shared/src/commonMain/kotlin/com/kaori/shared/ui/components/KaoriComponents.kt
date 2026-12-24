@@ -46,10 +46,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Track
@@ -399,9 +403,26 @@ fun Badge(
             .padding(horizontal = 10.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            ).comfortableLineHeight(16.sp),
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
+
+internal fun TextStyle.comfortableLineHeight(lineHeight: TextUnit = this.lineHeight): TextStyle =
+    copy(
+        lineHeight = lineHeight,
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
+    )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.AlbumDiscSection
 import com.kaori.shared.core.model.Track
@@ -50,6 +51,7 @@ import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.SubpageScaffold
 import com.kaori.shared.ui.components.TrackRow
+import com.kaori.shared.ui.components.comfortableLineHeight
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @Composable
@@ -334,7 +336,7 @@ private fun AlbumHero(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = album.name.ifBlank { "未命名专辑" },
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.comfortableLineHeight(30.sp),
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
                 maxLines = 3,
@@ -342,7 +344,7 @@ private fun AlbumHero(
             )
             Text(
                 text = album.artist.ifBlank { "未知艺人" },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.comfortableLineHeight(21.sp),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -141,6 +141,33 @@ class AudioCacheManagerTest {
         assertNull(manager.lookupPath("key-missing"))
     }
 
+    @Test
+    fun totalSizeAndClearRefreshIndexWrittenByAnotherManager() {
+        val fileSystem = InMemoryAudioCacheFileSystem()
+        var now = 1_000L
+        val first = AudioCacheManager(
+            fileSystem = fileSystem,
+            maxBytes = 1_000L,
+            clock = { now },
+        )
+        assertTrue(first.put("key-a", fileSystem.createTempFileOfSize(120L), 120L))
+
+        now += 1_000L
+        val second = AudioCacheManager(
+            fileSystem = fileSystem,
+            maxBytes = 1_000L,
+            clock = { now },
+        )
+        assertTrue(second.put("key-b", fileSystem.createTempFileOfSize(80L), 80L))
+
+        assertEquals(200L, first.totalSizeBytes())
+
+        first.clear()
+        assertEquals(0L, first.totalSizeBytes())
+        assertEquals(0L, second.totalSizeBytes())
+        assertTrue(fileSystem.cacheFilesSnapshot().isEmpty())
+    }
+
     private companion object {
         const val MB = 1024L * 1024L
         const val GB = 1024L * MB

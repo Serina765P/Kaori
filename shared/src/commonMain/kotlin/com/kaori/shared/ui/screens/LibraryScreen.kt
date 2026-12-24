@@ -243,7 +243,7 @@ fun LibraryScreen(
                                     ) { artist ->
                                         ArtistCard(
                                             artist = artist,
-                                            onClick = { controller.searchByCreditPerson(artist.name) },
+                                            onClick = { controller.openArtist(artist.name, artist.id) },
                                         )
                                     }
                                 }

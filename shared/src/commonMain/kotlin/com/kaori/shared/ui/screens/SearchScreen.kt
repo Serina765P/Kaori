@@ -42,7 +42,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.playback.PlaybackSource
@@ -63,6 +62,7 @@ import com.kaori.shared.ui.components.MainTopBarExpandedHeight
 import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.TrackRow
+import com.kaori.shared.ui.components.creditRoleLabels
 import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.icons.KaoriIcons
 
@@ -289,7 +289,10 @@ fun SearchScreen(
                         }
                         item(key = "artistsGrid") {
                             Box(modifier = Modifier.padding(top = 8.dp)) {
-                                SearchArtistGrid(artists = result.artists)
+                                SearchArtistGrid(
+                                    artists = result.artists,
+                                    onArtistClick = { artist -> controller.openArtist(artist.name, artist.id) },
+                                )
                             }
                         }
                     }
@@ -403,15 +406,6 @@ private fun TrackMoreButton(onClick: () -> Unit) {
     }
 }
 
-private fun creditRoleLabels(roles: Set<String>): List<String> = buildList {
-    if (ContributorIndex.ROLE_COMPOSER in roles) add("作曲")
-    if (ContributorIndex.ROLE_LYRICIST in roles) add("作词")
-    if (ContributorIndex.ROLE_ARRANGER in roles) add("编曲")
-    if (ContributorIndex.ROLE_PERFORMER in roles) add("演唱")
-    if (ContributorIndex.ROLE_IDOL in roles) add("歌手")
-    if (ContributorIndex.ROLE_OTHER in roles) add("其他")
-}
-
 @Composable
 private fun SearchAlbumGrid(
     albums: List<Album>,
@@ -444,6 +438,7 @@ private fun SearchAlbumGrid(
 @Composable
 private fun SearchArtistGrid(
     artists: List<Artist>,
+    onArtistClick: (Artist) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -456,7 +451,9 @@ private fun SearchArtistGrid(
                 ) {
                     rowArtists.forEach { artist ->
                         KaoriCard(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onArtistClick(artist) },
                             contentPadding = PaddingValues(12.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {

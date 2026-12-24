@@ -69,6 +69,7 @@ import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
 import com.kaori.shared.ui.platform.KaoriBackHandler
 import com.kaori.shared.ui.screens.AlbumDetailScreen
+import com.kaori.shared.ui.screens.ArtistDetailScreen
 import com.kaori.shared.ui.screens.HomeScreen
 import com.kaori.shared.ui.screens.LibraryScreen
 import com.kaori.shared.ui.screens.NowPlayingScreen
@@ -96,7 +97,9 @@ fun KaoriShell(
         state.nowPlayingOpen ||
         state.queueOpen ||
         state.playlistDetailId != null ||
-        state.albumDetailId != null
+        state.albumDetailId != null ||
+        state.artistDetailName != null ||
+        state.settingsSection != null
     KaoriBackHandler(enabled = hasOverlay) {
         controller.handleBack()
     }
@@ -305,7 +308,7 @@ fun KaoriShell(
             CreditsSheet(
                 track = creditsTrack,
                 onDismiss = controller::closeCredits,
-                onPersonClick = controller::searchByCreditPerson,
+                onPersonClick = { name, id -> controller.openArtist(name, id) },
             )
         }
 
@@ -453,6 +456,10 @@ private fun ScreenContent(
     controller: KaoriAppController,
     searchFocusRequest: Int,
 ) {
+    if (state.artistDetailName != null) {
+        ArtistDetailScreen(state = state, controller = controller)
+        return
+    }
     if (state.playlistDetailId != null) {
         PlaylistDetailScreen(state = state, controller = controller)
         return

@@ -11,6 +11,10 @@ expect fun getAvailableStorageBytes(): Long
 
 expect fun createPlatformAudioCacheFileSystem(): AudioCacheFileSystem
 
+expect fun platformAudioCacheSizeBytes(): Long
+
+expect fun platformClearAudioCache()
+
 const val MIN_AUDIO_CACHE_LIMIT_BYTES: Long = 512L * 1024 * 1024
 const val MAX_AUDIO_CACHE_LIMIT_BYTES: Long = 8L * 1024 * 1024 * 1024
 const val FALLBACK_AUDIO_CACHE_LIMIT_BYTES: Long = 1L * 1024 * 1024 * 1024
@@ -35,6 +39,8 @@ fun audioCacheFileName(
 ): String = "${audioCacheKey(serverId, trackId, format, maxBitRate)}.bin"
 
 interface AudioCacheFileSystem {
+    val isPlatformStorage: Boolean get() = false
+
     fun directoryPath(): String
     fun readIndexText(): String?
     fun writeIndexText(text: String)
@@ -82,6 +88,9 @@ class AudioCacheManager(
             limitBytes
         }
 
+    val usesPlatformStorage: Boolean
+        get() = fileSystem.isPlatformStorage
+
     fun touch(key: String) {
         synchronizedBlock(lock) {
             ensureLoadedLocked()
@@ -128,12 +137,14 @@ class AudioCacheManager(
 
     fun totalSizeBytes(): Long = synchronizedBlock(lock) {
         ensureLoadedLocked()
+        refreshFromDiskLocked()
         totalSizeLocked()
     }
 
     fun clear() {
         synchronizedBlock(lock) {
             ensureLoadedLocked()
+            refreshFromDiskLocked()
             val names = entries.keys.map { fileName(it) }.toMutableSet()
             names.addAll(fileSystem.listFileNames().filter { it.endsWith(".bin") })
             names.forEach { fileSystem.delete(it) }
@@ -173,6 +184,40 @@ class AudioCacheManager(
             }
         }
         lastTimestamp = entries.values.maxOfOrNull { it.lastAccessMillis } ?: 0L
+        if (evictUntilWithinLimitLocked()) {
+            changed = true
+        }
+        if (changed) {
+            persistLocked()
+        }
+    }
+
+    /**
+     * Re-reads the persisted index so external cache writers (e.g. the desktop stream cache
+     * running during playback) are reflected in settings without restarting the app.
+     */
+    private fun refreshFromDiskLocked() {
+        val raw = fileSystem.readIndexText()?.takeIf { it.isNotBlank() }
+        entries.clear()
+        if (raw == null) return
+        val decoded = runCatching {
+            KaoriJson.decodeFromString<AudioCacheIndex>(raw)
+        }.getOrNull() ?: return
+        var changed = false
+        decoded.entries.forEach { entry ->
+            if (entry.key.isBlank()) {
+                changed = true
+                return@forEach
+            }
+            if (!fileSystem.exists(fileName(entry.key))) {
+                changed = true
+                return@forEach
+            }
+            if (entries.put(entry.key, entry) != null) {
+                changed = true
+            }
+        }
+        lastTimestamp = maxOf(lastTimestamp, entries.values.maxOfOrNull { it.lastAccessMillis } ?: 0L)
         if (evictUntilWithinLimitLocked()) {
             changed = true
         }

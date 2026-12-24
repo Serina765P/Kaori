@@ -12,6 +12,20 @@ actual fun getAvailableStorageBytes(): Long {
 actual fun createPlatformAudioCacheFileSystem(): AudioCacheFileSystem =
     DesktopAudioCacheFileSystem(defaultAudioCacheDirectory())
 
+actual fun platformAudioCacheSizeBytes(): Long = runCatching {
+    platformAudioCacheManager().totalSizeBytes()
+}.getOrDefault(0L)
+
+actual fun platformClearAudioCache() {
+    runCatching { platformAudioCacheManager().clear() }
+}
+
+private fun platformAudioCacheManager(): AudioCacheManager =
+    AudioCacheManager(
+        fileSystem = createPlatformAudioCacheFileSystem(),
+        maxBytes = Long.MAX_VALUE,
+    )
+
 private fun defaultAudioCacheDirectory(): File {
     val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() } ?: "."
     return File(home, ".kaori/cache/audio")
@@ -20,6 +34,8 @@ private fun defaultAudioCacheDirectory(): File {
 private class DesktopAudioCacheFileSystem(
     private val directory: File,
 ) : AudioCacheFileSystem {
+    override val isPlatformStorage: Boolean = true
+
     override fun directoryPath(): String = directory.absolutePath
 
     override fun readIndexText(): String? {
