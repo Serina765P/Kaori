@@ -6,16 +6,12 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -35,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -43,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -56,6 +52,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,8 +76,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.kaori.shared.core.index.CreditMatch
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
@@ -97,12 +94,27 @@ import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.ui.components.AddToPlaylistSheet
 import com.kaori.shared.ui.components.ArtistPickerSheet
 import com.kaori.shared.ui.components.CreditsSheet
+import com.kaori.shared.ui.components.KaoriSwipeEdgeLeft
 import com.kaori.shared.ui.components.LiquidBottomBar
+import com.kaori.shared.ui.components.M3EmphasizedEnterFloatSpec
+import com.kaori.shared.ui.components.M3EmphasizedExitFloatSpec
+import com.kaori.shared.ui.components.M3EmphasizedFloatSpec
 import com.kaori.shared.ui.components.PlayerBar
+import com.kaori.shared.ui.components.PredictiveBackCornerRadius
+import com.kaori.shared.ui.components.PredictiveBackMargin
+import com.kaori.shared.ui.components.PredictiveBackPopThreshold
 import com.kaori.shared.ui.components.QueueOverlaySheet
 import com.kaori.shared.ui.components.QueuePanel
+import com.kaori.shared.ui.components.SecondaryTransitionMode
 import com.kaori.shared.ui.components.TopErrorMessageHost
 import com.kaori.shared.ui.components.TrackActionsSheet
+import com.kaori.shared.ui.components.computeFadeForwardsBackground
+import com.kaori.shared.ui.components.computeFadeForwardsForeground
+import com.kaori.shared.ui.components.computePredictiveBackBackgroundCommit
+import com.kaori.shared.ui.components.computePredictiveBackBackgroundDrag
+import com.kaori.shared.ui.components.computePredictiveBackForegroundCommit
+import com.kaori.shared.ui.components.computePredictiveBackForegroundDrag
+import com.kaori.shared.ui.components.fadeForwardsContentTransform
 import com.kaori.shared.ui.components.mainBottomBarBottomInset
 import com.kaori.shared.ui.components.shouldShowArtistPicker
 import com.kaori.shared.ui.components.trackArtistCandidates
@@ -121,23 +133,15 @@ import com.kaori.shared.ui.screens.SettingsScreen
 import com.kaori.shared.ui.screens.SettingsSubpageScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private val WideBreakpoint = 840.dp
 private val SecondaryEdgeSwipeWidth = 24.dp
-private val SecondaryRoundedEdge = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
 private val CompactBottomBarClearance = 72.dp
-private const val SecondaryParallaxFraction = 0.24f
-private const val SecondaryPopThreshold = 0.70f
 private const val SecondaryFlingVelocityPx = 1200f
-private val SecondaryEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-private val SecondaryExitEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-private val SecondaryEnterFloatSpec = tween<Float>(durationMillis = 380, easing = SecondaryEnterEasing)
-private val SecondaryExitFloatSpec = tween<Float>(durationMillis = 260, easing = SecondaryExitEasing)
-private val SecondaryEnterOffsetSpec = tween<IntOffset>(durationMillis = 380, easing = SecondaryEnterEasing)
-private val SecondaryExitOffsetSpec = tween<IntOffset>(durationMillis = 260, easing = SecondaryExitEasing)
+private val PredictiveBackCardShadow = 18.dp
 
 val LocalKaoriContentBottomPadding = compositionLocalOf { 0.dp }
 val LocalSharedTransitionActive = compositionLocalOf { false }
@@ -177,8 +181,7 @@ fun KaoriShell(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val primaryBackdrop = rememberLayerBackdrop()
-    val playerBackdrop = rememberLayerBackdrop()
+    val contentBackdrop = rememberLayerBackdrop()
     val motionScheme = MaterialTheme.motionScheme
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.usesDarkSurfaces()
@@ -192,7 +195,21 @@ fun KaoriShell(
     val activeSecondary = resolveSecondaryPage(state)
     var displayedSecondary by remember { mutableStateOf<SecondaryPage?>(activeSecondary) }
     val slideProgress = remember { Animatable(if (activeSecondary != null) 1f else 0f) }
+    val secondaryCommitProgress = remember { Animatable(0f) }
+    var secondaryTransitionMode by remember { mutableStateOf(SecondaryTransitionMode.FadeForwards) }
+    var secondarySwipeEdge by remember { mutableIntStateOf(KaoriSwipeEdgeLeft) }
+    var secondaryTouchDeltaY by remember { mutableFloatStateOf(0f) }
+    var secondaryCommitStartDrag by remember { mutableFloatStateOf(0f) }
+    var secondaryCommitStartDeltaY by remember { mutableFloatStateOf(0f) }
+    var secondaryCommitSwipeEdge by remember { mutableIntStateOf(KaoriSwipeEdgeLeft) }
+
     val nowPlayingBackProgress = remember { Animatable(0f) }
+    val nowPlayingCommitProgress = remember { Animatable(0f) }
+    var nowPlayingCommitting by remember { mutableStateOf(false) }
+    var nowPlayingSwipeEdge by remember { mutableIntStateOf(KaoriSwipeEdgeLeft) }
+    var nowPlayingTouchDeltaY by remember { mutableFloatStateOf(0f) }
+    var nowPlayingCommitStartDrag by remember { mutableFloatStateOf(0f) }
+    var nowPlayingCommitStartDeltaY by remember { mutableFloatStateOf(0f) }
     val currentActiveSecondary by rememberUpdatedState(activeSecondary)
 
     var cachedAlbumDetail by remember { mutableStateOf<Album?>(null) }
@@ -223,11 +240,24 @@ fun KaoriShell(
     LaunchedEffect(activeSecondary) {
         if (activeSecondary != null) {
             displayedSecondary = activeSecondary
-            slideProgress.animateTo(1f, animationSpec = SecondaryEnterFloatSpec)
+            secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
+            secondaryTouchDeltaY = 0f
+            secondaryCommitProgress.snapTo(0f)
+            slideProgress.animateTo(1f, animationSpec = M3EmphasizedEnterFloatSpec)
         } else if (displayedSecondary != null) {
-            slideProgress.animateTo(0f, animationSpec = SecondaryExitFloatSpec)
+            if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
+                secondaryCommitProgress.snapTo(0f)
+                secondaryCommitProgress.animateTo(1f, animationSpec = M3EmphasizedFloatSpec)
+            } else {
+                secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
+                slideProgress.animateTo(0f, animationSpec = M3EmphasizedExitFloatSpec)
+            }
             if (currentActiveSecondary == null) {
                 displayedSecondary = null
+                secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
+                secondaryTouchDeltaY = 0f
+                slideProgress.snapTo(0f)
+                secondaryCommitProgress.snapTo(0f)
                 cachedAlbumDetail = null
                 cachedAlbumDetailId = null
                 cachedArtistDetail = null
@@ -244,7 +274,12 @@ fun KaoriShell(
     val nowPlayingVisible = state.nowPlayingOpen && currentTrack != null
 
     LaunchedEffect(nowPlayingVisible) {
-        nowPlayingBackProgress.snapTo(0f)
+        if (nowPlayingVisible) {
+            nowPlayingCommitting = false
+            nowPlayingBackProgress.snapTo(0f)
+            nowPlayingCommitProgress.snapTo(0f)
+            nowPlayingTouchDeltaY = 0f
+        }
     }
 
     val hasModalOverlay = state.addToPlaylistTrack != null ||
@@ -257,37 +292,68 @@ fun KaoriShell(
     // LIFO order: secondary page (lowest) -> now playing -> modals/sheets/lyrics (highest)
     KaoriPredictiveBackHandler(
         enabled = activeSecondary != null,
-        onProgress = { progress ->
-            scope.launch {
-                slideProgress.snapTo((1f - progress).coerceIn(0f, 1f))
-            }
-        },
+        onProgress = {},
         onCancel = {
             scope.launch {
-                slideProgress.animateTo(1f, animationSpec = SecondaryEnterFloatSpec)
+                slideProgress.animateTo(1f, animationSpec = M3EmphasizedEnterFloatSpec)
+                secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
+                secondaryTouchDeltaY = 0f
             }
         },
         onBack = {
-            val target = activeSecondary
-            if (target != null) {
-                popSecondaryPage(target, controller)
+            val target = activeSecondary ?: return@KaoriPredictiveBackHandler
+            val drag = (1f - slideProgress.value).coerceIn(0f, 1f)
+            if (drag > 0.001f) {
+                secondaryCommitStartDrag = drag
+                secondaryCommitStartDeltaY = secondaryTouchDeltaY
+                secondaryCommitSwipeEdge = secondarySwipeEdge
+                secondaryTransitionMode = SecondaryTransitionMode.PredictiveBackCommit
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    secondaryCommitProgress.snapTo(0f)
+                }
+            }
+            popSecondaryPage(target, controller)
+        },
+        onProgressWithEdge = { progress, swipeEdge, touchDeltaY ->
+            secondaryTransitionMode = SecondaryTransitionMode.PredictiveBackDrag
+            secondarySwipeEdge = swipeEdge
+            secondaryTouchDeltaY = touchDeltaY
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                slideProgress.snapTo((1f - progress).coerceIn(0f, 1f))
             }
         },
     )
     KaoriPredictiveBackHandler(
         enabled = nowPlayingVisible && !hasModalOverlay,
-        onProgress = { progress ->
-            scope.launch {
-                nowPlayingBackProgress.snapTo(progress.coerceIn(0f, 1f))
-            }
-        },
+        onProgress = {},
         onCancel = {
             scope.launch {
-                nowPlayingBackProgress.animateTo(0f, animationSpec = SecondaryEnterFloatSpec)
+                nowPlayingBackProgress.animateTo(0f, animationSpec = M3EmphasizedEnterFloatSpec)
+                nowPlayingTouchDeltaY = 0f
             }
         },
         onBack = {
+            val drag = nowPlayingBackProgress.value.coerceIn(0f, 1f)
+            if (drag > 0.001f) {
+                nowPlayingCommitStartDrag = drag
+                nowPlayingCommitStartDeltaY = nowPlayingTouchDeltaY
+                nowPlayingCommitting = true
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    nowPlayingCommitProgress.snapTo(0f)
+                }
+                scope.launch {
+                    nowPlayingCommitProgress.animateTo(1f, animationSpec = M3EmphasizedFloatSpec)
+                }
+            }
             controller.closeNowPlaying()
+        },
+        onProgressWithEdge = { progress, swipeEdge, touchDeltaY ->
+            nowPlayingCommitting = false
+            nowPlayingSwipeEdge = swipeEdge
+            nowPlayingTouchDeltaY = touchDeltaY
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                nowPlayingBackProgress.snapTo(progress.coerceIn(0f, 1f))
+            }
         },
     )
     KaoriBackHandler(enabled = hasModalOverlay) {
@@ -315,14 +381,9 @@ fun KaoriShell(
         lastAddToPlaylistTrack = state.addToPlaylistTrack
     }
 
-    val nowPlayingScrimTarget = if (nowPlayingVisible) {
-        (if (isDark) 0.36f else 0.22f) * (1f - nowPlayingBackProgress.value.coerceIn(0f, 1f))
-    } else {
-        0f
-    }
-    val nowPlayingScrimAlpha by animateFloatAsState(
-        targetValue = nowPlayingScrimTarget,
-        animationSpec = motionScheme.defaultEffectsSpec(),
+    val nowPlayingScrimBase by animateFloatAsState(
+        targetValue = if (nowPlayingVisible) (if (isDark) 0.36f else 0.22f) else 0f,
+        animationSpec = M3EmphasizedFloatSpec,
         label = "NowPlayingDimScrim",
     )
     val playerTransition = updateTransition(
@@ -434,51 +495,84 @@ fun KaoriShell(
         val containerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val edgeWidthPx = with(density) { SecondaryEdgeSwipeWidth.toPx() }
         val bottomBarClearancePx = with(density) { CompactBottomBarClearance.toPx() }
+        val predictiveMarginPx = with(density) { PredictiveBackMargin.toPx() }
+        val predictiveCornerPx = with(density) { PredictiveBackCornerRadius.toPx() }
+        val predictiveCardShadowPx = with(density) { PredictiveBackCardShadow.toPx() }
 
         val secondaryProgress = if (!wide) slideProgress.value.coerceIn(0f, 1f) else 0f
         val activeCompactSecondary = displayedSecondary
-        val settingsProgress = if (!wide && activeCompactSecondary?.isSettingsSubpage == true) {
+        val effectiveSecondaryVisibility = if (wide || activeCompactSecondary == null) {
+            0f
+        } else if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
+            lerp(1f - secondaryCommitStartDrag, 0f, secondaryCommitProgress.value.coerceIn(0f, 1f))
+        } else {
             secondaryProgress
+        }
+        val settingsProgress = if (!wide && activeCompactSecondary?.isSettingsSubpage == true) {
+            effectiveSecondaryVisibility
         } else {
             0f
         }
         val mediaDetailProgress = if (!wide && activeCompactSecondary != null && !activeCompactSecondary.isSettingsSubpage) {
-            secondaryProgress
+            effectiveSecondaryVisibility
         } else {
             0f
         }
+        val backdropOnSecondary = !wide &&
+            activeCompactSecondary != null &&
+            secondaryTransitionMode == SecondaryTransitionMode.FadeForwards &&
+            secondaryProgress >= 0.999f
 
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             val sharedTransitionScope = this
             CompositionLocalProvider(LocalSharedTransitionActive provides isPlayerTransitionRunning) {
-            // Background shell (primary tabs + bottom bar/rail + independent secondary pages)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(playerBackdrop),
-            ) {
+            // Background shell (single flattened LayerBackdrop shared by bottom bar, player bar & queue panel)
+            Box(modifier = Modifier.fillMaxSize()) {
                 if (wide) {
                     WideScaffold(
                         state = state,
                         controller = controller,
                         searchFocusRequest = searchFocusRequest,
                         activeSecondary = activeSecondary,
-                        backdrop = primaryBackdrop,
+                        backdrop = contentBackdrop,
                         secondaryStateProvider = ::snapshotStateFor,
                     )
                 } else {
-                    // Layer 1A: Primary tab shell + bottom navigation bar with parallax & dim scrim
+                    // Layer 1A: Primary tab shell + bottom navigation bar with FadeForwards / PredictiveBack reveal
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = -containerWidthPx * SecondaryParallaxFraction * secondaryProgress
+                                val bg = when {
+                                    activeCompactSecondary == null -> null
+                                    secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackDrag ->
+                                        computePredictiveBackBackgroundDrag(1f - secondaryProgress)
+                                    secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit ->
+                                        computePredictiveBackBackgroundCommit(
+                                            commitProgress = secondaryCommitProgress.value,
+                                            startDragProgress = secondaryCommitStartDrag,
+                                        )
+                                    else -> computeFadeForwardsBackground(
+                                        progress = secondaryProgress,
+                                        widthPx = size.width,
+                                        isDark = isDark,
+                                    )
+                                }
+                                translationX = bg?.translationX ?: 0f
+                                scaleX = bg?.scale ?: 1f
+                                scaleY = bg?.scale ?: 1f
                             },
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .layerBackdrop(primaryBackdrop),
+                                .then(
+                                    if (!backdropOnSecondary) {
+                                        Modifier.layerBackdrop(contentBackdrop)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
                             NarrowScaffold(
                                 state = state,
@@ -487,41 +581,56 @@ fun KaoriShell(
                             )
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .windowInsetsPadding(
-                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                        if (!backdropOnSecondary) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(
+                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                                    )
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 8.dp),
+                            ) {
+                                LiquidBottomBar(
+                                    selectedTab = state.selectedTab,
+                                    onTabSelected = controller::selectTab,
+                                    backdrop = contentBackdrop,
+                                    glassEnabled = glassBottomBar,
+                                    widthFraction = state.appearance.effectiveGlassBottomBarWidthFraction,
                                 )
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
-                        ) {
-                            LiquidBottomBar(
-                                selectedTab = state.selectedTab,
-                                onTabSelected = controller::selectTab,
-                                backdrop = primaryBackdrop,
-                                glassEnabled = glassBottomBar,
-                                widthFraction = state.appearance.effectiveGlassBottomBarWidthFraction,
-                            )
+                            }
                         }
 
-                        if (secondaryProgress > 0.001f) {
+                        if (activeCompactSecondary != null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = secondaryProgress }
-                                    .background(Color.Black.copy(alpha = if (isDark) 0.22f else 0.12f)),
+                                    .graphicsLayer {
+                                        alpha = when (secondaryTransitionMode) {
+                                            SecondaryTransitionMode.PredictiveBackDrag ->
+                                                computePredictiveBackBackgroundDrag(1f - secondaryProgress).scrimAlpha
+                                            SecondaryTransitionMode.PredictiveBackCommit ->
+                                                computePredictiveBackBackgroundCommit(
+                                                    commitProgress = secondaryCommitProgress.value,
+                                                    startDragProgress = secondaryCommitStartDrag,
+                                                ).scrimAlpha
+                                            SecondaryTransitionMode.FadeForwards ->
+                                                computeFadeForwardsBackground(
+                                                    progress = secondaryProgress,
+                                                    widthPx = size.width,
+                                                    isDark = isDark,
+                                                ).scrimAlpha
+                                        }
+                                    }
+                                    .background(Color.Black),
                             )
                         }
                     }
 
-                    // Layer 1B: Independent full-screen secondary page sliding over primary shell & bottom bar
+                    // Layer 1B: Independent full-screen secondary page (FadeForwards + native Predictive Back)
                     val secondaryToRender = activeCompactSecondary
                     if (secondaryToRender != null) {
-                        val isTransitioning = secondaryProgress < 0.999f
-                        val surfaceShape = if (isTransitioning) SecondaryRoundedEdge else RectangleShape
-                        val surfaceElevation = if (isTransitioning) 18.dp else 0.dp
                         val secondaryBottomPadding = if (secondaryToRender.isSettingsSubpage || currentTrack == null) {
                             0.dp
                         } else {
@@ -532,15 +641,57 @@ fun KaoriShell(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    translationX = containerWidthPx * (1f - secondaryProgress)
-                                    alpha = 0.96f + 0.04f * secondaryProgress
+                                    val fg = when (secondaryTransitionMode) {
+                                        SecondaryTransitionMode.PredictiveBackDrag ->
+                                            computePredictiveBackForegroundDrag(
+                                                dragProgress = 1f - secondaryProgress,
+                                                swipeEdge = secondarySwipeEdge,
+                                                touchDeltaY = secondaryTouchDeltaY,
+                                                widthPx = size.width,
+                                                heightPx = size.height,
+                                                marginPx = predictiveMarginPx,
+                                                maxCornerRadiusPx = predictiveCornerPx,
+                                            )
+                                        SecondaryTransitionMode.PredictiveBackCommit ->
+                                            computePredictiveBackForegroundCommit(
+                                                commitProgress = secondaryCommitProgress.value,
+                                                startDragProgress = secondaryCommitStartDrag,
+                                                swipeEdge = secondaryCommitSwipeEdge,
+                                                startTouchDeltaY = secondaryCommitStartDeltaY,
+                                                widthPx = size.width,
+                                                heightPx = size.height,
+                                                marginPx = predictiveMarginPx,
+                                                maxCornerRadiusPx = predictiveCornerPx,
+                                            )
+                                        SecondaryTransitionMode.FadeForwards ->
+                                            computeFadeForwardsForeground(
+                                                progress = secondaryProgress,
+                                                widthPx = size.width,
+                                            )
+                                    }
+                                    translationX = fg.translationX
+                                    translationY = fg.translationY
+                                    scaleX = fg.scale
+                                    scaleY = fg.scale
+                                    alpha = fg.alpha
+                                    if (fg.cornerRadiusPx > 0.5f) {
+                                        shape = RoundedCornerShape(CornerSize(fg.cornerRadiusPx))
+                                        clip = true
+                                        shadowElevation = predictiveCardShadowPx *
+                                            (fg.cornerRadiusPx / predictiveCornerPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    } else {
+                                        shape = RectangleShape
+                                        clip = false
+                                        shadowElevation = 0f
+                                    }
                                 }
-                                .shadow(
-                                    elevation = surfaceElevation,
-                                    shape = surfaceShape,
-                                    clip = false,
+                                .then(
+                                    if (backdropOnSecondary) {
+                                        Modifier.layerBackdrop(contentBackdrop)
+                                    } else {
+                                        Modifier
+                                    },
                                 )
-                                .clip(surfaceShape)
                                 .background(AppSurfaces.pageContainerColor)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -564,15 +715,22 @@ fun KaoriShell(
                                             if (!change.pressed) {
                                                 if (dragging) {
                                                     val vx = velocityTracker.calculateVelocity().x
-                                                    val shouldPop = slideProgress.value < SecondaryPopThreshold || vx > SecondaryFlingVelocityPx
+                                                    val drag = (1f - slideProgress.value).coerceIn(0f, 1f)
+                                                    val shouldPop = drag > PredictiveBackPopThreshold || vx > SecondaryFlingVelocityPx
                                                     if (shouldPop) {
-                                                        scope.launch {
-                                                            slideProgress.animateTo(0f, animationSpec = SecondaryExitFloatSpec)
-                                                            popSecondaryPage(secondaryToRender, controller)
+                                                        secondaryCommitStartDrag = drag
+                                                        secondaryCommitStartDeltaY = totalDy
+                                                        secondaryCommitSwipeEdge = KaoriSwipeEdgeLeft
+                                                        secondaryTransitionMode = SecondaryTransitionMode.PredictiveBackCommit
+                                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                            secondaryCommitProgress.snapTo(0f)
                                                         }
+                                                        popSecondaryPage(secondaryToRender, controller)
                                                     } else {
                                                         scope.launch {
-                                                            slideProgress.animateTo(1f, animationSpec = SecondaryEnterFloatSpec)
+                                                            slideProgress.animateTo(1f, animationSpec = M3EmphasizedEnterFloatSpec)
+                                                            secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
+                                                            secondaryTouchDeltaY = 0f
                                                         }
                                                     }
                                                 }
@@ -589,13 +747,21 @@ fun KaoriShell(
                                                 if (totalDx > touchSlop && totalDx > abs(totalDy)) {
                                                     dragging = true
                                                     change.consume()
+                                                    secondaryTransitionMode = SecondaryTransitionMode.PredictiveBackDrag
+                                                    secondarySwipeEdge = KaoriSwipeEdgeLeft
+                                                    secondaryTouchDeltaY = totalDy
                                                     val next = (1f - totalDx / containerWidthPx).coerceIn(0f, 1f)
-                                                    scope.launch { slideProgress.snapTo(next) }
+                                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                        slideProgress.snapTo(next)
+                                                    }
                                                 }
                                             } else {
                                                 change.consume()
+                                                secondaryTouchDeltaY = totalDy
                                                 val next = (1f - totalDx / containerWidthPx).coerceIn(0f, 1f)
-                                                scope.launch { slideProgress.snapTo(next) }
+                                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    slideProgress.snapTo(next)
+                                                }
                                             }
                                         }
                                     }
@@ -604,13 +770,7 @@ fun KaoriShell(
                             CompositionLocalProvider(LocalKaoriContentBottomPadding provides secondaryBottomPadding) {
                                 AnimatedContent(
                                     targetState = secondaryToRender,
-                                    transitionSpec = {
-                                        (fadeIn(motionScheme.defaultEffectsSpec()) + slideInHorizontally(
-                                            animationSpec = motionScheme.defaultSpatialSpec(),
-                                        ) { it / 10 }) togetherWith (fadeOut(motionScheme.fastEffectsSpec()) + slideOutHorizontally(
-                                            animationSpec = motionScheme.fastSpatialSpec(),
-                                        ) { -it / 14 })
-                                    },
+                                    transitionSpec = { fadeForwardsContentTransform() },
                                     label = "CompactSecondaryContent",
                                 ) { page ->
                                     SecondaryPageContent(
@@ -625,20 +785,29 @@ fun KaoriShell(
                 }
             }
 
-            // Lightweight translucent dim scrim behind NowPlayingScreen (no full-screen GPU scale/alpha blit)
-            if (nowPlayingScrimAlpha > 0.001f) {
+            // Lightweight translucent dim scrim behind NowPlayingScreen (progress read purely in draw layer)
+            if (nowPlayingVisible || isPlayerTransitionRunning || nowPlayingScrimBase > 0.001f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = nowPlayingScrimAlpha)),
+                        .graphicsLayer {
+                            val factor = if (nowPlayingCommitting) {
+                                (1f - nowPlayingCommitProgress.value.coerceIn(0f, 1f)) *
+                                    (1f - nowPlayingCommitStartDrag)
+                            } else {
+                                1f - nowPlayingBackProgress.value.coerceIn(0f, 1f)
+                            }
+                            alpha = nowPlayingScrimBase * factor.coerceIn(0f, 1f)
+                        }
+                        .background(Color.Black),
                 )
             }
 
             // Layer 2: Floating PlayerBar <-> Full-screen NowPlayingScreen with Shared Elements
             playerTransition.AnimatedContent(
                 transitionSpec = {
-                    fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
-                        fadeOut(motionScheme.fastEffectsSpec()) using
+                    fadeIn(M3EmphasizedEnterFloatSpec) togetherWith
+                        fadeOut(M3EmphasizedFloatSpec) using
                         SizeTransform(clip = false)
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -648,7 +817,57 @@ fun KaoriShell(
                     NowPlayingScreen(
                         state = state,
                         controller = controller,
-                        backProgress = nowPlayingBackProgress.value,
+                        modifier = Modifier.graphicsLayer {
+                            val fg = when {
+                                nowPlayingCommitting -> computePredictiveBackForegroundCommit(
+                                    commitProgress = nowPlayingCommitProgress.value,
+                                    startDragProgress = nowPlayingCommitStartDrag,
+                                    swipeEdge = nowPlayingSwipeEdge,
+                                    startTouchDeltaY = nowPlayingCommitStartDeltaY,
+                                    widthPx = size.width,
+                                    heightPx = size.height,
+                                    marginPx = predictiveMarginPx,
+                                    maxCornerRadiusPx = predictiveCornerPx,
+                                )
+                                nowPlayingBackProgress.value > 0.001f -> computePredictiveBackForegroundDrag(
+                                    dragProgress = nowPlayingBackProgress.value,
+                                    swipeEdge = nowPlayingSwipeEdge,
+                                    touchDeltaY = nowPlayingTouchDeltaY,
+                                    widthPx = size.width,
+                                    heightPx = size.height,
+                                    marginPx = predictiveMarginPx,
+                                    maxCornerRadiusPx = predictiveCornerPx,
+                                )
+                                else -> null
+                            }
+                            if (fg != null) {
+                                translationX = fg.translationX
+                                translationY = fg.translationY
+                                scaleX = fg.scale
+                                scaleY = fg.scale
+                                alpha = fg.alpha
+                                if (fg.cornerRadiusPx > 0.5f) {
+                                    shape = RoundedCornerShape(CornerSize(fg.cornerRadiusPx))
+                                    clip = true
+                                    shadowElevation = predictiveCardShadowPx *
+                                        (fg.cornerRadiusPx / predictiveCornerPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                } else {
+                                    shape = RectangleShape
+                                    clip = false
+                                    shadowElevation = 0f
+                                }
+                            } else {
+                                translationX = 0f
+                                translationY = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                                alpha = 1f
+                                shape = RectangleShape
+                                clip = false
+                                shadowElevation = 0f
+                            }
+                        },
+                        backProgress = 0f,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
                     )
@@ -684,7 +903,7 @@ fun KaoriShell(
                                             tracks = state.queue,
                                             currentTrack = currentTrack,
                                             isPlaying = state.isPlaying,
-                                            backdrop = playerBackdrop,
+                                            backdrop = contentBackdrop,
                                             glassEnabled = glassPanels,
                                             onClose = controller::closeQueue,
                                             onSelectTrack = { index -> controller.playTrack(index) },
@@ -696,7 +915,7 @@ fun KaoriShell(
                                     PlayerBar(
                                         track = currentTrack,
                                         isPlaying = state.isPlaying,
-                                        backdrop = playerBackdrop,
+                                        backdrop = contentBackdrop,
                                         glassEnabled = glassPanels,
                                         expanded = true,
                                         queueOpen = miniQueueVisible,
@@ -720,9 +939,6 @@ fun KaoriShell(
                             }
                         }
                     } else if (settingsProgress < 0.99f) {
-                        val playerOffsetY = (-bottomBarClearancePx * (1f - mediaDetailProgress)).roundToInt()
-                        val playerOffsetX = (-containerWidthPx * SecondaryParallaxFraction * settingsProgress).roundToInt()
-                        val playerAlpha = (1f - settingsProgress * 1.35f).coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.BottomCenter,
@@ -735,8 +951,41 @@ fun KaoriShell(
                                     )
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 8.dp)
-                                    .offset { IntOffset(x = playerOffsetX, y = playerOffsetY) }
-                                    .graphicsLayer { alpha = playerAlpha },
+                                    .graphicsLayer {
+                                        val isSettings = activeCompactSecondary?.isSettingsSubpage == true
+                                        val isPredictive = secondaryTransitionMode != SecondaryTransitionMode.FadeForwards
+                                        translationY = -bottomBarClearancePx * (1f - mediaDetailProgress)
+                                        if (isSettings) {
+                                            if (isPredictive) {
+                                                val bg = if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
+                                                    computePredictiveBackBackgroundCommit(
+                                                        commitProgress = secondaryCommitProgress.value,
+                                                        startDragProgress = secondaryCommitStartDrag,
+                                                    )
+                                                } else {
+                                                    computePredictiveBackBackgroundDrag(1f - secondaryProgress)
+                                                }
+                                                translationX = 0f
+                                                scaleX = bg.scale
+                                                scaleY = bg.scale
+                                                alpha = (1f - settingsProgress).coerceIn(0f, 1f)
+                                            } else {
+                                                translationX = computeFadeForwardsBackground(
+                                                    progress = settingsProgress,
+                                                    widthPx = containerWidthPx,
+                                                    isDark = isDark,
+                                                ).translationX
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = (1f - settingsProgress * 1.35f).coerceIn(0f, 1f)
+                                            }
+                                        } else {
+                                            translationX = 0f
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                            alpha = 1f
+                                        }
+                                    },
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 AnimatedVisibility(
@@ -750,7 +999,7 @@ fun KaoriShell(
                                         tracks = state.queue,
                                         currentTrack = currentTrack,
                                         isPlaying = state.isPlaying,
-                                        backdrop = playerBackdrop,
+                                        backdrop = contentBackdrop,
                                         glassEnabled = glassPanels,
                                         onClose = controller::closeQueue,
                                         onSelectTrack = { index -> controller.playTrack(index) },
@@ -761,7 +1010,7 @@ fun KaoriShell(
                                 PlayerBar(
                                     track = currentTrack,
                                     isPlaying = state.isPlaying,
-                                    backdrop = playerBackdrop,
+                                    backdrop = contentBackdrop,
                                     glassEnabled = glassPanels,
                                     expanded = false,
                                     queueOpen = miniQueueVisible,
@@ -991,7 +1240,6 @@ private fun WideScaffold(
     backdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
     secondaryStateProvider: (SecondaryPage) -> KaoriUiState,
 ) {
-    val motionScheme = MaterialTheme.motionScheme
     val contentBottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
     Row(modifier = Modifier.fillMaxSize()) {
         NavigationRail(
@@ -1062,20 +1310,9 @@ private fun WideScaffold(
                 AnimatedContent(
                     targetState = activeSecondary,
                     transitionSpec = {
-                        if (targetState != null && initialState == null) {
-                            (slideInHorizontally(SecondaryEnterOffsetSpec) { it / 6 } +
-                                fadeIn(tween(320, easing = SecondaryEnterEasing))) togetherWith
-                                fadeOut(tween(180, easing = SecondaryExitEasing))
-                        } else if (targetState == null && initialState != null) {
-                            fadeIn(tween(220, easing = SecondaryEnterEasing)) togetherWith
-                                (slideOutHorizontally(SecondaryExitOffsetSpec) { it / 6 } +
-                                    fadeOut(tween(220, easing = SecondaryExitEasing)))
-                        } else {
-                            (slideInHorizontally(SecondaryEnterOffsetSpec) { it / 8 } +
-                                fadeIn(tween(280, easing = SecondaryEnterEasing))) togetherWith
-                                (slideOutHorizontally(SecondaryExitOffsetSpec) { -it / 10 } +
-                                    fadeOut(tween(200, easing = SecondaryExitEasing)))
-                        }
+                        fadeForwardsContentTransform(
+                            reverse = targetState == null && initialState != null,
+                        )
                     },
                     label = "WideSecondaryContent",
                 ) { page ->

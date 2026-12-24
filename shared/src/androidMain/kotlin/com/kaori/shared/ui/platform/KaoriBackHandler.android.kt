@@ -16,11 +16,20 @@ actual fun KaoriPredictiveBackHandler(
     onProgress: (Float) -> Unit,
     onCancel: () -> Unit,
     onBack: () -> Unit,
+    onProgressWithEdge: ((progress: Float, swipeEdge: Int, touchDeltaY: Float) -> Unit)?,
 ) {
     PredictiveBackHandler(enabled = enabled) { progress ->
+        var initialTouchY: Float? = null
         try {
             progress.collect { backEvent ->
-                onProgress(backEvent.progress.coerceIn(0f, 1f))
+                val clamped = backEvent.progress.coerceIn(0f, 1f)
+                val startY = initialTouchY ?: backEvent.touchY.also { initialTouchY = it }
+                val touchDeltaY = backEvent.touchY - startY
+                if (onProgressWithEdge != null) {
+                    onProgressWithEdge(clamped, backEvent.swipeEdge, touchDeltaY)
+                } else {
+                    onProgress(clamped)
+                }
             }
             onBack()
         } catch (_: CancellationException) {

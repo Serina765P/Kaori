@@ -11,4 +11,5 @@ expect fun KaoriPredictiveBackHandler(
     onProgress: (Float) -> Unit,
     onCancel: () -> Unit,
     onBack: () -> Unit,
+    onProgressWithEdge: ((progress: Float, swipeEdge: Int, touchDeltaY: Float) -> Unit)? = null,
 )

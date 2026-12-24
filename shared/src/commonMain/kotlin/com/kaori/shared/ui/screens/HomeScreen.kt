@@ -28,18 +28,26 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Playlist
+import com.kaori.shared.core.model.Track
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
@@ -56,6 +64,12 @@ import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.components.comfortableLineHeight
 import com.kaori.shared.ui.components.kaoriVerticalScrollbar
+
+private enum class HomeFilter(val label: String) {
+    All("全部"),
+    Albums("专辑"),
+    Playlists("歌单"),
+}
 
 private data class QuickAccessItem(
     val key: String,
@@ -77,11 +91,24 @@ fun HomeScreen(
     val pullState = rememberPullToRefreshState()
     val isRefreshing = state.homeLoading && !feed.isEmpty
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
-    val quickItems = remember(state.hasActiveServer, feed.recentlyAdded, state.libraryPlaylists) {
+    var activeFilter by remember { mutableStateOf(HomeFilter.All) }
+
+    val dedupedRecentTracks = remember(state.recentPlayedTracks) {
+        val seen = HashSet<String>()
+        state.recentPlayedTracks.filter { it.id.isNotBlank() && seen.add(it.id) }.take(20)
+    }
+
+    val quickItems = remember(
+        state.hasActiveServer,
+        activeFilter,
+        feed.recentlyAdded,
+        state.libraryPlaylists,
+    ) {
         if (!state.hasActiveServer) {
             emptyList()
         } else {
             buildQuickAccessItems(
+                filter = activeFilter,
                 albums = feed.recentlyAdded,
                 playlists = state.libraryPlaylists,
                 onAlbumClick = { controller.openAlbum(it.id) },
@@ -108,6 +135,24 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            if (state.hasActiveServer) {
+                item(key = "filterPills") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(HomeFilter.entries, key = { it.name }) { filter ->
+                            AccentChip(
+                                label = filter.label,
+                                selected = filter == activeFilter,
+                                onClick = { activeFilter = filter },
+                            )
+                        }
+                    }
+                }
+            }
+
             if (quickItems.isNotEmpty()) {
                 item(key = "quick-access") {
                     QuickAccessGrid(
@@ -127,7 +172,41 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+            } else if (activeFilter == HomeFilter.Playlists) {
+                if (state.libraryPlaylists.isEmpty()) {
+                    item(key = "playlistsEmpty") {
+                        MessageCard(
+                            title = "暂无歌单",
+                            body = "",
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                } else {
+                    item(key = "playlistsShelf") {
+                        PlaylistShelfSection(
+                            title = "我的歌单",
+                            playlists = state.libraryPlaylists,
+                            onPlaylistClick = { controller.openPlaylist(it.id) },
+                        )
+                    }
+                }
             } else {
+                if (dedupedRecentTracks.isNotEmpty()) {
+                    item(key = "recentPlayed") {
+                        RecentTracksShelfSection(
+                            title = "最近播放",
+                            tracks = dedupedRecentTracks,
+                            onTrackClick = { track ->
+                                controller.playTrack(
+                                    track,
+                                    dedupedRecentTracks,
+                                    source = PlaybackSource(PlaybackSourceType.Playlist, "recent", "最近播放"),
+                                )
+                            },
+                        )
+                    }
+                }
+
                 when {
                     state.homeError != null && feed.isEmpty -> {
                         item(key = "error") {
@@ -272,27 +351,33 @@ fun HomeScreen(
 }
 
 private fun buildQuickAccessItems(
+    filter: HomeFilter,
     albums: List<Album>,
     playlists: List<Playlist>,
     onAlbumClick: (Album) -> Unit,
     onPlaylistClick: (Playlist) -> Unit,
 ): List<QuickAccessItem> {
     val result = mutableListOf<QuickAccessItem>()
-    playlists.take(2).forEach { playlist ->
-        result += QuickAccessItem(
-            key = "pl-${playlist.id}",
-            title = playlist.name,
-            artworkUrl = playlist.artworkUrl,
-            onClick = { onPlaylistClick(playlist) },
-        )
+    if (filter == HomeFilter.All || filter == HomeFilter.Playlists) {
+        val plLimit = if (filter == HomeFilter.Playlists) 8 else 2
+        playlists.take(plLimit).forEach { playlist ->
+            result += QuickAccessItem(
+                key = "pl-${playlist.id}",
+                title = playlist.name,
+                artworkUrl = playlist.artworkUrl,
+                onClick = { onPlaylistClick(playlist) },
+            )
+        }
     }
-    albums.take(8 - result.size).forEach { album ->
-        result += QuickAccessItem(
-            key = "al-${album.id}",
-            title = album.name,
-            artworkUrl = album.artworkUrl,
-            onClick = { onAlbumClick(album) },
-        )
+    if (filter == HomeFilter.All || filter == HomeFilter.Albums) {
+        albums.take((8 - result.size).coerceAtLeast(0)).forEach { album ->
+            result += QuickAccessItem(
+                key = "al-${album.id}",
+                title = album.name,
+                artworkUrl = album.artworkUrl,
+                onClick = { onAlbumClick(album) },
+            )
+        }
     }
     return if (result.size >= 4 && result.size % 2 != 0) result.dropLast(1) else result.take(8)
 }
@@ -364,6 +449,117 @@ private fun QuickAccessTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+@Composable
+private fun RecentTracksShelfSection(
+    title: String,
+    tracks: List<Track>,
+    onTrackClick: (Track) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(
+            title = title,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(tracks, key = { it.id }) { track ->
+                Column(
+                    modifier = Modifier
+                        .width(136.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onTrackClick(track) }
+                        .padding(bottom = 4.dp),
+                ) {
+                    ArtworkCover(
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = "${track.title} 封面",
+                        size = 136.dp,
+                        cornerRadius = 10.dp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = track.title.ifBlank { "未命名曲目" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val artist = track.outerArtist
+                    if (artist.isNotBlank()) {
+                        Text(
+                            text = artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistShelfSection(
+    title: String,
+    playlists: List<Playlist>,
+    onPlaylistClick: (Playlist) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(
+            title = title,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(playlists, key = { it.id }) { playlist ->
+                Column(
+                    modifier = Modifier
+                        .width(156.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onPlaylistClick(playlist) }
+                        .padding(bottom = 4.dp),
+                ) {
+                    ArtworkCover(
+                        artworkUrl = playlist.artworkUrl,
+                        contentDescription = "${playlist.name} 封面",
+                        size = 156.dp,
+                        cornerRadius = 10.dp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = playlist.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${playlist.songCount} 首",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
         }
     }
 }

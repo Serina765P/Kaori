@@ -1,5 +1,6 @@
 package com.kaori.shared.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +37,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,12 +61,14 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.state.LibrarySection
+import com.kaori.shared.state.LibrarySort
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.Badge
+import com.kaori.shared.ui.components.BottomSheetOverlay
 import com.kaori.shared.ui.components.KaoriCard
 import com.kaori.shared.ui.components.LoadingCard
 import com.kaori.shared.ui.components.MainCollapsingTopBar
@@ -78,8 +85,10 @@ import com.kaori.shared.ui.icons.KaoriIcons
 fun LibraryScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
+    onOpenCached: () -> Unit = {},
 ) {
     val section = state.librarySection
+    val sortedAlbums = state.sortedLibraryAlbums
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
@@ -90,7 +99,7 @@ fun LibraryScreen(
     val artistsGridState = rememberLazyGridState()
     val genresGridState = rememberLazyGridState()
     val sectionHasCachedData = when (section) {
-        LibrarySection.Albums -> state.libraryAlbums.isNotEmpty()
+        LibrarySection.Albums -> sortedAlbums.isNotEmpty()
         LibrarySection.Artists -> state.libraryArtists.isNotEmpty()
         LibrarySection.Playlists -> state.libraryPlaylists.isNotEmpty()
         LibrarySection.Genres -> state.libraryGenres.isNotEmpty()
@@ -98,6 +107,16 @@ fun LibraryScreen(
     val isRefreshing = section in state.loadingLibrarySections && sectionHasCachedData
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var albumListView by remember { mutableStateOf(false) }
+    var showSortSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.activeServerId) {
+        if (state.hasActiveServer) {
+            controller.refreshCachedTracks()
+            if (state.starredTracks.isEmpty() && !state.starredLoading) {
+                controller.refreshStarred()
+            }
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gridColumns = if (maxWidth >= 640.dp) GridCells.Fixed(4) else GridCells.Fixed(2)
@@ -172,7 +191,17 @@ fun LibraryScreen(
                                 controller = controller,
                                 albumListView = albumListView,
                                 onToggleAlbumView = { albumListView = !albumListView },
+                                onOpenSort = { showSortSheet = true },
                                 onCreatePlaylist = { showCreatePlaylist = true },
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                        }
+                        item(key = "pinnedEntries") {
+                            LibraryPinnedEntries(
+                                starredCount = state.starredTracks.size,
+                                cachedCount = state.cachedTracks.size,
+                                onOpenStarred = controller::openStarred,
+                                onOpenCached = onOpenCached,
                                 modifier = Modifier.padding(bottom = 6.dp),
                             )
                         }
@@ -215,7 +244,7 @@ fun LibraryScreen(
                                 }
                             }
                         } else {
-                            val empty = state.libraryAlbums.isEmpty()
+                            val empty = sortedAlbums.isEmpty()
                             when {
                                 loading && empty -> {
                                     item(key = "loading") { LoadingCard("正在载入…") }
@@ -238,12 +267,12 @@ fun LibraryScreen(
                                         }
                                     } else {
                                         itemsIndexed(
-                                            items = state.libraryAlbums,
+                                            items = sortedAlbums,
                                             key = { index, album -> "${album.id}-$index" },
                                         ) { index, album ->
                                             AlbumRow(
                                                 album = album,
-                                                showDivider = index < state.libraryAlbums.lastIndex,
+                                                showDivider = index < sortedAlbums.lastIndex,
                                                 onClick = { controller.openAlbum(album.id) },
                                             )
                                         }
@@ -289,13 +318,27 @@ fun LibraryScreen(
                                 controller = controller,
                                 albumListView = albumListView,
                                 onToggleAlbumView = { albumListView = !albumListView },
+                                onOpenSort = { showSortSheet = true },
                                 onCreatePlaylist = { showCreatePlaylist = true },
                             )
+                        }
+                        if (section == LibrarySection.Albums) {
+                            item(
+                                key = "pinnedEntries",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                LibraryPinnedEntries(
+                                    starredCount = state.starredTracks.size,
+                                    cachedCount = state.cachedTracks.size,
+                                    onOpenStarred = controller::openStarred,
+                                    onOpenCached = onOpenCached,
+                                )
+                            }
                         }
                         val loading = section in state.loadingLibrarySections
                         val error = state.libraryError
                         val empty = when (section) {
-                            LibrarySection.Albums -> state.libraryAlbums.isEmpty()
+                            LibrarySection.Albums -> sortedAlbums.isEmpty()
                             LibrarySection.Artists -> state.libraryArtists.isEmpty()
                             LibrarySection.Genres -> state.libraryGenres.isEmpty()
                             LibrarySection.Playlists -> state.libraryPlaylists.isEmpty()
@@ -335,7 +378,7 @@ fun LibraryScreen(
                                     when (section) {
                                         LibrarySection.Albums -> {
                                             gridItems(
-                                                items = state.libraryAlbums,
+                                                items = sortedAlbums,
                                                 key = { it.id },
                                             ) { album ->
                                                 AlbumCard(
@@ -389,6 +432,17 @@ fun LibraryScreen(
         )
     }
 
+    if (showSortSheet) {
+        LibrarySortBottomSheet(
+            selectedSort = state.librarySort,
+            onSelect = { sort ->
+                controller.setLibrarySort(sort)
+                showSortSheet = false
+            },
+            onDismiss = { showSortSheet = false },
+        )
+    }
+
     if (showCreatePlaylist) {
         PlaylistNameDialog(
             title = "新建歌单",
@@ -409,6 +463,7 @@ private fun LibraryHeader(
     controller: KaoriAppController,
     albumListView: Boolean,
     onToggleAlbumView: () -> Unit,
+    onOpenSort: () -> Unit,
     onCreatePlaylist: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -416,7 +471,7 @@ private fun LibraryHeader(
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
@@ -430,40 +485,235 @@ private fun LibraryHeader(
                 )
             }
         }
-        SectionHeader(
-            title = section.label,
-            subtitle = libraryCountLabel(state, section),
-            trailing = {
-                if (section == LibrarySection.Albums) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleAlbumView),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (albumListView) KaoriIcons.GridView else KaoriIcons.FormatListBulleted,
-                            contentDescription = if (albumListView) "网格视图" else "列表视图",
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                if (section == LibrarySection.Playlists) {
-                    AccentChip(
-                        label = "新建",
-                        selected = false,
-                        onClick = onCreatePlaylist,
+        if (section == LibrarySection.Albums) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onOpenSort)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = ScreenIconSwapVert,
+                        contentDescription = null,
+                        tint = scheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = state.librarySort.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
                     )
                 }
-                AccentChip(
-                    label = "刷新",
-                    selected = false,
-                    onClick = { controller.refreshLibrarySection(section) },
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "共 ${state.libraryAlbums.size} 张",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 6.dp),
                 )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onToggleAlbumView),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (albumListView) KaoriIcons.GridView else KaoriIcons.FormatListBulleted,
+                        contentDescription = if (albumListView) "网格视图" else "列表视图",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        } else {
+            SectionHeader(
+                title = section.label,
+                subtitle = libraryCountLabel(state, section),
+                trailing = {
+                    if (section == LibrarySection.Playlists) {
+                        AccentChip(
+                            label = "新建",
+                            selected = false,
+                            onClick = onCreatePlaylist,
+                        )
+                    }
+                    AccentChip(
+                        label = "刷新",
+                        selected = false,
+                        onClick = { controller.refreshLibrarySection(section) },
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryPinnedEntries(
+    starredCount: Int,
+    cachedCount: Int,
+    onOpenStarred: () -> Unit,
+    onOpenCached: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        PinnedCollectionRow(
+            title = "已点赞的歌曲",
+            subtitle = "歌单 · $starredCount 首",
+            onClick = onOpenStarred,
+            tileContent = {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(scheme.primary, scheme.tertiary),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ScreenIconFavorite,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             },
         )
+        PinnedCollectionRow(
+            title = "已缓存",
+            subtitle = "离线 · $cachedCount 首",
+            onClick = onOpenCached,
+            tileContent = {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(scheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ScreenIconOfflinePin,
+                        contentDescription = null,
+                        tint = scheme.onSecondaryContainer,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PinnedCollectionRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    tileContent: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tileContent()
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.comfortableLineHeight(22.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 2.dp),
+            ) {
+                Icon(
+                    imageVector = ScreenIconPushPin,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibrarySortBottomSheet(
+    selectedSort: LibrarySort,
+    onSelect: (LibrarySort) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    BottomSheetOverlay(onDismiss = onDismiss) {
+        Text(
+            text = "排序方式",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.25f))
+        Spacer(Modifier.height(4.dp))
+        LibrarySort.entries.forEach { sort ->
+            val selected = sort == selectedSort
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.RadioButton) { onSelect(sort) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = sort.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) scheme.primary else scheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = KaoriIcons.Check,
+                        contentDescription = "已选中",
+                        tint = scheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
