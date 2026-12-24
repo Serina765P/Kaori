@@ -3,13 +3,13 @@
 跨平台 Navidrome 客户端（KMP + CMP，Android `minSdk 29` & Desktop JVM 17）。目标计划以 GPL-3.0 开源。
 
 ## 基准与架构决策
-- **视觉基准**：Material 3 Expressive 柔和配色系统（4 层语义表面、固定填充 `primaryFixedDim`、内建 `Google Sans Flex` 字重阶梯、液态玻璃悬浮导航与面板）。
-- **导航与转场基准**：Android Material 3 原生转场（Android Material 3 原生 `FadeForwards` + `PredictiveBackPageTransitionsBuilder` 预测性返回语义）。
-- **播放与页面交互基准**：现代流媒体（艺人页、三态搜索、歌单/曲库排序底栏、覆盖式队列/操作弹层、播放来源跳转）。
-- **歌词动效基准**：物理弹簧逐字歌词动效（逐行滞后弹簧、按距离高斯模糊、逐字渐变扫光、缓慢漂移封面底图——纯自研 Compose 实现）。
+- **视觉设计**：Material 3 Expressive 柔和配色系统（4 层语义表面、固定填充 `primaryFixedDim`、内建 `Google Sans Flex` 字重阶梯、液态玻璃悬浮导航与面板）。
+- **导航与转场**：Android Material 3 原生 `FadeForwards` 与预测性返回手势语义。
+- **播放与页面交互**：现代流媒体播放器布局范式（艺人页、三态搜索、歌单/曲库排序底栏、覆盖式队列/操作弹层、播放来源跳转）。
+- **歌词动效**：物理弹簧逐字歌词动效（逐行滞后弹簧、按距离高斯模糊、逐字渐变扫光、缓慢漂移封面底图——纯自研 Compose 实现）。
 - **本地数据库**：零插件风险 `expect/actual` SQLite（Android 内置 `SQLiteOpenHelper` + Desktop `org.xerial:sqlite-jdbc:3.55.0.0`），避开 KSP/Room 与 Kotlin `2.4.21` 风险。
 - **日语注音**：`com.atilika.kuromoji:kuromoji-ipadic:0.9.0`（约 `12.8 MB`，Apache-2.0 + NAIST 声明，后台懒加载单例，排除重复 `META-INF/*.md`）。
-- **歌词源支持**：Navidrome 服务端 + **网易云音乐**（`lrc`/`tlyric`/`romalrc`/`yrc` 逐字时间轴）+ **LRCLIB**（`200 OK`）+ **LyricsPlus**（可选镜像）。
+- **歌词源支持**：Navidrome 服务端 + **网易云音乐**（`lrc`/`tlyric`/`romalrc`/`yrc` 逐字时间轴）+ **LRCLIB** + **LyricsPlus**（可选镜像）。
 
 ---
 
@@ -43,7 +43,7 @@
 - **8A. 多源歌词与逐字模型**：
   - `LyricLine` 扩展 `words: List<LyricWord>`（逐字起止时间）、`translation`、`romaji`。
   - 新增 **网易云音乐** `NeteaseLyricsClient`（`lrc` + `tlyric` 中文译文 + `romalrc` 罗马音 + `yrc` 逐字时间轴）。
-  - 新增可选 **LyricsPlus**（`binimum.org`）镜像客户端。
+  - 新增可选 **LyricsPlus** 镜像客户端。
   - 歌词页内一键切换/重试歌词源（`服务器` / `网易云音乐` / `LRCLIB` / `LyricsPlus`），设置页可调整源优先级。
 - **8B. 日语假名注音（Furigana）**：
   - 接入 `com.atilika.kuromoji:kuromoji-ipadic:0.9.0`（排除重复 `META-INF/*.md`，R8 `-keep`，关于页补充 NAIST/ICOT 声明，后台懒加载单例）。

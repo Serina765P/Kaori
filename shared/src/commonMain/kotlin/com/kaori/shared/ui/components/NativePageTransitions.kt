@@ -18,7 +18,7 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** Material 3 native transition duration for Material 3 native FadeForwards transition. */
+/** Material 3 native FadeForwards transition duration. */
 const val NativePageTransitionDurationMillis: Int = 300
 
 /** Platform-agnostic swipe edge constants matching `BackEventCompat`. */

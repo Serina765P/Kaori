@@ -1313,32 +1313,90 @@ private fun AboutSettingsPage(
             }
             item(key = "attributions") {
                 SegmentedGroup(title = "开源致谢") {
-                    SegmentedRowContainer(
+                    AttributionRow(
+                        title = "AndroidLiquidGlass (Kyant0)",
+                        license = "Apache-2.0",
+                        description = "液态玻璃渲染核心（backdrop），以及底栏透镜气泡、阻尼拖拽动画与按压高光组件。",
                         isTop = true,
+                        isBottom = false,
+                    )
+                    AttributionRow(
+                        title = "BiliTools (happycola233)",
+                        license = "GPL-3.0",
+                        description = "柔和主题 4 层语义表面与固定填充规范、分段卡片样式、液态玻璃光学参数及上拽/手势工具、部分圆角图标路径与滚动条交互。",
+                        isTop = false,
+                        isBottom = false,
+                    )
+                    AttributionRow(
+                        title = "PiliNara (Starfallan)",
+                        license = "GPL-3.0-or-later",
+                        description = "Material 3 原生 FadeForwards 与预测性返回页面转场的时长与曲线参数参考。",
+                        isTop = false,
+                        isBottom = false,
+                    )
+                    AttributionRow(
+                        title = "open-ani/mediamp & Media3",
+                        license = "Apache-2.0 / 原生库按 GPL/LGPL",
+                        description = "桌面端 libmpv 封装（mediamp）与 Android 端 Jetpack Media3 音频播放及媒体会话支持。",
+                        isTop = false,
+                        isBottom = false,
+                    )
+                    AttributionRow(
+                        title = "Kuromoji / IPADIC",
+                        license = "Apache-2.0 / NAIST · ICOT",
+                        description = "日语形态素分析基于 Atilika Kuromoji (Apache License 2.0)。词典包含 IPADIC，版权归属 Nara Institute of Science and Technology (NAIST) 及 ICOT。按“原样”提供，不附带任何明示或默示担保（NO WARRANTY）。",
+                        isTop = false,
+                        isBottom = false,
+                    )
+                    AttributionRow(
+                        title = "其他核心依赖",
+                        license = "Apache-2.0 / OFL-1.1",
+                        description = "Compose Multiplatform、Ktor、Coil 3、sqlite-jdbc、material-color-utilities 与 Google Sans Flex 字体。完整清单见仓库 README。",
+                        isTop = false,
                         isBottom = true,
-                        onClick = null,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "Kuromoji / IPADIC",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                            )
-                            Text(
-                                text = "日语形态素分析基于 Atilika Kuromoji (Apache License 2.0)。词典包含 IPADIC，版权归属 Nara Institute of Science and Technology (NAIST) 及 ICOT。按“原样”提供，不附带任何明示或默示担保（NO WARRANTY）。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AttributionRow(
+    title: String,
+    license: String,
+    description: String,
+    isTop: Boolean,
+    isBottom: Boolean,
+) {
+    val scheme = MaterialTheme.colorScheme
+    SegmentedRowContainer(
+        isTop = isTop,
+        isBottom = isBottom,
+        onClick = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = license,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.primary,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
         }
     }
 }

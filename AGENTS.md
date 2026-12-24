@@ -43,6 +43,7 @@
 - Follow strict unidirectional data flow (UDF) with immutable UI state and `StateFlow`.
 - Keep platform-specific code strictly inside `androidMain` and `desktopMain`.
 - After every milestone, run Gradle build/check tasks (`./gradlew :shared:compileCommonMainKotlinMetadata`, desktop run/compile check, and unit tests) and report any unresolved issues honestly.
+- **Public Repository Hygiene**: Never commit private server addresses, real library data, credentials, or internal agent/model workflow logs to tracked files or commit messages. If a gitignored `.local/` folder exists in the workspace, read `.local/README.md` for local-only guidance and never copy its private contents into tracked files.
 
 ## 5. 提交规范（约定式提交 / Conventional Commits）
 - 遵循 [约定式提交 1.0.0](https://www.conventionalcommits.org/zh-hans/v1.0.0/)。
