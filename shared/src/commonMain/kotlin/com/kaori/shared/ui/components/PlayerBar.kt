@@ -1,5 +1,12 @@
 package com.kaori.shared.ui.components
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,6 +51,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -57,6 +66,16 @@ import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kyant.backdrop.Backdrop
 
+@OptIn(ExperimentalSharedTransitionApi::class)
+val PlayerSharedBoundsTransform: BoundsTransform = BoundsTransform { _, _ ->
+    spring(
+        stiffness = Spring.StiffnessMediumLow,
+        dampingRatio = 0.86f,
+        visibilityThreshold = Rect.VisibilityThreshold,
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Suppress("DEPRECATION")
 @Composable
 fun PlayerBar(
@@ -81,6 +100,8 @@ fun PlayerBar(
     onToggleShuffle: () -> Unit = {},
     onOpenNowPlaying: () -> Unit = {},
     userVolume: Float = playback.volume,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape: Shape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
@@ -107,11 +128,80 @@ fun PlayerBar(
     var dragPositionMillis by remember(track.id) { mutableStateOf<Long?>(null) }
     val displayPositionMillis = dragPositionMillis ?: basePositionMillis
 
+    val containerSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "player_container_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                clipInOverlayDuringTransition = OverlayClip(shape),
+            )
+        }
+    } else {
+        Modifier
+    }
+    val artworkSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                sharedContentState = rememberSharedContentState(key = "player_artwork_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+            )
+        }
+    } else {
+        Modifier
+    }
+    val titleSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "player_title_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.CenterStart,
+                ),
+            )
+        }
+    } else {
+        Modifier
+    }
+    val artistSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "player_artist_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.CenterStart,
+                ),
+            )
+        }
+    } else {
+        Modifier
+    }
+    val playSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                sharedContentState = rememberSharedContentState(key = "player_play_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+            )
+        }
+    } else {
+        Modifier
+    }
+
     GlassSurface(
         backdrop = backdrop,
         glassEnabled = glassEnabled,
         shape = shape,
-        modifier = modifier.fillMaxWidth().height(barHeight),
+        modifier = modifier
+            .then(containerSharedModifier)
+            .fillMaxWidth()
+            .height(barHeight),
         fallbackColor = AppSurfaces.modalContainerColor,
         shadowElevation = 12.dp,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (expanded) 6.dp else 8.dp),
@@ -122,12 +212,6 @@ fun PlayerBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val outerArtist = track.outerArtist
-            val metaLine = when {
-                outerArtist.isBlank() && track.album.isBlank() -> ""
-                track.album.isBlank() -> outerArtist
-                outerArtist.isBlank() -> track.album
-                else -> "$outerArtist · ${track.album}"
-            }
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -137,6 +221,7 @@ fun PlayerBar(
             ) {
                 ArtworkTile(
                     track = track,
+                    modifier = artworkSharedModifier,
                     size = if (expanded) 52.dp else 44.dp,
                     cornerRadius = if (expanded) 14.dp else 24.dp,
                 )
@@ -149,15 +234,36 @@ fun PlayerBar(
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = titleSharedModifier,
                     )
-                    if (metaLine.isNotBlank()) {
-                        Text(
-                            text = metaLine,
-                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (outerArtist.isNotBlank() || track.album.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (outerArtist.isNotBlank()) {
+                                Text(
+                                    text = outerArtist,
+                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .then(artistSharedModifier),
+                                )
+                            }
+                            if (track.album.isNotBlank()) {
+                                Text(
+                                    text = if (outerArtist.isNotBlank()) " · ${track.album}" else track.album,
+                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                        }
                     }
                     if (!expanded) {
                         Spacer(Modifier.height(4.dp))
@@ -230,6 +336,7 @@ fun PlayerBar(
                     isPlaying = isPlaying,
                     loading = isLoading,
                     onClick = onPlayToggle,
+                    modifier = playSharedModifier,
                 )
                 PlayerIconButton(
                     icon = KaoriIcons.SkipNext,
@@ -264,6 +371,7 @@ fun PlayerBar(
                     isPlaying = isPlaying,
                     loading = isLoading,
                     onClick = onPlayToggle,
+                    modifier = playSharedModifier,
                 )
                 PlayerIconButton(
                     icon = KaoriIcons.QueueMusic,
@@ -282,10 +390,11 @@ private fun PlayPauseButton(
     isPlaying: Boolean,
     loading: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.size(42.dp),
+        modifier = modifier.size(42.dp),
         shape = CircleShape,
         color = AppAccents.fill,
         contentColor = AppAccents.onFill,

@@ -206,16 +206,20 @@ fun SettingsScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val section = state.settingsSection
-    if (section != null) {
-        when (section) {
-            SettingsSection.Server -> ServerSettingsPage(state, controller)
-            SettingsSection.Playback -> PlaybackSettingsPage(state, controller)
-            SettingsSection.Cache -> CacheSettingsPage(state, controller)
-            SettingsSection.Appearance -> AppearanceSettingsPage(state, controller)
-        }
-    } else {
-        SettingsHome(state, controller)
+    SettingsHome(state, controller)
+}
+
+@Composable
+fun SettingsSubpageScreen(
+    section: SettingsSection,
+    state: KaoriUiState,
+    controller: KaoriAppController,
+) {
+    when (section) {
+        SettingsSection.Server -> ServerSettingsPage(state, controller)
+        SettingsSection.Playback -> PlaybackSettingsPage(state, controller)
+        SettingsSection.Cache -> CacheSettingsPage(state, controller)
+        SettingsSection.Appearance -> AppearanceSettingsPage(state, controller)
     }
 }
 

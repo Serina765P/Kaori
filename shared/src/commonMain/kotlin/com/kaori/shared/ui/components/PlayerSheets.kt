@@ -1,5 +1,8 @@
 package com.kaori.shared.ui.components
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,16 +78,28 @@ internal fun shouldShowArtistPicker(track: Track): Boolean {
     return candidates.size > 1 || (candidates.isNotEmpty() && !track.albumId.isNullOrBlank())
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BottomSheetOverlay(
+internal fun BottomSheetOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    maxHeightFraction: Float = 0.78f,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motionScheme = MaterialTheme.motionScheme
     val borderColor = AppSurfaces.surfaceBorderColor
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val sheetEnterExit = if (animatedVisibilityScope != null) {
+        with(animatedVisibilityScope) {
+            Modifier.animateEnterExit(
+                enter = slideInVertically(motionScheme.defaultSpatialSpec()) { it },
+                exit = slideOutVertically(motionScheme.fastSpatialSpec()) { it },
+            )
+        }
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -96,7 +112,7 @@ private fun BottomSheetOverlay(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            modifier = Modifier
+            modifier = sheetEnterExit
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .heightIn(max = 720.dp)
@@ -147,6 +163,7 @@ fun QueueOverlaySheet(
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
     modifier: Modifier = Modifier,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sourceTitle = playbackSource?.title?.takeIf { it.isNotBlank() }
@@ -165,6 +182,7 @@ fun QueueOverlaySheet(
     BottomSheetOverlay(
         onDismiss = onDismiss,
         modifier = modifier,
+        animatedVisibilityScope = animatedVisibilityScope,
     ) {
         Row(
             modifier = Modifier
@@ -385,11 +403,13 @@ fun TrackActionsSheet(
     onGoToAlbum: (() -> Unit)?,
     onGoToArtist: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     BottomSheetOverlay(
         onDismiss = onDismiss,
         modifier = modifier,
+        animatedVisibilityScope = animatedVisibilityScope,
     ) {
         Row(
             modifier = Modifier
@@ -514,6 +534,7 @@ fun ArtistPickerSheet(
     onSelectArtist: (name: String, id: String?) -> Unit,
     onSelectAlbum: ((albumId: String) -> Unit)?,
     modifier: Modifier = Modifier,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val artists = remember(track) { trackArtistCandidates(track) }
@@ -522,6 +543,7 @@ fun ArtistPickerSheet(
     BottomSheetOverlay(
         onDismiss = onDismiss,
         modifier = modifier,
+        animatedVisibilityScope = animatedVisibilityScope,
     ) {
         Column(
             modifier = Modifier

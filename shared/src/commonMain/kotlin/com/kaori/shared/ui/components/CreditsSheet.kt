@@ -1,5 +1,6 @@
 package com.kaori.shared.ui.components
 
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -13,13 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,8 @@ fun CreditsSheet(
     track: Track,
     onDismiss: () -> Unit,
     onPersonClick: (String, String?) -> Unit,
+    modifier: Modifier = Modifier,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val groups = track.creditGroups()
@@ -141,21 +144,28 @@ fun CreditsSheet(
         }
     }
 
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
+    BottomSheetOverlay(
+        onDismiss = onDismiss,
+        modifier = modifier,
+        animatedVisibilityScope = animatedVisibilityScope,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "演职员",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.comfortableLineHeight(),
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
                 if (track.title.isNotBlank()) {
                     Text(
                         text = track.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Normal,
+                        style = MaterialTheme.typography.bodySmall.comfortableLineHeight(),
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -163,103 +173,112 @@ fun CreditsSheet(
                     )
                 }
             }
-        },
-        text = {
-            if (sections.isEmpty()) {
-                Text(
-                    text = "暂无演职员信息",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Close,
+                    contentDescription = "关闭",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
-            } else {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 540.dp)
-                            .verticalScroll(scrollState),
-                    ) {
-                        sections.forEachIndexed { sectionIndex, section ->
-                            if (sectionIndex > 0) {
-                                Spacer(Modifier.height(14.dp))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.25f))
+        if (sections.isEmpty()) {
+            Text(
+                text = "暂无演职员信息",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 500.dp)
+                        .verticalScroll(scrollState),
+                ) {
+                    sections.forEachIndexed { sectionIndex, section ->
+                        if (sectionIndex > 0) {
+                            Spacer(Modifier.height(14.dp))
+                        }
+                        Text(
+                            text = section.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                        section.entries.forEachIndexed { entryIndex, person ->
+                            if (entryIndex > 0) {
+                                HorizontalDivider(
+                                    color = scheme.outlineVariant.copy(alpha = 0.28f),
+                                )
                             }
-                            Text(
-                                text = section.title,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.primary,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                            )
-                            section.entries.forEachIndexed { entryIndex, person ->
-                                if (entryIndex > 0) {
-                                    HorizontalDivider(
-                                        color = scheme.outlineVariant.copy(alpha = 0.28f),
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onPersonClick(person.name, person.id) }
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = person.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onPersonClick(person.name, person.id) }
-                                        .padding(horizontal = 6.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    if (!person.roleLabel.isNullOrBlank()) {
                                         Text(
-                                            text = person.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = scheme.onSurface,
+                                            text = person.roleLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (!person.roleLabel.isNullOrBlank()) {
-                                            Text(
-                                                text = person.roleLabel,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = scheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
                                     }
-                                    Spacer(Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = KaoriIcons.ChevronRight,
-                                        contentDescription = null,
-                                        tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                        modifier = Modifier.size(18.dp),
-                                    )
                                 }
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = KaoriIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
-                    if (scrollState.canScrollForward) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(fadeColor.copy(alpha = 0f), fadeColor),
-                                    ),
+                }
+                if (scrollState.canScrollForward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(fadeColor.copy(alpha = 0f), fadeColor),
                                 ),
-                        )
-                    }
+                            ),
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = "关闭",
-                    color = scheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        },
-    )
+        }
+    }
 }
 
 internal fun creditRoleLabels(roles: Set<String>): List<String> = buildList {

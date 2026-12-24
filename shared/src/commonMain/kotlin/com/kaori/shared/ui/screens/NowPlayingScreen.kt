@@ -1,8 +1,16 @@
 package com.kaori.shared.ui.screens
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +81,7 @@ import com.kaori.shared.theme.deriveArtworkTint
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.theme.usesPureBlackSurfaces
 import com.kaori.shared.ui.components.ArtworkCover
+import com.kaori.shared.ui.components.PlayerSharedBoundsTransform
 import com.kaori.shared.ui.components.comfortableLineHeight
 import com.kaori.shared.ui.components.shouldShowArtistPicker
 import com.kaori.shared.ui.components.trackArtistCandidates
@@ -100,11 +110,14 @@ internal fun resolveActiveLyricIndex(lyrics: Lyrics, positionMillis: Long): Int 
     return active
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun NowPlayingScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
     modifier: Modifier = Modifier,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val track = state.currentTrack ?: return
     val scheme = MaterialTheme.colorScheme
@@ -161,8 +174,74 @@ fun NowPlayingScreen(
         }
     }
 
+    val containerSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "player_container_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            )
+        }
+    } else {
+        Modifier
+    }
+    val artworkSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                sharedContentState = rememberSharedContentState(key = "player_artwork_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+            )
+        }
+    } else {
+        Modifier
+    }
+    val titleSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "player_title_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.CenterStart,
+                ),
+            )
+        }
+    } else {
+        Modifier
+    }
+    val artistSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "player_artist_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.CenterStart,
+                ),
+            )
+        }
+    } else {
+        Modifier
+    }
+    val playSharedModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                sharedContentState = rememberSharedContentState(key = "player_play_${track.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = PlayerSharedBoundsTransform,
+            )
+        }
+    } else {
+        Modifier
+    }
+
     BoxWithConstraints(
         modifier = modifier
+            .then(containerSharedModifier)
             .fillMaxSize()
             .background(pageBase)
             .background(
@@ -204,6 +283,10 @@ fun NowPlayingScreen(
                     track = track,
                     controller = controller,
                     onArtistClick = onArtistClick,
+                    artworkSharedModifier = artworkSharedModifier,
+                    titleSharedModifier = titleSharedModifier,
+                    artistSharedModifier = artistSharedModifier,
+                    playSharedModifier = playSharedModifier,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             } else {
@@ -213,6 +296,10 @@ fun NowPlayingScreen(
                     lyricsCardColor = lyricsCardTint,
                     controller = controller,
                     onArtistClick = onArtistClick,
+                    artworkSharedModifier = artworkSharedModifier,
+                    titleSharedModifier = titleSharedModifier,
+                    artistSharedModifier = artistSharedModifier,
+                    playSharedModifier = playSharedModifier,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -312,6 +399,10 @@ private fun WideNowPlayingBody(
     track: Track,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
+    artworkSharedModifier: Modifier = Modifier,
+    titleSharedModifier: Modifier = Modifier,
+    artistSharedModifier: Modifier = Modifier,
+    playSharedModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -338,12 +429,15 @@ private fun WideNowPlayingBody(
                 CoverArtDisplay(
                     track = track,
                     modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+                    sharedModifier = artworkSharedModifier,
                 )
                 Spacer(Modifier.height(20.dp))
                 TrackMetadataHeader(
                     track = track,
                     onArtistClick = onArtistClick,
                     onStarToggle = controller::toggleCurrentTrackStar,
+                    titleSharedModifier = titleSharedModifier,
+                    artistSharedModifier = artistSharedModifier,
                 )
                 Spacer(Modifier.height(12.dp))
                 SeekProgressBlock(
@@ -363,6 +457,7 @@ private fun WideNowPlayingBody(
                     onPlayToggle = controller::togglePlayback,
                     onNext = controller::nextTrack,
                     onCycleRepeatMode = controller::cycleRepeatMode,
+                    playSharedModifier = playSharedModifier,
                 )
                 Spacer(Modifier.height(10.dp))
                 WideBottomActions(
@@ -431,6 +526,7 @@ private fun WideNowPlayingBody(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CompactNowPlayingBody(
     state: KaoriUiState,
@@ -438,12 +534,31 @@ private fun CompactNowPlayingBody(
     lyricsCardColor: Color,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
+    artworkSharedModifier: Modifier = Modifier,
+    titleSharedModifier: Modifier = Modifier,
+    artistSharedModifier: Modifier = Modifier,
+    playSharedModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Crossfade(
+    val motionScheme = MaterialTheme.motionScheme
+    AnimatedContent(
         targetState = state.nowPlayingLyricsOpen,
-        animationSpec = tween(220),
+        transitionSpec = {
+            if (targetState) {
+                (fadeIn(motionScheme.defaultEffectsSpec()) + slideInVertically(
+                    animationSpec = motionScheme.defaultSpatialSpec(),
+                ) { it / 16 }) togetherWith (fadeOut(motionScheme.fastEffectsSpec()) + slideOutVertically(
+                    animationSpec = motionScheme.fastSpatialSpec(),
+                ) { -it / 24 })
+            } else {
+                (fadeIn(motionScheme.defaultEffectsSpec()) + slideInVertically(
+                    animationSpec = motionScheme.defaultSpatialSpec(),
+                ) { -it / 24 }) togetherWith (fadeOut(motionScheme.fastEffectsSpec()) + slideOutVertically(
+                    animationSpec = motionScheme.fastSpatialSpec(),
+                ) { it / 16 })
+            }
+        },
         modifier = modifier,
         label = "NowPlayingCompactMode",
     ) { lyricsMode ->
@@ -544,12 +659,15 @@ private fun CompactNowPlayingBody(
                         CoverArtDisplay(
                             track = track,
                             modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                            sharedModifier = artworkSharedModifier,
                         )
                         Spacer(Modifier.height(24.dp))
                         TrackMetadataHeader(
                             track = track,
                             onArtistClick = onArtistClick,
                             onStarToggle = controller::toggleCurrentTrackStar,
+                            titleSharedModifier = titleSharedModifier,
+                            artistSharedModifier = artistSharedModifier,
                         )
                         Spacer(Modifier.height(12.dp))
                         SeekProgressBlock(
@@ -569,6 +687,7 @@ private fun CompactNowPlayingBody(
                             onPlayToggle = controller::togglePlayback,
                             onNext = controller::nextTrack,
                             onCycleRepeatMode = controller::cycleRepeatMode,
+                            playSharedModifier = playSharedModifier,
                         )
                         Spacer(Modifier.height(10.dp))
                         CompactBottomStrip(
@@ -1033,11 +1152,12 @@ private fun AboutArtistCard(
 private fun CoverArtDisplay(
     track: Track,
     modifier: Modifier = Modifier,
+    sharedModifier: Modifier = Modifier,
 ) {
     val borderColor = AppSurfaces.surfaceBorderColor
     val shape = RoundedCornerShape(20.dp)
     Surface(
-        modifier = modifier.aspectRatio(1f),
+        modifier = modifier.then(sharedModifier).aspectRatio(1f),
         shape = shape,
         color = AppSurfaces.insetActiveContainerColor,
         tonalElevation = 0.dp,
@@ -1059,6 +1179,8 @@ private fun TrackMetadataHeader(
     track: Track,
     onArtistClick: () -> Unit,
     onStarToggle: () -> Unit,
+    titleSharedModifier: Modifier = Modifier,
+    artistSharedModifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -1073,6 +1195,7 @@ private fun TrackMetadataHeader(
                 color = scheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = titleSharedModifier,
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1081,7 +1204,7 @@ private fun TrackMetadataHeader(
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
+                modifier = artistSharedModifier
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onArtistClick),
             )
@@ -1164,6 +1287,7 @@ private fun TransportControls(
     onPlayToggle: () -> Unit,
     onNext: () -> Unit,
     onCycleRepeatMode: () -> Unit,
+    playSharedModifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -1189,7 +1313,7 @@ private fun TransportControls(
         )
         Surface(
             onClick = onPlayToggle,
-            modifier = Modifier.size(64.dp),
+            modifier = playSharedModifier.size(64.dp),
             shape = CircleShape,
             color = AppAccents.fill,
             contentColor = AppAccents.onFill,
