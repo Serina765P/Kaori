@@ -59,12 +59,17 @@ import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.ui.components.ArtistPickerSheet
 import com.kaori.shared.ui.components.CreditsSheet
 import com.kaori.shared.ui.components.LiquidBottomBar
 import com.kaori.shared.ui.components.PlayerBar
+import com.kaori.shared.ui.components.QueueOverlaySheet
 import com.kaori.shared.ui.components.QueuePanel
 import com.kaori.shared.ui.components.TopErrorMessageHost
+import com.kaori.shared.ui.components.TrackActionsSheet
 import com.kaori.shared.ui.components.mainBottomBarBottomInset
+import com.kaori.shared.ui.components.shouldShowArtistPicker
+import com.kaori.shared.ui.components.trackArtistCandidates
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kaori.shared.ui.icons.icon
 import com.kaori.shared.ui.platform.KaoriBackHandler
@@ -93,9 +98,12 @@ fun KaoriShell(
     val glassPanels = state.appearance.glassPanelsEnabled
     var searchFocusRequest by remember { mutableStateOf(0) }
 
-    val hasOverlay = state.creditsTrack != null ||
-        state.nowPlayingOpen ||
+    val hasOverlay = state.trackActionsTrack != null ||
+        state.artistPickerTrack != null ||
+        state.creditsTrack != null ||
         state.queueOpen ||
+        state.nowPlayingLyricsOpen ||
+        state.nowPlayingOpen ||
         state.playlistDetailId != null ||
         state.albumDetailId != null ||
         state.artistDetailName != null ||
@@ -176,7 +184,7 @@ fun KaoriShell(
         }
 
         val currentTrack = state.currentTrack
-        val queueVisible = state.queueOpen && currentTrack != null
+        val miniQueueVisible = state.queueOpen && currentTrack != null && !state.nowPlayingOpen
         if (wide) {
             if (currentTrack != null) {
                 Box(
@@ -195,7 +203,7 @@ fun KaoriShell(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         AnimatedVisibility(
-                            visible = state.queueOpen,
+                            visible = miniQueueVisible,
                             enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
                             exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
                         ) {
@@ -216,7 +224,7 @@ fun KaoriShell(
                             backdrop = backdrop,
                             glassEnabled = glassPanels,
                             expanded = true,
-                            queueOpen = state.queueOpen,
+                            queueOpen = miniQueueVisible,
                             onPlayToggle = controller::togglePlayback,
                             onPrevious = controller::previousTrack,
                             onNext = controller::nextTrack,
@@ -248,7 +256,7 @@ fun KaoriShell(
             ) {
                 if (currentTrack != null) {
                     AnimatedVisibility(
-                        visible = queueVisible,
+                        visible = miniQueueVisible,
                         enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 4 },
                         exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 4 },
                     ) {
@@ -268,7 +276,7 @@ fun KaoriShell(
                         backdrop = backdrop,
                         glassEnabled = glassPanels,
                         expanded = false,
-                        queueOpen = queueVisible,
+                        queueOpen = miniQueueVisible,
                         onPlayToggle = controller::togglePlayback,
                         onPrevious = controller::previousTrack,
                         onNext = controller::nextTrack,
@@ -301,6 +309,84 @@ fun KaoriShell(
             NowPlayingScreen(
                 state = state,
                 controller = controller,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.nowPlayingOpen && state.queueOpen && state.currentTrack != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it / 3 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 3 },
+        ) {
+            val activeTrack = state.currentTrack ?: return@AnimatedVisibility
+            QueueOverlaySheet(
+                tracks = state.queue,
+                currentTrack = activeTrack,
+                currentTrackIndex = state.currentTrackIndex,
+                isPlaying = state.isPlaying,
+                playbackSource = state.playbackSource,
+                shuffleEnabled = state.shuffleEnabled,
+                repeatMode = state.repeatMode,
+                onDismiss = controller::closeQueue,
+                onSelectTrack = { index -> controller.playTrack(index) },
+                onToggleShuffle = controller::toggleShuffle,
+                onCycleRepeatMode = controller::cycleRepeatMode,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.artistPickerTrack != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it / 3 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 3 },
+        ) {
+            val pickerTrack = state.artistPickerTrack ?: return@AnimatedVisibility
+            ArtistPickerSheet(
+                track = pickerTrack,
+                onDismiss = controller::closeArtistPicker,
+                onSelectArtist = { name, id -> controller.openArtist(name, id) },
+                onSelectAlbum = pickerTrack.albumId?.takeIf { it.isNotBlank() }?.let { albumId ->
+                    { controller.jumpToAlbum(albumId) }
+                },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.trackActionsTrack != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it / 3 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 3 },
+        ) {
+            val actionsTrack = state.trackActionsTrack ?: return@AnimatedVisibility
+            val artistCandidates = trackArtistCandidates(actionsTrack)
+            val albumId = actionsTrack.albumId?.takeIf { it.isNotBlank() }
+            TrackActionsSheet(
+                track = actionsTrack,
+                lyricsOpen = state.nowPlayingLyricsOpen,
+                onDismiss = controller::closeTrackActions,
+                onOpenCredits = { controller.openCredits(actionsTrack) },
+                onToggleLyrics = {
+                    controller.closeTrackActions()
+                    controller.toggleNowPlayingLyrics()
+                },
+                onToggleStar = {
+                    controller.closeTrackActions()
+                    controller.toggleTrackStar(actionsTrack)
+                },
+                onOpenQueue = {
+                    controller.closeTrackActions()
+                    if (!state.queueOpen) controller.toggleQueue()
+                },
+                onGoToAlbum = albumId?.let { id -> { controller.jumpToAlbum(id) } },
+                onGoToArtist = if (artistCandidates.isNotEmpty()) {
+                    {
+                        if (shouldShowArtistPicker(actionsTrack)) {
+                            controller.openArtistPicker(actionsTrack)
+                        } else {
+                            val single = artistCandidates.first()
+                            controller.openArtist(single.name, single.id.takeIf { it.isNotBlank() })
+                        }
+                    }
+                } else {
+                    null
+                },
             )
         }
 

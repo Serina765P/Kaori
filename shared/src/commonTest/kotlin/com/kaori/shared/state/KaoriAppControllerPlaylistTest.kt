@@ -81,14 +81,15 @@ class KaoriAppControllerPlaylistTest {
 
             assertTrue(controller.handleBack())
             assertNull(controller.state.value.creditsTrack)
+            assertTrue(controller.state.value.queueOpen)
+            assertTrue(controller.state.value.nowPlayingOpen)
+
+            assertTrue(controller.handleBack())
+            assertFalse(controller.state.value.queueOpen)
             assertTrue(controller.state.value.nowPlayingOpen)
 
             assertTrue(controller.handleBack())
             assertFalse(controller.state.value.nowPlayingOpen)
-            assertTrue(controller.state.value.queueOpen)
-
-            assertTrue(controller.handleBack())
-            assertFalse(controller.state.value.queueOpen)
             assertEquals("pl-1", controller.state.value.playlistDetailId)
             assertEquals("al-1", controller.state.value.albumDetailId)
 

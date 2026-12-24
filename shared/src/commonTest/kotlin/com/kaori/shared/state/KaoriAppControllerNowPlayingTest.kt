@@ -11,6 +11,8 @@ import com.kaori.shared.core.network.OpenSubsonicClientFactory
 import com.kaori.shared.core.playback.AudioPlayerEngine
 import com.kaori.shared.core.playback.PlaybackRequest
 import com.kaori.shared.core.playback.PlaybackSnapshot
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.core.settings.PlaybackPreferences
@@ -53,31 +55,133 @@ class KaoriAppControllerNowPlayingTest {
         )
         try {
             controller.openAlbum("alb-1")
-            controller.toggleQueue()
             controller.openNowPlaying()
+            controller.setNowPlayingLyricsOpen(true)
+            controller.toggleQueue()
             controller.openCredits(track)
+            controller.openArtistPicker(track)
+            controller.openTrackActions(track)
 
+            assertEquals(track, controller.state.value.trackActionsTrack)
+            assertEquals(track, controller.state.value.artistPickerTrack)
             assertEquals(track, controller.state.value.creditsTrack)
-            assertTrue(controller.state.value.nowPlayingOpen)
             assertTrue(controller.state.value.queueOpen)
+            assertTrue(controller.state.value.nowPlayingLyricsOpen)
+            assertTrue(controller.state.value.nowPlayingOpen)
             assertEquals("alb-1", controller.state.value.albumDetailId)
 
             assertTrue(controller.handleBack())
-            assertNull(controller.state.value.creditsTrack)
-            assertTrue(controller.state.value.nowPlayingOpen)
+            assertNull(controller.state.value.trackActionsTrack)
+            assertEquals(track, controller.state.value.artistPickerTrack)
 
             assertTrue(controller.handleBack())
-            assertFalse(controller.state.value.nowPlayingOpen)
+            assertNull(controller.state.value.artistPickerTrack)
+            assertEquals(track, controller.state.value.creditsTrack)
+
+            assertTrue(controller.handleBack())
+            assertNull(controller.state.value.creditsTrack)
             assertTrue(controller.state.value.queueOpen)
 
             assertTrue(controller.handleBack())
             assertFalse(controller.state.value.queueOpen)
+            assertTrue(controller.state.value.nowPlayingLyricsOpen)
+            assertTrue(controller.state.value.nowPlayingOpen)
+
+            assertTrue(controller.handleBack())
+            assertFalse(controller.state.value.nowPlayingLyricsOpen)
+            assertTrue(controller.state.value.nowPlayingOpen)
+
+            assertTrue(controller.handleBack())
+            assertFalse(controller.state.value.nowPlayingOpen)
             assertEquals("alb-1", controller.state.value.albumDetailId)
 
             assertTrue(controller.handleBack())
             assertNull(controller.state.value.albumDetailId)
 
             assertFalse(controller.handleBack())
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun toggleQueueWhileNowPlayingOpenKeepsNowPlayingOpen() = runTest {
+        val track = sampleTrack(id = "q-1", albumId = "alb-q")
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                queue = listOf(track),
+                currentTrackIndex = 0,
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+            ),
+            clientFactory = mockClientFactory(),
+            audioEngine = RecordingAudioEngine(),
+        )
+        try {
+            controller.openNowPlaying()
+            assertTrue(controller.state.value.nowPlayingOpen)
+            assertFalse(controller.state.value.queueOpen)
+
+            controller.toggleQueue()
+            assertTrue(controller.state.value.queueOpen)
+            assertTrue(controller.state.value.nowPlayingOpen)
+
+            controller.toggleQueue()
+            assertFalse(controller.state.value.queueOpen)
+            assertTrue(controller.state.value.nowPlayingOpen)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun openPlaybackSourceRoutesAlbumPlaylistArtistAndClosesNowPlaying() = runTest {
+        val track = sampleTrack(id = "src-1", albumId = "alb-src")
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                queue = listOf(track),
+                currentTrackIndex = 0,
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+            ),
+            clientFactory = mockClientFactory(),
+            audioEngine = RecordingAudioEngine(),
+        )
+        try {
+            controller.playTrack(
+                track = track,
+                context = listOf(track),
+                source = PlaybackSource(PlaybackSourceType.Album, "alb-src", "Test Album"),
+            )
+            controller.openNowPlaying()
+            controller.toggleQueue()
+            assertTrue(controller.openPlaybackSource())
+            assertFalse(controller.state.value.nowPlayingOpen)
+            assertFalse(controller.state.value.queueOpen)
+            assertEquals("alb-src", controller.state.value.albumDetailId)
+            controller.closeAlbum()
+
+            controller.playTrack(
+                track = track,
+                context = listOf(track),
+                source = PlaybackSource(PlaybackSourceType.Playlist, "pl-9", "My List"),
+            )
+            controller.openNowPlaying()
+            assertTrue(controller.openPlaybackSource())
+            assertFalse(controller.state.value.nowPlayingOpen)
+            assertEquals("pl-9", controller.state.value.playlistDetailId)
+            controller.closePlaylist()
+
+            controller.playTrack(
+                track = track,
+                context = listOf(track),
+                source = PlaybackSource(PlaybackSourceType.Artist, "art-7", "天海春香"),
+            )
+            controller.openNowPlaying()
+            assertTrue(controller.openPlaybackSource())
+            assertFalse(controller.state.value.nowPlayingOpen)
+            assertEquals("天海春香", controller.state.value.artistDetailName)
+            assertEquals("art-7", controller.state.value.artistDetailId)
         } finally {
             controller.close()
         }

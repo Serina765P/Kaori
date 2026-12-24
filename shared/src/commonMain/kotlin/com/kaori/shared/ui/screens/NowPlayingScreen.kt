@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,7 +60,8 @@ import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.model.activeGroupIndexAt
-import com.kaori.shared.core.model.qualityBadges
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.RepeatMode
 import com.kaori.shared.state.KaoriAppController
@@ -69,16 +72,18 @@ import com.kaori.shared.theme.deriveArtworkTint
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.theme.usesPureBlackSurfaces
 import com.kaori.shared.ui.components.ArtworkCover
-import com.kaori.shared.ui.components.Badge
 import com.kaori.shared.ui.components.comfortableLineHeight
+import com.kaori.shared.ui.components.shouldShowArtistPicker
+import com.kaori.shared.ui.components.trackArtistCandidates
 import com.kaori.shared.ui.icons.KaoriIcons
 
 private val NowPlayingWideBreakpoint = 840.dp
 
-private enum class NowPlayingTab(val label: String) {
-    Cover("封面"),
-    Lyrics("歌词"),
-}
+private data class TopContributor(
+    val name: String,
+    val id: String?,
+    val rolesLabel: String,
+)
 
 internal fun resolveActiveLyricIndex(lyrics: Lyrics, positionMillis: Long): Int {
     if (!lyrics.synced || lyrics.lines.isEmpty()) return -1
@@ -106,14 +111,18 @@ fun NowPlayingScreen(
     val dark = scheme.usesDarkSurfaces()
     val pureBlack = scheme.usesPureBlackSurfaces()
     val pageBase = AppSurfaces.pageContainerColor
-    val rawWashColor = if (state.playbackPreferences.artworkDynamicColorEnabled && state.artworkSeedArgb != null) {
-        val tint = deriveArtworkTint(state.artworkSeedArgb, darkTheme = dark)
+    val artworkTint = if (state.playbackPreferences.artworkDynamicColorEnabled && state.artworkSeedArgb != null) {
+        deriveArtworkTint(state.artworkSeedArgb, darkTheme = dark)
+    } else {
+        null
+    }
+    val rawWashColor = if (artworkTint != null) {
         val alpha = when {
-            pureBlack -> 0.14f
-            dark -> 0.22f
-            else -> 0.28f
+            pureBlack -> 0.16f
+            dark -> 0.24f
+            else -> 0.30f
         }
-        tint.copy(alpha = alpha)
+        artworkTint.copy(alpha = alpha)
     } else {
         Color.Transparent
     }
@@ -122,8 +131,35 @@ fun NowPlayingScreen(
         animationSpec = tween(420),
         label = "NowPlayingAmbientWash",
     )
+    val rawLyricsCardTint = if (artworkTint != null) {
+        val alpha = when {
+            pureBlack -> 0.22f
+            dark -> 0.32f
+            else -> 0.20f
+        }
+        artworkTint.copy(alpha = alpha)
+    } else {
+        AppSurfaces.cardContainerColor
+    }
+    val lyricsCardTint by animateColorAsState(
+        targetValue = rawLyricsCardTint,
+        animationSpec = tween(420),
+        label = "NowPlayingLyricsCardTint",
+    )
 
-    var selectedTab by remember(track.id) { mutableStateOf(NowPlayingTab.Cover) }
+    val onArtistClick = {
+        val candidates = trackArtistCandidates(track)
+        if (shouldShowArtistPicker(track)) {
+            controller.openArtistPicker(track)
+        } else {
+            val single = candidates.firstOrNull()
+            if (single != null) {
+                controller.openArtist(single.name, single.id.takeIf { it.isNotBlank() })
+            } else {
+                controller.openCredits(track)
+            }
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -145,31 +181,38 @@ fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 10.dp),
+                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 8.dp),
         ) {
             NowPlayingTopBar(
-                wide = wide,
-                selectedTab = selectedTab,
-                onSelectTab = { selectedTab = it },
-                onClose = controller::closeNowPlaying,
-                onOpenCredits = { controller.openCredits(track) },
+                playbackSource = state.playbackSource,
+                track = track,
+                onDismiss = {
+                    if (!wide && state.nowPlayingLyricsOpen) {
+                        controller.setNowPlayingLyricsOpen(false)
+                    } else {
+                        controller.closeNowPlaying()
+                    }
+                },
+                onSourceClick = { controller.openPlaybackSource() },
+                onMoreClick = { controller.openTrackActions(track) },
             )
-            Spacer(Modifier.height(if (wide) 18.dp else 10.dp))
+            Spacer(Modifier.height(if (wide) 14.dp else 6.dp))
 
             if (wide) {
                 WideNowPlayingBody(
                     state = state,
                     track = track,
                     controller = controller,
+                    onArtistClick = onArtistClick,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             } else {
                 CompactNowPlayingBody(
                     state = state,
                     track = track,
-                    selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it },
+                    lyricsCardColor = lyricsCardTint,
                     controller = controller,
+                    onArtistClick = onArtistClick,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -179,115 +222,116 @@ fun NowPlayingScreen(
 
 @Composable
 private fun NowPlayingTopBar(
-    wide: Boolean,
-    selectedTab: NowPlayingTab,
-    onSelectTab: (NowPlayingTab) -> Unit,
-    onClose: () -> Unit,
-    onOpenCredits: () -> Unit,
+    playbackSource: PlaybackSource?,
+    track: Track,
+    onDismiss: () -> Unit,
+    onSourceClick: () -> Unit,
+    onMoreClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val sourceLabel = resolveSourceHeaderLabel(playbackSource, track)
+    val sourceTitle = resolveSourceHeaderTitle(playbackSource, track)
+    val sourceClickable = playbackSource != null || !track.albumId.isNullOrBlank()
+
     Row(
-        modifier = Modifier.fillMaxWidth().height(48.dp),
+        modifier = Modifier.fillMaxWidth().height(50.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RoundIconAction(
             icon = KaoriIcons.ExpandMore,
             contentDescription = "收起",
             tint = scheme.onSurface,
-            onClick = onClose,
+            onClick = onDismiss,
             size = 42.dp,
             iconSize = 26.dp,
         )
         Box(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (!wide) {
-                CoverLyricsPill(
-                    selectedTab = selectedTab,
-                    onSelectTab = onSelectTab,
-                )
+            if (!sourceLabel.isNullOrBlank() || !sourceTitle.isNullOrBlank()) {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .then(if (sourceClickable) Modifier.clickable(onClick = onSourceClick) else Modifier)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (!sourceLabel.isNullOrBlank()) {
+                        Text(
+                            text = sourceLabel,
+                            style = MaterialTheme.typography.labelSmall.comfortableLineHeight(15.sp),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    if (!sourceTitle.isNullOrBlank()) {
+                        Text(
+                            text = sourceTitle,
+                            style = MaterialTheme.typography.labelLarge.comfortableLineHeight(19.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
         RoundIconAction(
             icon = KaoriIcons.MoreHoriz,
-            contentDescription = "演职员",
+            contentDescription = "更多操作",
             tint = scheme.onSurface,
-            onClick = onOpenCredits,
+            onClick = onMoreClick,
             size = 42.dp,
             iconSize = 24.dp,
         )
     }
 }
 
-@Composable
-private fun CoverLyricsPill(
-    selectedTab: NowPlayingTab,
-    onSelectTab: (NowPlayingTab) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        shape = CircleShape,
-        color = AppSurfaces.insetContainerColor,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NowPlayingTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
-                val bg by animateColorAsState(
-                    targetValue = if (selected) AppAccents.fill else Color.Transparent,
-                    label = "NowPlayingPillBg",
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) AppAccents.onFill else scheme.onSurfaceVariant,
-                    label = "NowPlayingPillFg",
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(bg, CircleShape)
-                        .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = fg,
-                    )
-                }
-            }
-        }
+private fun resolveSourceHeaderLabel(source: PlaybackSource?, track: Track): String? =
+    when (source?.type) {
+        PlaybackSourceType.Album -> "播放自专辑"
+        PlaybackSourceType.Playlist -> "播放自歌单"
+        PlaybackSourceType.Artist -> "播放自艺人"
+        PlaybackSourceType.Search -> "播放自搜索"
+        null -> if (track.album.isNotBlank()) "播放自专辑" else null
     }
-}
+
+private fun resolveSourceHeaderTitle(source: PlaybackSource?, track: Track): String? =
+    source?.title?.takeIf { it.isNotBlank() } ?: track.album.takeIf { it.isNotBlank() }
 
 @Composable
 private fun WideNowPlayingBody(
     state: KaoriUiState,
     track: Track,
     controller: KaoriAppController,
+    onArtistClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val topContributors = remember(track) { buildTopContributors(track) }
+
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 1120.dp)
+                .widthIn(max = 1140.dp)
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(44.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier.weight(0.46f),
+                modifier = Modifier.weight(0.45f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -295,20 +339,20 @@ private fun WideNowPlayingBody(
                     track = track,
                     modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
                 )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(20.dp))
                 TrackMetadataHeader(
                     track = track,
-                    onArtistClick = { controller.openCredits(track) },
+                    onArtistClick = onArtistClick,
                     onStarToggle = controller::toggleCurrentTrackStar,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 SeekProgressBlock(
                     track = track,
                     positionMillis = state.playback.positionMillis,
                     durationMillis = state.playback.durationMillis,
                     onSeekTo = controller::seekTo,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 TransportControls(
                     isPlaying = state.isPlaying,
                     isLoading = state.playback.status == PlaybackStatus.Loading,
@@ -320,24 +364,69 @@ private fun WideNowPlayingBody(
                     onNext = controller::nextTrack,
                     onCycleRepeatMode = controller::cycleRepeatMode,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 WideBottomActions(
+                    track = track,
                     userVolume = state.userVolume,
+                    queueOpen = state.queueOpen,
                     onVolumeChange = controller::setVolume,
-                    onOpenQueue = {
-                        controller.closeNowPlaying()
-                        if (!state.queueOpen) controller.toggleQueue()
-                    },
+                    onOpenQueue = { if (!state.queueOpen) controller.toggleQueue() },
                 )
             }
 
-            SyncedLyricsPanel(
-                lyrics = state.currentLyrics,
-                loading = state.lyricsLoading,
-                positionMillis = state.playback.positionMillis,
-                onSeekTo = controller::seekTo,
-                modifier = Modifier.weight(0.54f).fillMaxHeight(),
-            )
+            Column(
+                modifier = Modifier.weight(0.55f).fillMaxHeight(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "歌词",
+                        style = MaterialTheme.typography.titleMedium.comfortableLineHeight(22.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    if (topContributors.isNotEmpty() || track.contributors.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(AppSurfaces.insetContainerColor, CircleShape)
+                                .clickable { controller.openCredits(track) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "制作人",
+                                style = MaterialTheme.typography.labelMedium.comfortableLineHeight(17.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurfaceVariant,
+                            )
+                            topContributors.firstOrNull()?.let { lead ->
+                                Text(
+                                    text = "· ${lead.name}",
+                                    style = MaterialTheme.typography.labelMedium.comfortableLineHeight(17.sp),
+                                    color = scheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                SyncedLyricsPanel(
+                    lyrics = state.currentLyrics,
+                    loading = state.lyricsLoading,
+                    positionMillis = state.playback.positionMillis,
+                    onSeekTo = controller::seekTo,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -346,130 +435,596 @@ private fun WideNowPlayingBody(
 private fun CompactNowPlayingBody(
     state: KaoriUiState,
     track: Track,
-    selectedTab: NowPlayingTab,
-    onSelectTab: (NowPlayingTab) -> Unit,
+    lyricsCardColor: Color,
     controller: KaoriAppController,
+    onArtistClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier = modifier) {
-        Crossfade(
-            targetState = selectedTab,
-            animationSpec = tween(220),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            label = "NowPlayingCompactContent",
-        ) { tab ->
-            when (tab) {
-                NowPlayingTab.Cover -> {
+    Crossfade(
+        targetState = state.nowPlayingLyricsOpen,
+        animationSpec = tween(220),
+        modifier = modifier,
+        label = "NowPlayingCompactMode",
+    ) { lyricsMode ->
+        if (lyricsMode) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtworkCover(
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = "${track.title} 封面",
+                        size = 44.dp,
+                        cornerRadius = 10.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title.ifBlank { "未命名曲目" },
+                            style = MaterialTheme.typography.titleSmall.comfortableLineHeight(20.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = track.outerArtist.ifBlank { "未知艺人" },
+                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onArtistClick),
+                        )
+                    }
+                    RoundIconAction(
+                        icon = if (track.starred) KaoriIcons.Star else KaoriIcons.StarOutline,
+                        contentDescription = if (track.starred) "取消收藏" else "收藏",
+                        tint = if (track.starred) scheme.primary else scheme.onSurfaceVariant,
+                        onClick = controller::toggleCurrentTrackStar,
+                        size = 40.dp,
+                        iconSize = 22.dp,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                SyncedLyricsPanel(
+                    lyrics = state.currentLyrics,
+                    loading = state.lyricsLoading,
+                    positionMillis = state.playback.positionMillis,
+                    onSeekTo = controller::seekTo,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                SeekProgressBlock(
+                    track = track,
+                    positionMillis = state.playback.positionMillis,
+                    durationMillis = state.playback.durationMillis,
+                    onSeekTo = controller::seekTo,
+                )
+                Spacer(Modifier.height(6.dp))
+                TransportControls(
+                    isPlaying = state.isPlaying,
+                    isLoading = state.playback.status == PlaybackStatus.Loading,
+                    shuffleEnabled = state.shuffleEnabled,
+                    repeatMode = state.repeatMode,
+                    onToggleShuffle = controller::toggleShuffle,
+                    onPrevious = controller::previousTrack,
+                    onPlayToggle = controller::togglePlayback,
+                    onNext = controller::nextTrack,
+                    onCycleRepeatMode = controller::cycleRepeatMode,
+                )
+                Spacer(Modifier.height(6.dp))
+                CompactBottomStrip(
+                    track = track,
+                    lyricsOpen = true,
+                    queueOpen = state.queueOpen,
+                    onToggleLyrics = { controller.setNowPlayingLyricsOpen(false) },
+                    onOpenQueue = { if (!state.queueOpen) controller.toggleQueue() },
+                )
+            }
+        } else {
+            val topContributors = remember(track) { buildTopContributors(track) }
+            val primaryArtist = remember(track) { trackArtistCandidates(track).firstOrNull() }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item(key = "player") {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
                     ) {
+                        Spacer(Modifier.height(8.dp))
                         CoverArtDisplay(
                             track = track,
                             modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(26.dp))
+                        Spacer(Modifier.height(24.dp))
                         TrackMetadataHeader(
                             track = track,
-                            onArtistClick = { controller.openCredits(track) },
+                            onArtistClick = onArtistClick,
                             onStarToggle = controller::toggleCurrentTrackStar,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        SeekProgressBlock(
+                            track = track,
+                            positionMillis = state.playback.positionMillis,
+                            durationMillis = state.playback.durationMillis,
+                            onSeekTo = controller::seekTo,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TransportControls(
+                            isPlaying = state.isPlaying,
+                            isLoading = state.playback.status == PlaybackStatus.Loading,
+                            shuffleEnabled = state.shuffleEnabled,
+                            repeatMode = state.repeatMode,
+                            onToggleShuffle = controller::toggleShuffle,
+                            onPrevious = controller::previousTrack,
+                            onPlayToggle = controller::togglePlayback,
+                            onNext = controller::nextTrack,
+                            onCycleRepeatMode = controller::cycleRepeatMode,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        CompactBottomStrip(
+                            track = track,
+                            lyricsOpen = false,
+                            queueOpen = state.queueOpen,
+                            onToggleLyrics = { controller.setNowPlayingLyricsOpen(true) },
+                            onOpenQueue = { if (!state.queueOpen) controller.toggleQueue() },
                         )
                     }
                 }
 
-                NowPlayingTab.Lyrics -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ArtworkCover(
-                                artworkUrl = track.artworkUrl,
-                                contentDescription = "${track.title} 封面",
-                                size = 44.dp,
-                                cornerRadius = 10.dp,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    style = MaterialTheme.typography.titleSmall.comfortableLineHeight(20.sp),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                if (topContributors.isNotEmpty()) {
+                    item(key = "credits-card") {
+                        CreditsPreviewCard(
+                            contributors = topContributors,
+                            onShowAll = { controller.openCredits(track) },
+                            onContributorClick = { person ->
+                                controller.openArtist(person.name, person.id)
+                            },
+                        )
+                    }
+                }
+
+                item(key = "lyrics-preview") {
+                    LyricsPreviewCard(
+                        lyrics = state.currentLyrics,
+                        loading = state.lyricsLoading,
+                        positionMillis = state.playback.positionMillis,
+                        containerColor = lyricsCardColor,
+                        onExpand = { controller.setNowPlayingLyricsOpen(true) },
+                    )
+                }
+
+                if (primaryArtist != null) {
+                    item(key = "about-artist") {
+                        AboutArtistCard(
+                            artistName = primaryArtist.name,
+                            subtitle = if (trackArtistCandidates(track).size > 1) {
+                                track.outerArtist
+                            } else {
+                                track.album.takeIf { it.isNotBlank() } ?: "艺人"
+                            },
+                            onClick = {
+                                controller.openArtist(
+                                    primaryArtist.name,
+                                    primaryArtist.id.takeIf { it.isNotBlank() },
                                 )
-                                Text(
-                                    text = track.outerArtist.ifBlank { "未知艺人" },
-                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { controller.openCredits(track) },
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        SyncedLyricsPanel(
-                            lyrics = state.currentLyrics,
-                            loading = state.lyricsLoading,
-                            positionMillis = state.playback.positionMillis,
-                            onSeekTo = controller::seekTo,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            },
                         )
                     }
                 }
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(8.dp))
-        SeekProgressBlock(
-            track = track,
-            positionMillis = state.playback.positionMillis,
-            durationMillis = state.playback.durationMillis,
-            onSeekTo = controller::seekTo,
-        )
-        Spacer(Modifier.height(8.dp))
-        TransportControls(
-            isPlaying = state.isPlaying,
-            isLoading = state.playback.status == PlaybackStatus.Loading,
-            shuffleEnabled = state.shuffleEnabled,
-            repeatMode = state.repeatMode,
-            onToggleShuffle = controller::toggleShuffle,
-            onPrevious = controller::previousTrack,
-            onPlayToggle = controller::togglePlayback,
-            onNext = controller::nextTrack,
-            onCycleRepeatMode = controller::cycleRepeatMode,
-        )
-        Spacer(Modifier.height(6.dp))
+@Composable
+private fun CompactBottomStrip(
+    track: Track,
+    lyricsOpen: Boolean,
+    queueOpen: Boolean,
+    onToggleLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QualityPill(track = track)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             RoundIconAction(
                 icon = KaoriIcons.Lyrics,
-                contentDescription = if (selectedTab == NowPlayingTab.Lyrics) "封面" else "歌词",
-                tint = if (selectedTab == NowPlayingTab.Lyrics) scheme.primary else scheme.onSurfaceVariant,
-                onClick = {
-                    onSelectTab(
-                        if (selectedTab == NowPlayingTab.Lyrics) NowPlayingTab.Cover else NowPlayingTab.Lyrics,
-                    )
-                },
+                contentDescription = if (lyricsOpen) "返回封面" else "歌词",
+                tint = if (lyricsOpen) scheme.primary else scheme.onSurfaceVariant,
+                onClick = onToggleLyrics,
+                size = 42.dp,
+                iconSize = 22.dp,
             )
             RoundIconAction(
                 icon = KaoriIcons.QueueMusic,
                 contentDescription = "队列",
-                tint = scheme.onSurfaceVariant,
-                onClick = {
-                    controller.closeNowPlaying()
-                    if (!state.queueOpen) controller.toggleQueue()
-                },
+                tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
+                onClick = onOpenQueue,
+                size = 42.dp,
+                iconSize = 22.dp,
             )
+        }
+    }
+}
+
+@Composable
+private fun QualityPill(track: Track) {
+    val label = remember(track.id, track.suffix, track.bitRate) { compactQualityLabel(track) }
+    if (label == null) {
+        Spacer(Modifier.width(1.dp))
+        return
+    }
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = AppSurfaces.insetContainerColor,
+        contentColor = scheme.onSurfaceVariant,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = KaoriIcons.GraphicEq,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                ).comfortableLineHeight(16.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private fun compactQualityLabel(track: Track): String? {
+    val format = track.suffix?.trim()?.takeIf { it.isNotBlank() }?.uppercase()
+    val bitRate = track.bitRate?.takeIf { it > 0 }
+    return when {
+        format != null && bitRate != null -> "$format · $bitRate kbps"
+        format != null -> format
+        bitRate != null -> "$bitRate kbps"
+        else -> null
+    }
+}
+
+@Composable
+private fun CreditsPreviewCard(
+    contributors: List<TopContributor>,
+    onShowAll: () -> Unit,
+    onContributorClick: (TopContributor) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val borderColor = AppSurfaces.surfaceBorderColor
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = AppSurfaces.cardContainerColor,
+        contentColor = scheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "制作人",
+                    style = MaterialTheme.typography.titleMedium.comfortableLineHeight(24.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    text = "显示全部",
+                    style = MaterialTheme.typography.labelLarge.comfortableLineHeight(18.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onShowAll)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            contributors.forEachIndexed { index, person ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        color = scheme.outlineVariant.copy(alpha = 0.24f),
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onContributorClick(person) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = person.name,
+                            style = MaterialTheme.typography.bodyLarge.comfortableLineHeight(22.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = person.rolesLabel,
+                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = KaoriIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun buildTopContributors(track: Track): List<TopContributor> {
+    val groups = track.creditGroups()
+    data class Acc(val name: String, var id: String?, val roles: LinkedHashSet<String>)
+    val byName = LinkedHashMap<String, Acc>()
+    fun record(name: String, id: String?, roleLabel: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val key = trimmed.lowercase()
+        val acc = byName.getOrPut(key) { Acc(trimmed, id?.takeIf(String::isNotBlank), LinkedHashSet()) }
+        if (acc.id == null && !id.isNullOrBlank()) acc.id = id
+        acc.roles += roleLabel
+    }
+    groups.idols.forEach { record(it.name, it.id, "主要艺人") }
+    groups.performers.forEach { record(it.name, it.artistId, "演唱") }
+    groups.composers.forEach { record(it.name, it.artistId, "作曲") }
+    groups.lyricists.forEach { record(it.name, it.artistId, "作词") }
+    groups.arrangers.forEach { record(it.name, it.artistId, "编曲") }
+    return byName.values.take(3).map {
+        TopContributor(
+            name = it.name,
+            id = it.id,
+            rolesLabel = it.roles.joinToString(" · "),
+        )
+    }
+}
+
+@Composable
+private fun LyricsPreviewCard(
+    lyrics: Lyrics?,
+    loading: Boolean,
+    positionMillis: Long,
+    containerColor: Color,
+    onExpand: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val borderColor = AppSurfaces.surfaceBorderColor
+    val groups = remember(lyrics) { lyrics?.displayGroups().orEmpty() }
+    val activeIdx = remember(groups, positionMillis, lyrics?.offsetMillis) {
+        if (lyrics?.synced == true) {
+            groups.activeGroupIndexAt(positionMillis, lyrics.offsetMillis)
+        } else {
+            -1
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onExpand),
+        shape = RoundedCornerShape(20.dp),
+        color = containerColor,
+        contentColor = scheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "歌词",
+                    style = MaterialTheme.typography.titleMedium.comfortableLineHeight(24.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(scheme.onSurface.copy(alpha = 0.10f), CircleShape)
+                        .clickable(onClick = onExpand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = KaoriIcons.OpenInFull,
+                        contentDescription = "展开歌词",
+                        tint = scheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            when {
+                loading -> {
+                    Text(
+                        text = "正在载入…",
+                        style = MaterialTheme.typography.bodyMedium.comfortableLineHeight(22.sp),
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                groups.isEmpty() -> {
+                    Text(
+                        text = "暂无歌词",
+                        style = MaterialTheme.typography.bodyMedium.comfortableLineHeight(22.sp),
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                else -> {
+                    val center = if (activeIdx >= 0) activeIdx else 0
+                    val start = (center - 1).coerceAtLeast(0)
+                    val end = (center + 2).coerceAtMost(groups.lastIndex)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (idx in start..end) {
+                            val group = groups[idx]
+                            val highlighted = if (activeIdx >= 0) idx == activeIdx else idx == 0
+                            Column {
+                                Text(
+                                    text = group.primaryText.ifBlank { " " },
+                                    style = (if (highlighted) {
+                                        MaterialTheme.typography.titleLarge
+                                    } else {
+                                        MaterialTheme.typography.titleMedium
+                                    }).comfortableLineHeight(if (highlighted) 30.sp else 24.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (highlighted) {
+                                        scheme.onSurface
+                                    } else {
+                                        scheme.onSurface.copy(alpha = 0.56f)
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                group.secondaryText?.let { secondary ->
+                                    Text(
+                                        text = secondary,
+                                        style = (if (highlighted) {
+                                            MaterialTheme.typography.bodyLarge
+                                        } else {
+                                            MaterialTheme.typography.bodyMedium
+                                        }).comfortableLineHeight(22.sp),
+                                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (highlighted) {
+                                            scheme.primary
+                                        } else {
+                                            scheme.onSurface.copy(alpha = 0.45f)
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutArtistCard(
+    artistName: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val borderColor = AppSurfaces.surfaceBorderColor
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = AppSurfaces.cardContainerColor,
+        contentColor = scheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+            Text(
+                text = "关于艺人",
+                style = MaterialTheme.typography.titleMedium.comfortableLineHeight(24.sp),
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(AppSurfaces.insetActiveContainerColor, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = KaoriIcons.Artist,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = artistName,
+                        style = MaterialTheme.typography.titleMedium.comfortableLineHeight(22.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Icon(
+                    imageVector = KaoriIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -506,9 +1061,6 @@ private fun TrackMetadataHeader(
     onStarToggle: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val badges = remember(track.id, track.suffix, track.bitDepth, track.sampleRate, track.bitRate) {
-        qualityBadges(listOf(track))
-    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -533,31 +1085,6 @@ private fun TrackMetadataHeader(
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onArtistClick),
             )
-            if (track.album.isNotBlank() || badges.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (track.album.isNotBlank()) {
-                        Text(
-                            text = track.album,
-                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
-                            color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    badges.firstOrNull()?.let { badge ->
-                        Badge(
-                            text = badge,
-                            containerColor = AppSurfaces.insetContainerColor,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
         }
         Spacer(Modifier.width(8.dp))
         RoundIconAction(
@@ -613,12 +1140,12 @@ private fun SeekProgressBlock(
         ) {
             Text(
                 text = formatNowPlayingTime(displayPositionMillis),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.comfortableLineHeight(15.sp),
                 color = scheme.onSurfaceVariant,
             )
             Text(
                 text = formatNowPlayingTime(totalMillis),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.comfortableLineHeight(15.sp),
                 color = scheme.onSurfaceVariant,
             )
         }
@@ -730,7 +1257,9 @@ private fun TransportControls(
 
 @Composable
 private fun WideBottomActions(
+    track: Track,
     userVolume: Float,
+    queueOpen: Boolean,
     onVolumeChange: (Float) -> Unit,
     onOpenQueue: () -> Unit,
 ) {
@@ -740,12 +1269,14 @@ private fun WideBottomActions(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        QualityPill(track = track)
+        Spacer(Modifier.width(8.dp))
         RoundIconAction(
             icon = if (muted) KaoriIcons.VolumeOff else KaoriIcons.VolumeUp,
             contentDescription = if (muted) "取消静音" else "静音",
             tint = if (muted) scheme.primary else scheme.onSurfaceVariant,
             onClick = { onVolumeChange(if (muted) 1f else 0f) },
-            size = 38.dp,
+            size = 36.dp,
             iconSize = 20.dp,
         )
         Slider(
@@ -755,11 +1286,11 @@ private fun WideBottomActions(
             colors = AppAccents.sliderColors(),
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         RoundIconAction(
             icon = KaoriIcons.QueueMusic,
             contentDescription = "队列",
-            tint = scheme.onSurfaceVariant,
+            tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
             onClick = onOpenQueue,
             size = 38.dp,
             iconSize = 22.dp,
@@ -817,7 +1348,7 @@ private fun SyncedLyricsPanel(
         state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(if (lyrics.synced) 14.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (lyrics.synced) 16.dp else 10.dp),
     ) {
         itemsIndexed(
             items = groups,
@@ -869,7 +1400,7 @@ private fun SyncedLyricsPanel(
                             }).comfortableLineHeight(),
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = secondaryColor,
-                            modifier = Modifier.padding(top = 2.dp),
+                            modifier = Modifier.padding(top = 3.dp),
                         )
                     }
                 }

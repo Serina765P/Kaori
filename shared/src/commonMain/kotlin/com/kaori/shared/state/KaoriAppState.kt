@@ -41,6 +41,7 @@ import com.kaori.shared.core.playback.PlaybackSession
 import com.kaori.shared.core.playback.PlaybackSessionStore
 import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.ReconnectedMediaInfo
 import com.kaori.shared.core.playback.ReconnectedMediaProvider
@@ -182,7 +183,10 @@ data class KaoriUiState(
     val shuffleEnabled: Boolean = false,
     val playbackError: String? = null,
     val nowPlayingOpen: Boolean = false,
+    val nowPlayingLyricsOpen: Boolean = false,
     val creditsTrack: Track? = null,
+    val trackActionsTrack: Track? = null,
+    val artistPickerTrack: Track? = null,
     val currentLyrics: Lyrics? = null,
     val lyricsLoading: Boolean = false,
     val artworkSeedArgb: Int? = null,
@@ -650,7 +654,10 @@ class KaoriAppController(
         _state.update {
             it.copy(
                 creditsTrack = null,
+                trackActionsTrack = null,
+                artistPickerTrack = null,
                 nowPlayingOpen = false,
+                nowPlayingLyricsOpen = false,
                 queueOpen = false,
                 artistDetailName = trimmed,
                 artistDetailId = resolvedId,
@@ -1365,15 +1372,148 @@ class KaoriAppController(
     }
 
     fun closeNowPlaying() {
-        _state.update { it.copy(nowPlayingOpen = false) }
+        _state.update {
+            it.copy(
+                nowPlayingOpen = false,
+                nowPlayingLyricsOpen = false,
+                trackActionsTrack = null,
+                artistPickerTrack = null,
+            )
+        }
+    }
+
+    fun setNowPlayingLyricsOpen(open: Boolean) {
+        _state.update { it.copy(nowPlayingLyricsOpen = open) }
+    }
+
+    fun toggleNowPlayingLyrics() {
+        _state.update { it.copy(nowPlayingLyricsOpen = !it.nowPlayingLyricsOpen) }
     }
 
     fun openCredits(track: Track) {
-        _state.update { it.copy(creditsTrack = track) }
+        _state.update { it.copy(creditsTrack = track, trackActionsTrack = null) }
     }
 
     fun closeCredits() {
         _state.update { it.copy(creditsTrack = null) }
+    }
+
+    fun openTrackActions(track: Track) {
+        _state.update { it.copy(trackActionsTrack = track) }
+    }
+
+    fun closeTrackActions() {
+        _state.update { it.copy(trackActionsTrack = null) }
+    }
+
+    fun openArtistPicker(track: Track) {
+        _state.update { it.copy(artistPickerTrack = track, trackActionsTrack = null) }
+    }
+
+    fun closeArtistPicker() {
+        _state.update { it.copy(artistPickerTrack = null) }
+    }
+
+    fun openPlaybackSource(): Boolean {
+        val current = _state.value
+        val source = current.playbackSource
+        val track = current.currentTrack
+        if (source != null) {
+            when (source.type) {
+                PlaybackSourceType.Album -> {
+                    val targetId = source.id.takeIf { it.isNotBlank() }
+                        ?: track?.albumId?.takeIf { it.isNotBlank() }
+                    if (targetId != null) {
+                        jumpToAlbum(targetId)
+                        return true
+                    }
+                }
+                PlaybackSourceType.Playlist -> {
+                    if (source.id.isNotBlank()) {
+                        jumpToPlaylist(source.id)
+                        return true
+                    }
+                }
+                PlaybackSourceType.Artist -> {
+                    val artistName = source.title.takeIf { it.isNotBlank() }
+                        ?: track?.outerArtist.orEmpty()
+                    if (artistName.isNotBlank()) {
+                        closeOverlaysForJump()
+                        openArtist(artistName, source.id.takeIf { it.isNotBlank() })
+                        return true
+                    }
+                }
+                PlaybackSourceType.Search -> {
+                    albumJob?.cancel()
+                    playlistJob?.cancel()
+                    playlistJob = null
+                    _state.update {
+                        it.copy(
+                            creditsTrack = null,
+                            trackActionsTrack = null,
+                            artistPickerTrack = null,
+                            nowPlayingOpen = false,
+                            nowPlayingLyricsOpen = false,
+                            queueOpen = false,
+                            albumDetailId = null,
+                            albumDetail = null,
+                            albumDetailLoading = false,
+                            albumDetailError = null,
+                            albumDetailErrorIsCredential = false,
+                            artistDetailName = null,
+                            artistDetailId = null,
+                            artistDetail = null,
+                            artistDetailLoading = false,
+                            artistDetailError = null,
+                            artistDetailErrorIsCredential = false,
+                            artistCreditWorks = emptyList(),
+                            playlistDetailId = null,
+                            playlistDetail = null,
+                            playlistDetailLoading = false,
+                            playlistDetailError = null,
+                            playlistDetailErrorIsCredential = false,
+                            settingsSection = null,
+                            selectedTab = KaoriTab.Search,
+                        )
+                    }
+                    if (source.title.isNotBlank() && _state.value.searchQuery != source.title) {
+                        setSearchQuery(source.title)
+                    }
+                    return true
+                }
+            }
+        }
+        val fallbackAlbumId = track?.albumId?.takeIf { it.isNotBlank() }
+        if (fallbackAlbumId != null) {
+            jumpToAlbum(fallbackAlbumId)
+            return true
+        }
+        return false
+    }
+
+    fun jumpToAlbum(albumId: String) {
+        if (albumId.isBlank()) return
+        closeOverlaysForJump()
+        openAlbum(albumId)
+    }
+
+    fun jumpToPlaylist(playlistId: String) {
+        if (playlistId.isBlank()) return
+        closeOverlaysForJump()
+        openPlaylist(playlistId)
+    }
+
+    private fun closeOverlaysForJump() {
+        _state.update {
+            it.copy(
+                creditsTrack = null,
+                trackActionsTrack = null,
+                artistPickerTrack = null,
+                nowPlayingOpen = false,
+                nowPlayingLyricsOpen = false,
+                queueOpen = false,
+            )
+        }
     }
 
     fun searchByCreditPerson(name: String) {
@@ -1385,7 +1525,10 @@ class KaoriAppController(
         _state.update {
             it.copy(
                 creditsTrack = null,
+                trackActionsTrack = null,
+                artistPickerTrack = null,
                 nowPlayingOpen = false,
+                nowPlayingLyricsOpen = false,
                 queueOpen = false,
                 albumDetailId = null,
                 albumDetail = null,
@@ -1474,16 +1617,28 @@ class KaoriAppController(
     fun handleBack(): Boolean {
         val current = _state.value
         return when {
+            current.trackActionsTrack != null -> {
+                closeTrackActions()
+                true
+            }
+            current.artistPickerTrack != null -> {
+                closeArtistPicker()
+                true
+            }
             current.creditsTrack != null -> {
                 closeCredits()
                 true
             }
-            current.nowPlayingOpen -> {
-                closeNowPlaying()
-                true
-            }
             current.queueOpen -> {
                 closeQueue()
+                true
+            }
+            current.nowPlayingLyricsOpen -> {
+                setNowPlayingLyricsOpen(false)
+                true
+            }
+            current.nowPlayingOpen -> {
+                closeNowPlaying()
                 true
             }
             current.artistDetailName != null -> {
@@ -2566,6 +2721,12 @@ class KaoriAppController(
                     if (it.id == trackId) it.copy(starred = starred) else it
                 },
                 creditsTrack = state.creditsTrack?.let {
+                    if (it.id == trackId) it.copy(starred = starred) else it
+                },
+                trackActionsTrack = state.trackActionsTrack?.let {
+                    if (it.id == trackId) it.copy(starred = starred) else it
+                },
+                artistPickerTrack = state.artistPickerTrack?.let {
                     if (it.id == trackId) it.copy(starred = starred) else it
                 },
                 searchResult = state.searchResult.copy(
