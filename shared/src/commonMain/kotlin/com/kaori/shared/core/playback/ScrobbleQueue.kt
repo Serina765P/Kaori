@@ -5,6 +5,7 @@ import com.kaori.shared.core.data.createScrobbleQueueStorage
 import com.kaori.shared.core.network.KaoriJson
 import com.kaori.shared.core.network.SubsonicApiException
 import com.kaori.shared.core.network.SubsonicErrorCodes
+import com.kaori.shared.core.util.synchronizedBlock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,41 +39,46 @@ fun scrobbleDedupeKey(serverId: String, trackId: String, playSessionId: String):
 
 class ScrobbleQueue(
     private val storage: KaoriSettingsStorage = createScrobbleQueueStorage(),
+    loadOnInit: Boolean = true,
 ) {
+    private val lock = Any()
     private val mutex = Mutex()
     private val pendingItems = mutableListOf<PendingScrobble>()
     private val sentKeys = mutableSetOf<String>()
     private val sentOrder = mutableListOf<String>()
+    private var loaded = false
 
     init {
-        val raw = storage.read()
-        if (!raw.isNullOrBlank()) {
-            runCatching { KaoriJson.decodeFromString<ScrobbleQueueSnapshot>(raw) }
-                .getOrNull()
-                ?.let { snapshot ->
-                    snapshot.pending.forEach { item ->
-                        if (pendingItems.none { it.dedupeKey == item.dedupeKey }) {
-                            pendingItems.add(item)
-                        }
-                    }
-                    snapshot.sentKeys.forEach(::rememberSentKey)
-                }
+        if (loadOnInit) {
+            synchronizedBlock(lock) {
+                ensureLoadedLocked()
+            }
+        }
+    }
+
+    fun reload() {
+        synchronizedBlock(lock) {
+            loaded = false
+            ensureLoadedLocked()
         }
     }
 
     val pending: List<PendingScrobble>
-        get() = pendingItems.toList()
+        get() = synchronizedBlock(lock) { pendingItems.toList() }
 
     fun shouldScrobble(positionMillis: Long, durationMillis: Long): Boolean =
         com.kaori.shared.core.playback.shouldScrobble(positionMillis, durationMillis)
 
     fun enqueue(scrobble: PendingScrobble): Boolean {
         if (scrobble.dedupeKey.isBlank()) return false
-        if (scrobble.dedupeKey in sentKeys) return false
-        if (pendingItems.any { it.dedupeKey == scrobble.dedupeKey }) return false
-        pendingItems.add(scrobble)
-        persist()
-        return true
+        return synchronizedBlock(lock) {
+            ensureLoadedLocked()
+            if (scrobble.dedupeKey in sentKeys) return@synchronizedBlock false
+            if (pendingItems.any { it.dedupeKey == scrobble.dedupeKey }) return@synchronizedBlock false
+            pendingItems.add(scrobble)
+            persistLocked()
+            true
+        }
     }
 
     fun enqueue(
@@ -95,36 +101,60 @@ class ScrobbleQueue(
     ): Int = mutex.withLock {
         var sent = 0
         while (true) {
-            val next = pendingItems.firstOrNull { it.serverId == serverId } ?: break
+            val next = synchronizedBlock(lock) {
+                ensureLoadedLocked()
+                pendingItems.firstOrNull { it.serverId == serverId }
+            } ?: break
             try {
                 sender(next)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SubsonicApiException) {
                 if (e.isCredentialError) {
-                    persist()
+                    synchronizedBlock(lock) { persistLocked() }
                     return@withLock sent
                 }
                 if (e.code == SubsonicErrorCodes.NOT_FOUND) {
-                    pendingItems.remove(next)
-                    persist()
+                    synchronizedBlock(lock) {
+                        pendingItems.remove(next)
+                        persistLocked()
+                    }
                     continue
                 }
-                persist()
+                synchronizedBlock(lock) { persistLocked() }
                 return@withLock sent
             } catch (_: Exception) {
-                persist()
+                synchronizedBlock(lock) { persistLocked() }
                 return@withLock sent
             }
-            pendingItems.remove(next)
-            rememberSentKey(next.dedupeKey)
-            persist()
+            synchronizedBlock(lock) {
+                pendingItems.remove(next)
+                rememberSentKeyLocked(next.dedupeKey)
+                persistLocked()
+            }
             sent++
         }
         sent
     }
 
-    private fun rememberSentKey(key: String) {
+    private fun ensureLoadedLocked() {
+        if (loaded) return
+        loaded = true
+        val raw = storage.read()
+        if (raw.isNullOrBlank()) return
+        runCatching { KaoriJson.decodeFromString<ScrobbleQueueSnapshot>(raw) }
+            .getOrNull()
+            ?.let { snapshot ->
+                snapshot.sentKeys.forEach(::rememberSentKeyLocked)
+                snapshot.pending.forEach { item ->
+                    if (item.dedupeKey !in sentKeys && pendingItems.none { it.dedupeKey == item.dedupeKey }) {
+                        pendingItems.add(item)
+                    }
+                }
+            }
+    }
+
+    private fun rememberSentKeyLocked(key: String) {
         if (sentKeys.add(key)) {
             sentOrder.add(key)
             while (sentOrder.size > MAX_SENT_KEYS) {
@@ -134,7 +164,7 @@ class ScrobbleQueue(
         }
     }
 
-    private fun persist() {
+    private fun persistLocked() {
         val snapshot = ScrobbleQueueSnapshot(
             pending = pendingItems.toList(),
             sentKeys = sentOrder.toList(),

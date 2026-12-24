@@ -11,6 +11,7 @@ import coil3.annotation.DelicateCoilApi
 import coil3.compose.LocalPlatformContext
 import com.kaori.shared.core.cache.AudioCacheManager
 import com.kaori.shared.core.cache.DEFAULT_COVER_DISK_CACHE_BYTES
+import com.kaori.shared.core.cache.FALLBACK_AUDIO_CACHE_LIMIT_BYTES
 import com.kaori.shared.core.cache.buildKaoriImageLoader
 import com.kaori.shared.core.cache.createPlatformAudioCacheFileSystem
 import com.kaori.shared.core.data.createPlatformSettingsRepository
@@ -36,9 +37,9 @@ fun KaoriApp(
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
     val settingsRepository = remember { createPlatformSettingsRepository() }
-    val initialCoverCacheLimitBytes = remember(settingsRepository) {
-        settingsRepository.load().coverCacheLimitBytes.takeIf { it > 0L } ?: DEFAULT_COVER_DISK_CACHE_BYTES
-    }
+    val preloadedSettings = remember(settingsRepository) { settingsRepository.load() }
+    val initialCoverCacheLimitBytes = preloadedSettings.coverCacheLimitBytes
+        .takeIf { it > 0L } ?: DEFAULT_COVER_DISK_CACHE_BYTES
     remember(initialCoverCacheLimitBytes) {
         runCatching {
             SingletonImageLoader.setSafe { context ->
@@ -50,15 +51,19 @@ fun KaoriApp(
     val libraryCatalogStore = remember { LibraryCatalogStore(createLibraryCatalogStorage()) }
     val playbackSessionStore = remember { PlaybackSessionStore(createPlaybackSessionStorage()) }
     val audioEngine = remember { createPlatformAudioPlayerEngine() }
-    val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage()) }
+    val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage(), loadOnInit = false) }
     val lrclibClient = remember { LrclibClient() }
     val audioCacheManager = remember {
         AudioCacheManager(
             fileSystem = createPlatformAudioCacheFileSystem(),
+            maxBytes = FALLBACK_AUDIO_CACHE_LIMIT_BYTES,
+            loadOnInit = false,
         )
     }
     val controller = remember(
         initialState,
+        settingsRepository,
+        preloadedSettings,
         audioEngine,
         scrobbleQueue,
         contributorIndex,
@@ -77,6 +82,7 @@ fun KaoriApp(
             libraryCatalogStore = libraryCatalogStore,
             playbackSessionStore = playbackSessionStore,
             lrclibClient = lrclibClient,
+            preloadedSettings = preloadedSettings,
         )
     }
     DisposableEffect(controller) {

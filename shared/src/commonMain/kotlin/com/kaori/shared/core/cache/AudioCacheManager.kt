@@ -13,6 +13,8 @@ expect fun createPlatformAudioCacheFileSystem(): AudioCacheFileSystem
 
 expect fun platformAudioCacheSizeBytes(): Long
 
+expect fun platformAudioCacheStats(): CacheDirectoryStats
+
 expect fun platformClearAudioCache()
 
 const val MIN_AUDIO_CACHE_LIMIT_BYTES: Long = 512L * 1024 * 1024
@@ -69,6 +71,7 @@ class AudioCacheManager(
     private val fileSystem: AudioCacheFileSystem,
     maxBytes: Long = defaultAudioCacheLimitBytes(getAvailableStorageBytes()),
     private val clock: () -> Long = { currentEpochMillis() },
+    loadOnInit: Boolean = true,
 ) {
     private val lock = Any()
     private val entries = LinkedHashMap<String, CacheEntry>()
@@ -77,8 +80,10 @@ class AudioCacheManager(
     private var loaded = false
 
     init {
-        synchronizedBlock(lock) {
-            ensureLoadedLocked()
+        if (loadOnInit) {
+            synchronizedBlock(lock) {
+                ensureLoadedLocked()
+            }
         }
     }
 
@@ -139,6 +144,24 @@ class AudioCacheManager(
         ensureLoadedLocked()
         refreshFromDiskLocked()
         totalSizeLocked()
+    }
+
+    fun fileCount(): Int = synchronizedBlock(lock) {
+        ensureLoadedLocked()
+        refreshFromDiskLocked()
+        entries.size
+    }
+
+    fun directoryPath(): String = fileSystem.directoryPath()
+
+    fun stats(): CacheDirectoryStats = synchronizedBlock(lock) {
+        ensureLoadedLocked()
+        refreshFromDiskLocked()
+        CacheDirectoryStats(
+            path = fileSystem.directoryPath(),
+            fileCount = entries.size,
+            totalBytes = totalSizeLocked(),
+        )
     }
 
     fun clear() {

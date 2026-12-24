@@ -16,6 +16,12 @@ actual fun platformAudioCacheSizeBytes(): Long = runCatching {
     platformAudioCacheManager().totalSizeBytes()
 }.getOrDefault(0L)
 
+actual fun platformAudioCacheStats(): CacheDirectoryStats = runCatching {
+    platformAudioCacheManager().stats()
+}.getOrElse {
+    CacheDirectoryStats(path = defaultAudioCacheDirectory().absolutePath)
+}
+
 actual fun platformClearAudioCache() {
     runCatching { platformAudioCacheManager().clear() }
 }

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.kaori.shared.core.cache.stableCoverCacheKey
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.theme.AppAccents
@@ -205,15 +206,22 @@ fun ArtworkCover(
     ) {
         if (!artworkUrl.isNullOrBlank()) {
             val context = LocalPlatformContext.current
-            val model = remember(context, artworkUrl, placeholderMemoryCacheKey) {
-                if (!placeholderMemoryCacheKey.isNullOrBlank() && placeholderMemoryCacheKey != artworkUrl) {
-                    ImageRequest.Builder(context)
-                        .data(artworkUrl)
-                        .placeholderMemoryCacheKey(placeholderMemoryCacheKey)
-                        .build()
-                } else {
-                    artworkUrl
-                }
+            val cacheKey = stableCoverCacheKey(artworkUrl)
+            val placeholderKey = placeholderMemoryCacheKey
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::stableCoverCacheKey)
+                ?.takeIf { it != cacheKey }
+            val model = remember(context, artworkUrl, cacheKey, placeholderKey) {
+                ImageRequest.Builder(context)
+                    .data(artworkUrl)
+                    .memoryCacheKey(cacheKey)
+                    .diskCacheKey(cacheKey)
+                    .apply {
+                        if (placeholderKey != null) {
+                            placeholderMemoryCacheKey(placeholderKey)
+                        }
+                    }
+                    .build()
             }
             AsyncImage(
                 model = model,

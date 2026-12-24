@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.kaori.shared.core.cache.CacheDirectoryStats
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
 import com.kaori.shared.core.cache.getAvailableStorageBytes
 import com.kaori.shared.core.model.AuthMode
@@ -868,17 +869,13 @@ private fun CacheSettingsPage(
         state.indexSyncing -> state.indexSyncProgress?.let { "正在同步 · $it" } ?: "正在同步…"
         else -> "已索引 ${state.indexStats.trackCount} 首 · ${state.indexStats.personCount} 位演职员"
     }
-    var audioCacheBytes by remember { mutableStateOf(0L) }
-    var coverCacheBytes by remember { mutableStateOf(0L) }
+    var audioCacheStats by remember { mutableStateOf(CacheDirectoryStats()) }
+    var coverCacheStats by remember { mutableStateOf(CacheDirectoryStats()) }
     var pendingClearAudioCache by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.playbackPreferences.audioCacheLimitBytes, state.playbackPreferences.coverCacheLimitBytes) {
-        audioCacheBytes = controller.audioCacheSizeBytes()
-        coverCacheBytes = controller.coverCacheSize()
-    }
-    LaunchedEffect(Unit) {
-        audioCacheBytes = controller.audioCacheSizeBytes()
-        coverCacheBytes = controller.coverCacheSize()
+        audioCacheStats = controller.audioCacheStats()
+        coverCacheStats = controller.coverCacheStats()
     }
 
     SubpageScaffold(
@@ -918,8 +915,8 @@ private fun CacheSettingsPage(
                         },
                     )
                     SegmentedCardItem(
-                        title = "音频缓存占用",
-                        subtitle = formatByteSize(audioCacheBytes),
+                        title = "音频缓存",
+                        subtitle = formatCacheStatsSubtitle(audioCacheStats),
                         isTop = false,
                         isBottom = false,
                         onClick = null,
@@ -927,9 +924,14 @@ private fun CacheSettingsPage(
                             ServerActionButton(
                                 label = "清空",
                                 color = scheme.primary,
-                                enabled = audioCacheBytes > 0L,
+                                enabled = audioCacheStats.totalBytes > 0L || audioCacheStats.fileCount > 0,
                                 onClick = { pendingClearAudioCache = true },
                             )
+                        },
+                        extraContent = if (audioCacheStats.path.isNotBlank()) {
+                            { CachePathCopyRow(path = audioCacheStats.path) }
+                        } else {
+                            null
                         },
                     )
                     ChoiceSettingRow(
@@ -950,8 +952,8 @@ private fun CacheSettingsPage(
                         },
                     )
                     SegmentedCardItem(
-                        title = "封面缓存占用",
-                        subtitle = formatByteSize(coverCacheBytes),
+                        title = "封面缓存",
+                        subtitle = formatCacheStatsSubtitle(coverCacheStats),
                         isTop = false,
                         isBottom = false,
                         onClick = null,
@@ -959,14 +961,19 @@ private fun CacheSettingsPage(
                             ServerActionButton(
                                 label = "清空",
                                 color = scheme.primary,
-                                enabled = coverCacheBytes > 0L,
+                                enabled = coverCacheStats.totalBytes > 0L || coverCacheStats.fileCount > 0,
                                 onClick = {
                                     scope.launch {
                                         controller.clearCoverCache()
-                                        coverCacheBytes = controller.coverCacheSize()
+                                        coverCacheStats = controller.coverCacheStats()
                                     }
                                 },
                             )
+                        },
+                        extraContent = if (coverCacheStats.path.isNotBlank()) {
+                            { CachePathCopyRow(path = coverCacheStats.path) }
+                        } else {
+                            null
                         },
                     )
                     SegmentedCardItem(
@@ -1020,6 +1027,14 @@ private fun CacheSettingsPage(
                     )
                 }
             }
+            item(key = "cacheHint") {
+                Text(
+                    text = "缓存位于应用缓存目录，系统空间不足时可能自动清理",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
     }
 
@@ -1034,7 +1049,7 @@ private fun CacheSettingsPage(
                         pendingClearAudioCache = false
                         scope.launch {
                             controller.clearAudioCache()
-                            audioCacheBytes = controller.audioCacheSizeBytes()
+                            audioCacheStats = controller.audioCacheStats()
                         }
                     },
                 ) {
@@ -1050,6 +1065,65 @@ private fun CacheSettingsPage(
                     Text("取消")
                 }
             },
+        )
+    }
+}
+
+private fun formatCacheStatsSubtitle(stats: CacheDirectoryStats): String =
+    "${formatByteSize(stats.totalBytes)} · ${stats.fileCount} 个文件"
+
+private fun compactCachePath(path: String): String {
+    if (path.isBlank()) return ""
+    val normalized = path.replace('\\', '/')
+    val kaoriIdx = normalized.indexOf("/.kaori/")
+    if (kaoriIdx >= 0) {
+        return "~${normalized.substring(kaoriIdx)}"
+    }
+    val cacheIdx = normalized.indexOf("/cache/")
+    if (cacheIdx >= 0) {
+        return normalized.substring(cacheIdx + 1)
+    }
+    return path
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun CachePathCopyRow(path: String) {
+    val scheme = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(path) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_600L)
+            copied = false
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) {
+                clipboard.setText(AnnotatedString(path))
+                copied = true
+            }
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = if (copied) "已复制路径" else compactCachePath(path),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (copied) scheme.primary else scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Icon(
+            imageVector = if (copied) KaoriIcons.Check else KaoriIcons.ContentCopy,
+            contentDescription = "复制缓存路径",
+            tint = if (copied) scheme.primary else scheme.onSurfaceVariant,
+            modifier = Modifier.size(14.dp),
         )
     }
 }

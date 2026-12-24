@@ -1,12 +1,14 @@
 package com.kaori.shared.state
 
 import com.kaori.shared.core.cache.AudioCacheManager
+import com.kaori.shared.core.cache.CacheDirectoryStats
 import com.kaori.shared.core.cache.clearCoverCache as clearPlatformCoverCache
-import com.kaori.shared.core.cache.coverCacheSizeBytes as platformCoverCacheSizeBytes
+import com.kaori.shared.core.cache.coverCacheStats as platformCoverCacheStats
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
 import com.kaori.shared.core.cache.getAvailableStorageBytes
-import com.kaori.shared.core.cache.platformAudioCacheSizeBytes
+import com.kaori.shared.core.cache.platformAudioCacheStats
 import com.kaori.shared.core.cache.platformClearAudioCache
+import com.kaori.shared.core.cache.readCoverCacheBytes as readPlatformCoverCacheBytes
 import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.data.toPersisted
@@ -239,13 +241,16 @@ class KaoriAppController(
     private val libraryCatalogStore: LibraryCatalogStore? = null,
     private val playbackSessionStore: PlaybackSessionStore? = null,
     private val lrclibClient: LrclibClient? = null,
+    preloadedSettings: PersistedSettings? = null,
 ) {
+    private val asyncStartupHydration: Boolean = preloadedSettings != null
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var activeClient: OpenSubsonicClient? = null
     private var ownedArtworkHttpClient: HttpClient? = null
+    private var hydrationJob: Job? = null
     private var homeJob: Job? = null
     private val libraryJobs = mutableMapOf<LibrarySection, Job>()
     private var albumJob: Job? = null
@@ -276,10 +281,12 @@ class KaoriAppController(
     private var indexSyncToken: Long = 0L
 
     init {
-        scrobbleQueue?.let { queue ->
-            val pendingCount = queue.pending.size
-            if (pendingCount > 0) {
-                _state.update { it.copy(scrobblePendingCount = pendingCount) }
+        if (!asyncStartupHydration) {
+            scrobbleQueue?.let { queue ->
+                val pendingCount = queue.pending.size
+                if (pendingCount > 0) {
+                    _state.update { it.copy(scrobblePendingCount = pendingCount) }
+                }
             }
         }
         KaoriMediaSessionActions.register(
@@ -305,32 +312,83 @@ class KaoriAppController(
             }
         }
         val repository = settingsRepository
-        if (repository != null) {
-            val persisted = repository.load()
-            val resolvedCacheLimit = if (persisted.audioCacheLimitBytes > 0L) {
-                persisted.audioCacheLimitBytes
-            } else {
-                defaultAudioCacheLimitBytes(getAvailableStorageBytes())
-            }
-            val resolvedPrefs = persisted.toPlaybackPreferences().copy(
-                audioCacheLimitBytes = resolvedCacheLimit,
-            )
-            if (persisted.audioCacheLimitBytes <= 0L) {
-                runCatching { repository.save(resolvedPrefs.applyTo(persisted)) }
-            }
+        val persisted = preloadedSettings ?: repository?.load()
+        if (persisted != null) {
             val activeId = persisted.activeServerId
                 ?.takeIf { id -> persisted.servers.any { it.id == id } }
                 ?: persisted.servers.firstOrNull()?.id
-            _state.update {
-                it.copy(
-                    appearance = persisted.appearance.toAppearance(),
-                    servers = persisted.servers,
-                    activeServerId = activeId,
-                    playbackPreferences = resolvedPrefs,
+            if (asyncStartupHydration) {
+                val initialPrefs = persisted.toPlaybackPreferences()
+                _state.update {
+                    it.copy(
+                        appearance = persisted.appearance.toAppearance(),
+                        servers = persisted.servers,
+                        activeServerId = activeId,
+                        playbackPreferences = initialPrefs,
+                    )
+                }
+                if (activeId != null) {
+                    bindActiveClient(activeId, refresh = true)
+                } else if (scrobbleQueue != null) {
+                    scope.launch {
+                        scrobbleQueue.reload()
+                        refreshScrobblePendingCount()
+                    }
+                }
+                scope.launch {
+                    val savedLimit = persisted.audioCacheLimitBytes
+                    val resolvedLimit = if (savedLimit > 0L) {
+                        savedLimit
+                    } else {
+                        val computed = defaultAudioCacheLimitBytes(getAvailableStorageBytes())
+                        var updatedFromUnset = false
+                        _state.update { state ->
+                            if (state.playbackPreferences.audioCacheLimitBytes <= 0L) {
+                                updatedFromUnset = true
+                                state.copy(
+                                    playbackPreferences = state.playbackPreferences.copy(
+                                        audioCacheLimitBytes = computed,
+                                    ),
+                                )
+                            } else {
+                                updatedFromUnset = false
+                                state
+                            }
+                        }
+                        if (updatedFromUnset && repository != null) {
+                            runCatching { persistSettings() }
+                        }
+                        computed
+                    }
+                    val effectiveLimit = _state.value.playbackPreferences.audioCacheLimitBytes
+                        .takeIf { it > 0L } ?: resolvedLimit
+                    if (effectiveLimit > 0L) {
+                        audioCacheManager?.setLimitBytes(effectiveLimit)
+                    }
+                }
+            } else {
+                val resolvedCacheLimit = if (persisted.audioCacheLimitBytes > 0L) {
+                    persisted.audioCacheLimitBytes
+                } else {
+                    defaultAudioCacheLimitBytes(getAvailableStorageBytes())
+                }
+                val resolvedPrefs = persisted.toPlaybackPreferences().copy(
+                    audioCacheLimitBytes = resolvedCacheLimit,
                 )
-            }
-            if (activeId != null) {
-                bindActiveClient(activeId, refresh = true)
+                if (persisted.audioCacheLimitBytes <= 0L && repository != null) {
+                    runCatching { repository.save(resolvedPrefs.applyTo(persisted)) }
+                }
+                _state.update {
+                    it.copy(
+                        appearance = persisted.appearance.toAppearance(),
+                        servers = persisted.servers,
+                        activeServerId = activeId,
+                        playbackPreferences = resolvedPrefs,
+                    )
+                }
+                if (activeId != null) {
+                    bindActiveClient(activeId, refresh = true)
+                }
             }
         } else {
             val activeId = _state.value.activeServerId
@@ -342,11 +400,21 @@ class KaoriAppController(
         if (_state.value.currentTrack == null &&
             (engineSnapshot.status == PlaybackStatus.Playing || engineSnapshot.status == PlaybackStatus.Paused)
         ) {
-            restorePlaybackSessionOnReconnect(engineSnapshot)
+            if (asyncStartupHydration) {
+                scope.launch {
+                    if (_state.value.currentTrack == null) {
+                        restorePlaybackSessionOnReconnect(audioEngine.state.value)
+                    }
+                }
+            } else {
+                restorePlaybackSessionOnReconnect(engineSnapshot)
+            }
         }
-        val initialCacheLimit = _state.value.playbackPreferences.audioCacheLimitBytes
-        if (initialCacheLimit > 0L) {
-            audioCacheManager?.setLimitBytes(initialCacheLimit)
+        if (!asyncStartupHydration) {
+            val initialCacheLimit = _state.value.playbackPreferences.audioCacheLimitBytes
+            if (initialCacheLimit > 0L) {
+                audioCacheManager?.setLimitBytes(initialCacheLimit)
+            }
         }
         val startupState = _state.value
         if (
@@ -1177,8 +1245,8 @@ class KaoriAppController(
         if (indexSyncJob?.isActive == true) return
         val token = ++indexSyncToken
         _state.update { it.copy(indexSyncing = true, indexSyncProgress = null) }
-        refreshIndexStats()
         indexSyncJob = scope.launch {
+            refreshIndexStats()
             try {
                 val albums = client.getAllAlbums()
                 if (activeClient !== client) return@launch
@@ -1863,15 +1931,21 @@ class KaoriAppController(
         val cacheable: Boolean,
     )
 
-    suspend fun audioCacheSizeBytes(): Long = withContext(Dispatchers.Default) {
+    suspend fun audioCacheStats(): CacheDirectoryStats = withContext(Dispatchers.Default) {
         val manager = audioCacheManager
         if (manager == null || manager.usesPlatformStorage) {
-            val platformBytes = runCatching { platformAudioCacheSizeBytes() }.getOrDefault(0L)
-            if (platformBytes > 0L) platformBytes else manager?.totalSizeBytes() ?: 0L
+            val platformStats = runCatching { platformAudioCacheStats() }.getOrDefault(CacheDirectoryStats())
+            if (platformStats.totalBytes > 0L || platformStats.fileCount > 0 || platformStats.path.isNotBlank()) {
+                platformStats
+            } else {
+                manager?.stats() ?: CacheDirectoryStats()
+            }
         } else {
-            manager.totalSizeBytes()
+            manager.stats()
         }
     }
+
+    suspend fun audioCacheSizeBytes(): Long = audioCacheStats().totalBytes
 
     suspend fun clearAudioCache() {
         withContext(Dispatchers.Default) {
@@ -1885,9 +1959,11 @@ class KaoriAppController(
         }
     }
 
-    suspend fun coverCacheSize(): Long = withContext(Dispatchers.Default) {
-        runCatching { platformCoverCacheSizeBytes() }.getOrDefault(0L)
+    suspend fun coverCacheStats(): CacheDirectoryStats = withContext(Dispatchers.Default) {
+        runCatching { platformCoverCacheStats() }.getOrDefault(CacheDirectoryStats())
     }
+
+    suspend fun coverCacheSize(): Long = coverCacheStats().totalBytes
 
     suspend fun clearCoverCache() {
         withContext(Dispatchers.Default) {
@@ -2855,6 +2931,8 @@ class KaoriAppController(
     private suspend fun fetchArtworkBytes(url: String): ByteArray? {
         val custom = artworkBytesFetcher
         if (custom != null) return custom(url)
+        val cached = runCatching { readPlatformCoverCacheBytes(url) }.getOrNull()
+        if (cached != null && cached.isNotEmpty()) return cached
         val http = ownedArtworkHttpClient ?: createKaoriHttpClient().also { ownedArtworkHttpClient = it }
         val response = http.get(url)
         if (!response.status.isSuccess()) return null
@@ -2991,13 +3069,13 @@ class KaoriAppController(
         activeClient = config?.let { clientFactory.create(it) }
         contributorIndex?.updateCoverUrlProvider { id, size -> activeClient?.coverArtUrl(id, size) }
         val boundClient = activeClient
-        val restoredSession = if (config != null && boundClient != null) {
+        val restoredSession = if (!asyncStartupHydration && config != null && boundClient != null) {
             loadStoredSession(config.id)
         } else {
             null
         }
         restoredPlaybackPending = restoredSession != null
-        val cachedCatalog: LibraryCatalog? = if (config != null && boundClient != null) {
+        val cachedCatalog: LibraryCatalog? = if (!asyncStartupHydration && config != null && boundClient != null) {
             runCatching {
                 libraryCatalogStore?.load(config.id) { id, size -> boundClient.coverArtUrl(id, size) }
             }.getOrNull()
@@ -3103,8 +3181,86 @@ class KaoriAppController(
             )
         }
         if (config != null && boundClient != null) {
-            refreshIndexStats()
-            launchScrobbleFlush(boundClient, config.id)
+            if (asyncStartupHydration) {
+                hydrationJob = scope.launch {
+                    scrobbleQueue?.reload()
+                    if (activeClient !== boundClient) return@launch
+                    refreshScrobblePendingCount()
+                    launchScrobbleFlush(boundClient, config.id)
+
+                    val asyncSession = loadStoredSession(config.id)
+                    if (activeClient !== boundClient) return@launch
+                    if (asyncSession != null) {
+                        var appliedSession = false
+                        _state.update { state ->
+                            if (state.queue.isNotEmpty() || currentLoadedTrackId != null) {
+                                return@update state
+                            }
+                            appliedSession = true
+                            val index = asyncSession.currentTrackIndex.coerceIn(0, asyncSession.queue.lastIndex)
+                            val restoredTrack = asyncSession.queue.getOrNull(index)
+                            val restoredDuration = restoredTrack
+                                ?.durationSeconds
+                                ?.coerceAtLeast(0)
+                                ?.toLong()
+                                ?.times(1000L) ?: 0L
+                            state.copy(
+                                queue = asyncSession.queue,
+                                currentTrackIndex = index,
+                                playbackSource = asyncSession.playbackSource,
+                                isPlaying = false,
+                                playback = PlaybackSnapshot(
+                                    positionMillis = asyncSession.positionMillis.coerceAtLeast(0L),
+                                    durationMillis = restoredDuration,
+                                ),
+                            )
+                        }
+                        if (appliedSession && currentLoadedTrackId == null && lastPlaybackStatus == PlaybackStatus.Idle) {
+                            restoredPlaybackPending = true
+                        }
+                    }
+
+                    val asyncCatalog = runCatching {
+                        libraryCatalogStore?.load(config.id) { id, size -> boundClient.coverArtUrl(id, size) }
+                    }.getOrNull()
+                    if (activeClient !== boundClient) return@launch
+                    if (asyncCatalog != null) {
+                        _state.update { state ->
+                            state.copy(
+                                libraryAlbums = if (LibrarySection.Albums !in state.loadedLibrarySections && state.libraryAlbums.isEmpty()) {
+                                    asyncCatalog.albums
+                                } else {
+                                    state.libraryAlbums
+                                },
+                                libraryArtists = if (LibrarySection.Artists !in state.loadedLibrarySections && state.libraryArtists.isEmpty()) {
+                                    asyncCatalog.artists
+                                } else {
+                                    state.libraryArtists
+                                },
+                                libraryPlaylists = if (LibrarySection.Playlists !in state.loadedLibrarySections && state.libraryPlaylists.isEmpty()) {
+                                    asyncCatalog.playlists
+                                } else {
+                                    state.libraryPlaylists
+                                },
+                                libraryGenres = if (LibrarySection.Genres !in state.loadedLibrarySections && state.libraryGenres.isEmpty()) {
+                                    asyncCatalog.genres
+                                } else {
+                                    state.libraryGenres
+                                },
+                            )
+                        }
+                    }
+
+                    val stats = runCatching { contributorIndex?.stats(config.id) }.getOrNull()
+                    if (activeClient !== boundClient) return@launch
+                    if (stats != null) {
+                        _state.update { it.copy(indexStats = stats) }
+                    }
+                }
+            } else {
+                refreshIndexStats()
+                launchScrobbleFlush(boundClient, config.id)
+            }
             serverCapabilitiesJob = scope.launch {
                 val result = try {
                     boundClient.testConnection()
@@ -3130,6 +3286,8 @@ class KaoriAppController(
     }
 
     private fun cancelDataJobs() {
+        hydrationJob?.cancel()
+        hydrationJob = null
         homeJob?.cancel()
         homeJob = null
         libraryJobs.values.forEach { it.cancel() }

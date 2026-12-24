@@ -12,6 +12,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.kaori.shared.core.cache.CacheDirectoryStats
 import com.kaori.shared.core.cache.FALLBACK_AUDIO_CACHE_LIMIT_BYTES
 import com.kaori.shared.core.cache.audioCacheKey
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
@@ -56,6 +57,22 @@ object KaoriAndroidAudioCache {
     fun cacheSpaceBytes(context: Context? = null): Long {
         val cache = simpleCache ?: context?.let { runCatching { get(it) }.getOrNull() } ?: return 0L
         return runCatching { cache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
+    }
+
+    fun cacheStats(context: Context? = null): CacheDirectoryStats {
+        val appContext = context?.applicationContext
+        val dir = appContext?.let { cacheDirectory(it) }
+        val cache = simpleCache ?: appContext?.let { runCatching { get(it) }.getOrNull() }
+        if (cache == null) {
+            return CacheDirectoryStats(path = dir?.absolutePath.orEmpty())
+        }
+        val bytes = runCatching { cache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
+        val count = runCatching { ArrayList(cache.keys).size }.getOrDefault(0)
+        return CacheDirectoryStats(
+            path = dir?.absolutePath.orEmpty(),
+            fileCount = count,
+            totalBytes = bytes,
+        )
     }
 
     fun clear(context: Context? = null) {
@@ -165,6 +182,10 @@ fun clearKaoriAndroidAudioCache(context: Context? = null) {
 
 fun kaoriAndroidAudioCacheSizeBytes(context: Context? = null): Long {
     return KaoriAndroidAudioCache.cacheSpaceBytes(context)
+}
+
+fun kaoriAndroidAudioCacheStats(context: Context? = null): CacheDirectoryStats {
+    return KaoriAndroidAudioCache.cacheStats(context)
 }
 
 internal fun buildAuthFreeAudioCacheKey(

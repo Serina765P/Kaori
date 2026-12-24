@@ -1,5 +1,7 @@
 package com.kaori.shared.core.cache
 
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -12,14 +14,63 @@ private fun coverCacheDirectory(): File {
 actual fun coverCacheDirectoryPath(): String = coverCacheDirectory().absolutePath
 
 actual fun clearCoverCache() {
-    runCatching { coverCacheDirectory().deleteRecursively() }
+    val cleared = runCatching {
+        val loader = SingletonImageLoader.get(PlatformContext.INSTANCE)
+        loader.memoryCache?.clear()
+        val diskCache = loader.diskCache
+        if (diskCache != null) {
+            diskCache.clear()
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+    if (!cleared) {
+        runCatching { coverCacheDirectory().deleteRecursively() }
+    }
 }
 
-actual fun coverCacheSizeBytes(): Long = runCatching {
+actual fun coverCacheSizeBytes(): Long = coverCacheStats().totalBytes
+
+actual fun coverCacheStats(): CacheDirectoryStats {
     val directory = coverCacheDirectory()
-    if (!directory.exists()) return@runCatching 0L
-    directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-}.getOrDefault(0L)
+    return runCatching {
+        if (!directory.exists()) {
+            CacheDirectoryStats(path = directory.absolutePath)
+        } else {
+            var count = 0
+            var bytes = 0L
+            directory.walkTopDown().forEach { file ->
+                if (file.isFile) {
+                    bytes += file.length()
+                    if (file.name.endsWith(".1")) {
+                        count++
+                    }
+                }
+            }
+            CacheDirectoryStats(
+                path = directory.absolutePath,
+                fileCount = count,
+                totalBytes = bytes,
+            )
+        }
+    }.getOrElse {
+        CacheDirectoryStats(path = directory.absolutePath)
+    }
+}
+
+actual fun readCoverCacheBytes(url: String): ByteArray? {
+    val key = stableCoverCacheKey(url)
+    return runCatching {
+        val diskCache = SingletonImageLoader.get(PlatformContext.INSTANCE).diskCache ?: return@runCatching null
+        val snapshot = diskCache.openSnapshot(key) ?: return@runCatching null
+        try {
+            snapshot.data.toFile().readBytes()
+        } finally {
+            snapshot.close()
+        }
+    }.getOrNull()
+}
 
 internal actual fun createPlatformCoverDiskCache(maxDiskCacheBytes: Long): DiskCache =
     DiskCache.Builder()
