@@ -90,8 +90,6 @@ fun HomeScreen(
                 .collapsingTopBarOffset { topBarState.heightOffset }
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
                 top = MainTopBarExpandedHeight,
                 bottom = 24.dp + contentBottomPadding,
             ),
@@ -99,7 +97,10 @@ fun HomeScreen(
         ) {
             if (quickItems.isNotEmpty()) {
                 item(key = "quick-access") {
-                    QuickAccessGrid(items = quickItems)
+                    QuickAccessGrid(
+                        items = quickItems,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                 }
             }
 
@@ -110,6 +111,7 @@ fun HomeScreen(
                         body = "先添加一台 Navidrome 服务器",
                         actionLabel = "去设置",
                         onAction = { controller.selectTab(KaoriTab.Settings) },
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
             } else {
@@ -120,13 +122,17 @@ fun HomeScreen(
                                 state = state,
                                 onSettings = { controller.selectTab(KaoriTab.Settings) },
                                 onRetry = controller::refreshHome,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
                     }
 
                     state.homeLoading && feed.isEmpty -> {
                         item(key = "loading") {
-                            LoadingCard("正在载入…")
+                            LoadingCard(
+                                "正在载入…",
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
                     }
 
@@ -137,6 +143,7 @@ fun HomeScreen(
                                 body = "",
                                 actionLabel = "刷新",
                                 onAction = controller::refreshHome,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
                     }
@@ -189,12 +196,16 @@ fun HomeScreen(
                                     state = state,
                                     onSettings = { controller.selectTab(KaoriTab.Settings) },
                                     onRetry = controller::refreshHome,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
                                 )
                             }
                         }
                         if (state.homeLoading) {
                             item(key = "refreshing") {
-                                LoadingCard("正在载入…")
+                                LoadingCard(
+                                    "正在载入…",
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
                             }
                         }
                     }
@@ -238,8 +249,14 @@ private fun buildQuickAccessItems(
 }
 
 @Composable
-private fun QuickAccessGrid(items: List<QuickAccessItem>) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun QuickAccessGrid(
+    items: List<QuickAccessItem>,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         items.chunked(2).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -307,6 +324,7 @@ private fun HomeErrorCard(
     state: KaoriUiState,
     onSettings: () -> Unit,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val credentialError = state.homeErrorIsCredential
     MessageCard(
@@ -314,6 +332,7 @@ private fun HomeErrorCard(
         body = state.homeError.orEmpty(),
         actionLabel = if (credentialError) "去设置" else "重试",
         onAction = if (credentialError) onSettings else onRetry,
+        modifier = modifier,
         isError = true,
     )
 }
@@ -328,10 +347,12 @@ private fun AlbumShelfSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
             title = title,
+            modifier = Modifier.padding(horizontal = 16.dp),
             trailing = action,
         )
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(albums, key = { it.id }) { album ->

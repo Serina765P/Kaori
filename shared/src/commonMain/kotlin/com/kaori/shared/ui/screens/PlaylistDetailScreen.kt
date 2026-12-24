@@ -345,12 +345,12 @@ private fun PlaylistTrackRow(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .clickable { controller.openCredits(track) },
+                    .clickable { controller.openTrackActions(track) },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = KaoriIcons.MoreHoriz,
-                    contentDescription = "查看演职员",
+                    contentDescription = "更多操作",
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )

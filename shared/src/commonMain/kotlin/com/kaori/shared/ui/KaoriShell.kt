@@ -89,10 +89,12 @@ import com.kaori.shared.core.model.Track
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
+import com.kaori.shared.state.LibrarySection
 import com.kaori.shared.state.SettingsSection
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.theme.usesDarkSurfaces
+import com.kaori.shared.ui.components.AddToPlaylistSheet
 import com.kaori.shared.ui.components.ArtistPickerSheet
 import com.kaori.shared.ui.components.CreditsSheet
 import com.kaori.shared.ui.components.LiquidBottomBar
@@ -245,7 +247,8 @@ fun KaoriShell(
         nowPlayingBackProgress.snapTo(0f)
     }
 
-    val hasModalOverlay = state.trackActionsTrack != null ||
+    val hasModalOverlay = state.addToPlaylistTrack != null ||
+        state.trackActionsTrack != null ||
         state.artistPickerTrack != null ||
         state.creditsTrack != null ||
         state.queueOpen ||
@@ -306,6 +309,10 @@ fun KaoriShell(
     var lastCreditsTrack by remember { mutableStateOf<Track?>(null) }
     if (state.creditsTrack != null) {
         lastCreditsTrack = state.creditsTrack
+    }
+    var lastAddToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    if (state.addToPlaylistTrack != null) {
+        lastAddToPlaylistTrack = state.addToPlaylistTrack
     }
 
     val nowPlayingScrimTarget = if (nowPlayingVisible) {
@@ -681,6 +688,8 @@ fun KaoriShell(
                                             glassEnabled = glassPanels,
                                             onClose = controller::closeQueue,
                                             onSelectTrack = { index -> controller.playTrack(index) },
+                                            onRemoveTrack = controller::removeFromQueue,
+                                            onClearQueue = controller::clearQueue,
                                             modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
                                         )
                                     }
@@ -745,6 +754,8 @@ fun KaoriShell(
                                         glassEnabled = glassPanels,
                                         onClose = controller::closeQueue,
                                         onSelectTrack = { index -> controller.playTrack(index) },
+                                        onRemoveTrack = controller::removeFromQueue,
+                                        onClearQueue = controller::clearQueue,
                                     )
                                 }
                                 PlayerBar(
@@ -796,6 +807,9 @@ fun KaoriShell(
                 onSelectTrack = { index -> controller.playTrack(index) },
                 onToggleShuffle = controller::toggleShuffle,
                 onCycleRepeatMode = controller::cycleRepeatMode,
+                onMoveTrack = controller::moveQueueItem,
+                onRemoveTrack = controller::removeFromQueue,
+                onClearQueue = controller::clearQueue,
                 sleepTimerRemainingSeconds = state.sleepTimerRemainingSeconds,
                 onSelectSleepTimer = controller::setSleepTimer,
                 animatedVisibilityScope = this,
@@ -829,20 +843,45 @@ fun KaoriShell(
             val albumId = actionsTrack.albumId?.takeIf { it.isNotBlank() }
             TrackActionsSheet(
                 track = actionsTrack,
-                lyricsOpen = state.nowPlayingLyricsOpen,
+                lyricsOpen = state.nowPlayingOpen && state.nowPlayingLyricsOpen,
                 onDismiss = controller::closeTrackActions,
-                onOpenCredits = { controller.openCredits(actionsTrack) },
-                onToggleLyrics = {
+                onPlayNext = {
                     controller.closeTrackActions()
-                    controller.toggleNowPlayingLyrics()
+                    controller.playNext(actionsTrack)
+                },
+                onAddToQueue = {
+                    controller.closeTrackActions()
+                    controller.addToQueue(actionsTrack)
+                },
+                onAddToPlaylist = { controller.openAddToPlaylist(actionsTrack) },
+                onOpenCredits = { controller.openCredits(actionsTrack) },
+                onToggleLyrics = when {
+                    state.nowPlayingOpen -> {
+                        {
+                            controller.closeTrackActions()
+                            controller.toggleNowPlayingLyrics()
+                        }
+                    }
+                    state.currentTrack?.id == actionsTrack.id -> {
+                        {
+                            controller.closeTrackActions()
+                            controller.openNowPlaying()
+                            controller.setNowPlayingLyricsOpen(true)
+                        }
+                    }
+                    else -> null
                 },
                 onToggleStar = {
                     controller.closeTrackActions()
                     controller.toggleTrackStar(actionsTrack)
                 },
-                onOpenQueue = {
-                    controller.closeTrackActions()
-                    if (!state.queueOpen) controller.toggleQueue()
+                onOpenQueue = if (state.queue.isNotEmpty()) {
+                    {
+                        controller.closeTrackActions()
+                        if (!state.queueOpen) controller.toggleQueue()
+                    }
+                } else {
+                    null
                 },
                 onGoToAlbum = albumId?.let { id -> { controller.jumpToAlbum(id) } },
                 onGoToArtist = if (artistCandidates.isNotEmpty()) {
@@ -856,6 +895,35 @@ fun KaoriShell(
                     }
                 } else {
                     null
+                },
+                animatedVisibilityScope = this,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.addToPlaylistTrack != null,
+            enter = fadeIn(motionScheme.fastEffectsSpec()),
+            exit = fadeOut(motionScheme.fastEffectsSpec()),
+        ) {
+            val targetTrack = lastAddToPlaylistTrack ?: return@AnimatedVisibility
+            AddToPlaylistSheet(
+                track = targetTrack,
+                playlists = state.libraryPlaylists,
+                loading = LibrarySection.Playlists in state.loadingLibrarySections,
+                submitting = state.addToPlaylistSubmitting,
+                error = state.addToPlaylistError,
+                errorIsCredential = state.addToPlaylistErrorIsCredential,
+                onDismiss = controller::closeAddToPlaylist,
+                onSelectPlaylist = { playlist ->
+                    controller.addTrackToPlaylist(playlist.id, targetTrack)
+                },
+                onCreatePlaylistAndAdd = { name ->
+                    controller.createPlaylistAndAddTrack(name, targetTrack)
+                },
+                onGoToSettings = {
+                    controller.closeAddToPlaylist()
+                    controller.closeNowPlaying()
+                    controller.selectTab(KaoriTab.Settings)
                 },
                 animatedVisibilityScope = this,
             )

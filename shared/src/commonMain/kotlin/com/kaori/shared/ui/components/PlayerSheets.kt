@@ -5,6 +5,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,13 +36,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,14 +54,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.ArtistRef
+import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.RepeatMode
@@ -168,6 +175,9 @@ fun QueueOverlaySheet(
     onSelectTrack: (Int) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
+    onMoveTrack: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+    onRemoveTrack: (index: Int) -> Unit = {},
+    onClearQueue: () -> Unit = {},
     sleepTimerRemainingSeconds: Int? = null,
     onSelectSleepTimer: (Int?) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -181,9 +191,10 @@ fun QueueOverlaySheet(
     val activeIdx = currentTrackIndex.takeIf { it in tracks.indices }
         ?: tracks.indexOfFirst { it.id == currentTrack.id }.coerceAtLeast(0)
     var timerPickerOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeIdx, tracks.size) {
-        if (tracks.isNotEmpty() && activeIdx > 0) {
+        if (!editing && tracks.isNotEmpty() && activeIdx > 0) {
             listState.scrollToItem((activeIdx - 1).coerceAtLeast(0))
         }
     }
@@ -225,6 +236,18 @@ fun QueueOverlaySheet(
                     )
                 }
             }
+            if (tracks.isNotEmpty()) {
+                TextButton(
+                    onClick = { editing = !editing },
+                ) {
+                    Text(
+                        text = if (editing) "完成" else "编辑",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -242,6 +265,31 @@ fun QueueOverlaySheet(
         }
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.25f))
+
+        if (editing && tracks.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "${tracks.size} 首歌曲",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onClearQueue) {
+                    Text(
+                        text = "清空队列",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.error,
+                    )
+                }
+            }
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.18f))
+        }
 
         LazyColumn(
             state = listState,
@@ -264,7 +312,7 @@ fun QueueOverlaySheet(
                             if (active) AppSurfaces.insetActiveContainerColor else Color.Transparent,
                             RoundedCornerShape(12.dp),
                         )
-                        .clickable { onSelectTrack(index) }
+                        .clickable(enabled = !editing) { onSelectTrack(index) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -296,7 +344,31 @@ fun QueueOverlaySheet(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
-                    if (active) {
+                    if (editing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            QueueRowIconButton(
+                                icon = KaoriIcons.ExpandLess,
+                                contentDescription = "上移",
+                                enabled = index > 0,
+                                onClick = { onMoveTrack(index, index - 1) },
+                            )
+                            QueueRowIconButton(
+                                icon = KaoriIcons.ExpandMore,
+                                contentDescription = "下移",
+                                enabled = index < tracks.lastIndex,
+                                onClick = { onMoveTrack(index, index + 1) },
+                            )
+                            QueueRowIconButton(
+                                icon = KaoriIcons.Close,
+                                contentDescription = "移除",
+                                tint = scheme.onSurfaceVariant,
+                                onClick = { onRemoveTrack(index) },
+                            )
+                        }
+                    } else if (active) {
                         Icon(
                             imageVector = if (isPlaying) KaoriIcons.GraphicEq else KaoriIcons.Play,
                             contentDescription = if (isPlaying) "正在播放" else "已暂停",
@@ -457,14 +529,41 @@ private fun QueueModeButton(
 }
 
 @Composable
+private fun QueueRowIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else tint.copy(alpha = 0.3f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
 fun TrackActionsSheet(
     track: Track,
     lyricsOpen: Boolean,
     onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onOpenCredits: () -> Unit,
-    onToggleLyrics: () -> Unit,
+    onToggleLyrics: (() -> Unit)?,
     onToggleStar: () -> Unit,
-    onOpenQueue: () -> Unit,
+    onOpenQueue: (() -> Unit)?,
     onGoToAlbum: (() -> Unit)?,
     onGoToArtist: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -523,26 +622,45 @@ fun TrackActionsSheet(
                 .verticalScroll(rememberScrollState()),
         ) {
             SheetActionRow(
+                icon = KaoriIcons.SkipNext,
+                label = "下一首播放",
+                onClick = onPlayNext,
+            )
+            SheetActionRow(
+                icon = KaoriIcons.QueueMusic,
+                label = "加入队列",
+                onClick = onAddToQueue,
+            )
+            SheetActionRow(
+                icon = KaoriIcons.Playlist,
+                label = "加入歌单",
+                onClick = onAddToPlaylist,
+            )
+            SheetActionRow(
                 icon = KaoriIcons.Info,
                 label = "查看演职员",
                 onClick = onOpenCredits,
             )
-            SheetActionRow(
-                icon = KaoriIcons.Lyrics,
-                label = if (lyricsOpen) "关闭歌词" else "歌词",
-                onClick = onToggleLyrics,
-            )
+            if (onToggleLyrics != null) {
+                SheetActionRow(
+                    icon = KaoriIcons.Lyrics,
+                    label = if (lyricsOpen) "关闭歌词" else "歌词",
+                    onClick = onToggleLyrics,
+                )
+            }
             SheetActionRow(
                 icon = if (track.starred) KaoriIcons.Star else KaoriIcons.StarOutline,
                 label = if (track.starred) "取消收藏" else "收藏",
                 iconTint = if (track.starred) scheme.primary else scheme.onSurfaceVariant,
                 onClick = onToggleStar,
             )
-            SheetActionRow(
-                icon = KaoriIcons.QueueMusic,
-                label = "播放队列",
-                onClick = onOpenQueue,
-            )
+            if (onOpenQueue != null) {
+                SheetActionRow(
+                    icon = KaoriIcons.FormatListBulleted,
+                    label = "播放队列",
+                    onClick = onOpenQueue,
+                )
+            }
             if (onGoToAlbum != null) {
                 SheetActionRow(
                     icon = KaoriIcons.Album,
@@ -556,6 +674,302 @@ fun TrackActionsSheet(
                     label = "转至艺人",
                     onClick = onGoToArtist,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AddToPlaylistSheet(
+    track: Track,
+    playlists: List<Playlist>,
+    loading: Boolean,
+    submitting: Boolean,
+    error: String?,
+    errorIsCredential: Boolean,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (Playlist) -> Unit,
+    onCreatePlaylistAndAdd: (String) -> Unit,
+    onGoToSettings: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var createExpanded by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var localNameError by remember { mutableStateOf<String?>(null) }
+    val orderedPlaylists = remember(playlists) {
+        playlists.sortedBy { it.readonly }
+    }
+
+    BottomSheetOverlay(
+        onDismiss = onDismiss,
+        modifier = modifier,
+        animatedVisibilityScope = animatedVisibilityScope,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "加入歌单",
+                    style = MaterialTheme.typography.titleLarge.comfortableLineHeight(28.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                )
+                val subtitle = listOfNotNull(
+                    track.title.takeIf { it.isNotBlank() },
+                    track.outerArtist.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.comfortableLineHeight(18.sp),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Close,
+                    contentDescription = "关闭",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.25f))
+
+        if (!error.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.errorContainer.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(18.sp),
+                    color = scheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                if (errorIsCredential && onGoToSettings != null) {
+                    TextButton(onClick = onGoToSettings) {
+                        Text(
+                            text = "去设置",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (createExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val shape = RoundedCornerShape(14.dp)
+                BasicTextField(
+                    value = newName,
+                    onValueChange = { raw ->
+                        newName = raw.filterNot { it == '\r' || it == '\n' }
+                        localNameError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !submitting,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(AppSurfaces.insetContainerColor, shape)
+                                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), shape)
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (newName.isEmpty()) {
+                                Text(
+                                    text = "输入歌单名称",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+                if (localNameError != null) {
+                    Text(
+                        text = localNameError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        enabled = !submitting,
+                        onClick = {
+                            createExpanded = false
+                            newName = ""
+                            localNameError = null
+                        },
+                    ) {
+                        Text("取消")
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        enabled = !submitting,
+                        onClick = {
+                            val trimmed = newName.trim()
+                            if (trimmed.isEmpty()) {
+                                localNameError = "请输入歌单名称"
+                            } else {
+                                onCreatePlaylistAndAdd(trimmed)
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = if (submitting) "处理中…" else "创建并加入",
+                            color = scheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        } else {
+            SheetActionRow(
+                icon = KaoriIcons.Add,
+                label = "新建歌单并加入",
+                iconTint = scheme.primary,
+                onClick = { if (!submitting) createExpanded = true },
+            )
+        }
+
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.2f))
+
+        when {
+            loading && orderedPlaylists.isEmpty() -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = scheme.primary,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "正在载入歌单…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            orderedPlaylists.isEmpty() -> {
+                Text(
+                    text = "暂无歌单，可先新建并加入",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+                )
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 360.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    itemsIndexed(
+                        items = orderedPlaylists,
+                        key = { index, playlist -> "${playlist.id}-$index" },
+                    ) { _, playlist ->
+                        val readonly = playlist.readonly
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .alpha(if (readonly) 0.52f else 1f)
+                                .clickable(enabled = !readonly && !submitting) {
+                                    onSelectPlaylist(playlist)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ArtworkCover(
+                                artworkUrl = playlist.artworkUrl,
+                                contentDescription = "${playlist.name} 封面",
+                                size = 44.dp,
+                                cornerRadius = 8.dp,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = playlist.name.ifBlank { "未命名歌单" },
+                                    style = MaterialTheme.typography.bodyLarge.comfortableLineHeight(22.sp),
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${playlist.songCount} 首",
+                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(17.sp),
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (readonly) {
+                                Badge(
+                                    text = "只读",
+                                    color = scheme.onSurfaceVariant,
+                                    containerColor = AppSurfaces.insetActiveContainerColor,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = KaoriIcons.Add,
+                                    contentDescription = "加入此歌单",
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -173,7 +173,7 @@ fun ArtistDetailScreen(
                             active = state.currentTrack?.id == match.track.id,
                             isPlaying = state.isPlaying,
                             onPlay = { controller.playTrack(match.track, queueContext, source = source) },
-                            onOpenCredits = { controller.openCredits(match.track) },
+                            onMore = { controller.openTrackActions(match.track) },
                         )
                     }
                 }
@@ -253,7 +253,7 @@ private fun ArtistWorkRow(
     active: Boolean,
     isPlaying: Boolean,
     onPlay: () -> Unit,
-    onOpenCredits: () -> Unit,
+    onMore: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val subtitleText = buildList {
@@ -276,12 +276,12 @@ private fun ArtistWorkRow(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onOpenCredits),
+                    .clickable(onClick = onMore),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = KaoriIcons.MoreHoriz,
-                    contentDescription = "查看演职员",
+                    contentDescription = "更多操作",
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )

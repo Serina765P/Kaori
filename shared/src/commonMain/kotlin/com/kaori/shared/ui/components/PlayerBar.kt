@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -496,6 +497,8 @@ fun QueuePanel(
     glassEnabled: Boolean,
     onClose: () -> Unit,
     onSelectTrack: (Int) -> Unit,
+    onRemoveTrack: (Int) -> Unit = {},
+    onClearQueue: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -542,6 +545,16 @@ fun QueuePanel(
                             text = "· ${tracks.size}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (tracks.isNotEmpty()) {
+                    TextButton(onClick = onClearQueue) {
+                        Text(
+                            text = "清空",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -597,6 +610,22 @@ fun QueuePanel(
                         showDuration = false,
                         showDivider = index < tracks.lastIndex,
                         onClick = { onSelectTrack(index) },
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onRemoveTrack(index) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = KaoriIcons.Close,
+                                    contentDescription = "移除",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        },
                     )
                 }
             }

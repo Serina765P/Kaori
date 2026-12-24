@@ -193,6 +193,10 @@ data class KaoriUiState(
     val creditsTrack: Track? = null,
     val trackActionsTrack: Track? = null,
     val artistPickerTrack: Track? = null,
+    val addToPlaylistTrack: Track? = null,
+    val addToPlaylistSubmitting: Boolean = false,
+    val addToPlaylistError: String? = null,
+    val addToPlaylistErrorIsCredential: Boolean = false,
     val currentLyrics: Lyrics? = null,
     val lyricsLoading: Boolean = false,
     val artworkSeedArgb: Int? = null,
@@ -704,6 +708,10 @@ class KaoriAppController(
                 creditsTrack = null,
                 trackActionsTrack = null,
                 artistPickerTrack = null,
+                addToPlaylistTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
                 nowPlayingOpen = false,
                 nowPlayingLyricsOpen = false,
                 queueOpen = false,
@@ -1431,6 +1439,10 @@ class KaoriAppController(
                 nowPlayingLyricsOpen = false,
                 trackActionsTrack = null,
                 artistPickerTrack = null,
+                addToPlaylistTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
             )
         }
     }
@@ -1465,6 +1477,177 @@ class KaoriAppController(
 
     fun closeArtistPicker() {
         _state.update { it.copy(artistPickerTrack = null) }
+    }
+
+    fun openAddToPlaylist(track: Track) {
+        _state.update {
+            it.copy(
+                addToPlaylistTrack = track,
+                trackActionsTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
+            )
+        }
+        ensureLibrarySectionLoaded(LibrarySection.Playlists)
+    }
+
+    fun closeAddToPlaylist() {
+        _state.update {
+            it.copy(
+                addToPlaylistTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
+            )
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: Track) {
+        if (playlistId.isBlank() || track.id.isBlank()) return
+        val before = _state.value
+        val target = before.libraryPlaylists.firstOrNull { it.id == playlistId }
+            ?: before.playlistDetail?.takeIf { it.id == playlistId }
+        if (target?.readonly == true) {
+            _state.update {
+                it.copy(
+                    addToPlaylistError = "只读歌单无法修改",
+                    addToPlaylistErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        val client = activeClient
+        if (client == null) {
+            _state.update {
+                it.copy(
+                    addToPlaylistError = "未连接服务器",
+                    addToPlaylistErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                addToPlaylistSubmitting = true,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
+            )
+        }
+        scope.launch {
+            try {
+                client.updatePlaylist(playlistId, songIdsToAdd = listOf(track.id))
+                if (activeClient !== client) return@launch
+                val addedDuration = track.durationSeconds.coerceAtLeast(0)
+                _state.update { state ->
+                    val updatedDetail = state.playlistDetail?.let { detail ->
+                        if (detail.id == playlistId) {
+                            detail.copy(
+                                tracks = detail.tracks + track,
+                                songCount = detail.songCount + 1,
+                                durationSeconds = detail.durationSeconds + addedDuration,
+                            )
+                        } else {
+                            detail
+                        }
+                    }
+                    val updatedPlaylists = state.libraryPlaylists.map { existing ->
+                        if (existing.id == playlistId) {
+                            existing.copy(
+                                songCount = existing.songCount + 1,
+                                durationSeconds = existing.durationSeconds + addedDuration,
+                            )
+                        } else {
+                            existing
+                        }
+                    }
+                    val clearSheet = state.addToPlaylistTrack?.id == track.id
+                    state.copy(
+                        playlistDetail = updatedDetail,
+                        libraryPlaylists = updatedPlaylists,
+                        addToPlaylistTrack = if (clearSheet) null else state.addToPlaylistTrack,
+                        addToPlaylistSubmitting = if (clearSheet) false else state.addToPlaylistSubmitting,
+                        addToPlaylistError = if (clearSheet) null else state.addToPlaylistError,
+                        addToPlaylistErrorIsCredential = if (clearSheet) false else state.addToPlaylistErrorIsCredential,
+                    )
+                }
+                refreshPlaylistsAfterMutation(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client) return@launch
+                _state.update {
+                    it.copy(
+                        addToPlaylistSubmitting = false,
+                        addToPlaylistError = e.userMessage(),
+                        addToPlaylistErrorIsCredential = e.isCredentialError(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun createPlaylistAndAddTrack(name: String, track: Track) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            _state.update {
+                it.copy(
+                    addToPlaylistError = "请输入歌单名称",
+                    addToPlaylistErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        val client = activeClient
+        if (client == null) {
+            _state.update {
+                it.copy(
+                    addToPlaylistError = "未连接服务器",
+                    addToPlaylistErrorIsCredential = false,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                addToPlaylistSubmitting = true,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
+            )
+        }
+        scope.launch {
+            try {
+                val created = client.createPlaylist(trimmed, songIds = listOf(track.id))
+                if (activeClient !== client) return@launch
+                _state.update { state ->
+                    val nextPlaylists = if (created != null && state.libraryPlaylists.none { it.id == created.id }) {
+                        state.libraryPlaylists + created
+                    } else {
+                        state.libraryPlaylists
+                    }
+                    val clearSheet = state.addToPlaylistTrack?.id == track.id
+                    state.copy(
+                        libraryPlaylists = nextPlaylists,
+                        addToPlaylistTrack = if (clearSheet) null else state.addToPlaylistTrack,
+                        addToPlaylistSubmitting = if (clearSheet) false else state.addToPlaylistSubmitting,
+                        addToPlaylistError = if (clearSheet) null else state.addToPlaylistError,
+                        addToPlaylistErrorIsCredential = if (clearSheet) false else state.addToPlaylistErrorIsCredential,
+                    )
+                }
+                refreshPlaylistsAfterMutation(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeClient !== client) return@launch
+                _state.update {
+                    it.copy(
+                        addToPlaylistSubmitting = false,
+                        addToPlaylistError = e.userMessage(),
+                        addToPlaylistErrorIsCredential = e.isCredentialError(),
+                    )
+                }
+            }
+        }
     }
 
     fun openPlaybackSource(): Boolean {
@@ -1505,6 +1688,10 @@ class KaoriAppController(
                             creditsTrack = null,
                             trackActionsTrack = null,
                             artistPickerTrack = null,
+                            addToPlaylistTrack = null,
+                            addToPlaylistSubmitting = false,
+                            addToPlaylistError = null,
+                            addToPlaylistErrorIsCredential = false,
                             nowPlayingOpen = false,
                             nowPlayingLyricsOpen = false,
                             queueOpen = false,
@@ -1562,6 +1749,10 @@ class KaoriAppController(
                 creditsTrack = null,
                 trackActionsTrack = null,
                 artistPickerTrack = null,
+                addToPlaylistTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
                 nowPlayingOpen = false,
                 nowPlayingLyricsOpen = false,
                 queueOpen = false,
@@ -1580,6 +1771,10 @@ class KaoriAppController(
                 creditsTrack = null,
                 trackActionsTrack = null,
                 artistPickerTrack = null,
+                addToPlaylistTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
                 nowPlayingOpen = false,
                 nowPlayingLyricsOpen = false,
                 queueOpen = false,
@@ -1703,6 +1898,10 @@ class KaoriAppController(
     fun handleBack(): Boolean {
         val current = _state.value
         return when {
+            current.addToPlaylistTrack != null -> {
+                closeAddToPlaylist()
+                true
+            }
             current.trackActionsTrack != null -> {
                 closeTrackActions()
                 true
@@ -1790,6 +1989,166 @@ class KaoriAppController(
 
     fun closeQueue() {
         _state.update { it.copy(queueOpen = false) }
+    }
+
+    fun playNext(track: Track) {
+        val current = _state.value
+        if (current.queue.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val currentIndex = current.currentTrackIndex.coerceIn(0, current.queue.lastIndex)
+        val existingIndex = current.queue.indexOfFirst { it.id == track.id }
+        val nextQueue: List<Track>
+        val nextCurrentIndex: Int
+        if (existingIndex == currentIndex) {
+            return
+        } else if (existingIndex >= 0) {
+            val mutable = current.queue.toMutableList()
+            val item = mutable.removeAt(existingIndex)
+            val adjustedCurrent = if (existingIndex < currentIndex) currentIndex - 1 else currentIndex
+            val insertIndex = (adjustedCurrent + 1).coerceIn(0, mutable.size)
+            mutable.add(insertIndex, item)
+            nextQueue = mutable.toList()
+            nextCurrentIndex = adjustedCurrent
+        } else {
+            val mutable = current.queue.toMutableList()
+            val insertIndex = (currentIndex + 1).coerceIn(0, mutable.size)
+            mutable.add(insertIndex, track)
+            nextQueue = mutable.toList()
+            nextCurrentIndex = currentIndex
+        }
+        _state.update {
+            it.copy(
+                queue = nextQueue,
+                currentTrackIndex = nextCurrentIndex,
+            )
+        }
+        persistPlaybackSession()
+    }
+
+    fun addToQueue(track: Track) {
+        val current = _state.value
+        if (current.queue.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val nextCurrentIndex = if (current.currentTrackIndex in current.queue.indices) {
+            current.currentTrackIndex
+        } else {
+            0
+        }
+        _state.update {
+            it.copy(
+                queue = it.queue + track,
+                currentTrackIndex = nextCurrentIndex,
+            )
+        }
+        persistPlaybackSession()
+    }
+
+    fun removeFromQueue(index: Int) {
+        val current = _state.value
+        if (index !in current.queue.indices) return
+        val nextQueue = current.queue.toMutableList().also { it.removeAt(index) }.toList()
+        if (nextQueue.isEmpty()) {
+            clearQueue()
+            return
+        }
+        val currentIndex = current.currentTrackIndex.coerceIn(0, current.queue.lastIndex)
+        when {
+            index < currentIndex -> {
+                _state.update {
+                    it.copy(
+                        queue = nextQueue,
+                        currentTrackIndex = currentIndex - 1,
+                    )
+                }
+                persistPlaybackSession()
+            }
+            index > currentIndex -> {
+                _state.update {
+                    it.copy(
+                        queue = nextQueue,
+                        currentTrackIndex = currentIndex,
+                    )
+                }
+                persistPlaybackSession()
+            }
+            else -> {
+                val nextIndex = if (index < nextQueue.size) index else nextQueue.lastIndex
+                val shouldPlay = current.isPlaying || current.playback.status == PlaybackStatus.Playing
+                _state.update {
+                    it.copy(
+                        queue = nextQueue,
+                        currentTrackIndex = nextIndex,
+                    )
+                }
+                playTrackAtIndex(nextIndex, autoPlay = shouldPlay)
+                val track = _state.value.currentTrack
+                if (track != null && (activeClient == null || isDemoTrack(track))) {
+                    persistPlaybackSession(positionMillis = 0L)
+                }
+            }
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val current = _state.value
+        if (fromIndex !in current.queue.indices || toIndex !in current.queue.indices || fromIndex == toIndex) {
+            return
+        }
+        val mutable = current.queue.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        val currentIndex = current.currentTrackIndex
+        val nextCurrentIndex = when {
+            currentIndex !in current.queue.indices -> currentIndex
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        _state.update {
+            it.copy(
+                queue = mutable.toList(),
+                currentTrackIndex = nextCurrentIndex,
+            )
+        }
+        persistPlaybackSession()
+    }
+
+    fun clearQueue() {
+        probeJob?.cancel()
+        probeJob = null
+        lyricsJob?.cancel()
+        lyricsJob = null
+        artworkJob?.cancel()
+        artworkJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        resetPlaybackSession()
+        endedHandled = false
+        previousLoadedAlbumId = null
+        lastTrackSameAlbumTransition = false
+        audioEngine.stop()
+        _state.update {
+            it.copy(
+                queue = emptyList(),
+                currentTrackIndex = -1,
+                isPlaying = false,
+                queueOpen = false,
+                nowPlayingOpen = false,
+                nowPlayingLyricsOpen = false,
+                playbackSource = null,
+                playback = PlaybackSnapshot(),
+                currentLyrics = null,
+                lyricsLoading = false,
+                artworkSeedArgb = null,
+                sleepTimerRemainingSeconds = null,
+            )
+        }
+        runCatching { playbackSessionStore?.clear() }
     }
 
     fun playTrack(index: Int) {
@@ -2731,6 +3090,12 @@ class KaoriAppController(
                 playbackError = null,
                 nowPlayingOpen = false,
                 creditsTrack = null,
+                trackActionsTrack = null,
+                artistPickerTrack = null,
+                addToPlaylistTrack = null,
+                addToPlaylistSubmitting = false,
+                addToPlaylistError = null,
+                addToPlaylistErrorIsCredential = false,
                 currentLyrics = null,
                 lyricsLoading = false,
                 artworkSeedArgb = null,
@@ -2984,6 +3349,9 @@ class KaoriAppController(
                     if (it.id == trackId) it.copy(starred = starred) else it
                 },
                 artistPickerTrack = state.artistPickerTrack?.let {
+                    if (it.id == trackId) it.copy(starred = starred) else it
+                },
+                addToPlaylistTrack = state.addToPlaylistTrack?.let {
                     if (it.id == trackId) it.copy(starred = starred) else it
                 },
                 searchResult = state.searchResult.copy(

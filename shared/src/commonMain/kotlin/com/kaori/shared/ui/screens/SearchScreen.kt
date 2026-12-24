@@ -211,7 +211,7 @@ fun SearchScreen(
                                     )
                                 },
                                 trailing = {
-                                    TrackMoreButton(onClick = { controller.openCredits(track) })
+                                    TrackMoreButton(onClick = { controller.openTrackActions(track) })
                                 },
                             )
                         }
@@ -255,7 +255,7 @@ fun SearchScreen(
                                         }
                                         Spacer(Modifier.width(6.dp))
                                     }
-                                    TrackMoreButton(onClick = { controller.openCredits(track) })
+                                    TrackMoreButton(onClick = { controller.openTrackActions(track) })
                                 },
                             )
                         }
@@ -399,7 +399,7 @@ private fun TrackMoreButton(onClick: () -> Unit) {
     ) {
         Icon(
             imageVector = KaoriIcons.MoreHoriz,
-            contentDescription = "查看演职员",
+            contentDescription = "更多操作",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
