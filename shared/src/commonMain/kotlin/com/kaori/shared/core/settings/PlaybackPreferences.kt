@@ -2,6 +2,8 @@ package com.kaori.shared.core.settings
 
 import com.kaori.shared.core.data.PersistedAppearance
 import com.kaori.shared.core.data.PersistedSettings
+import com.kaori.shared.core.lyrics.LyricsSourceKind
+import com.kaori.shared.core.lyrics.parseLyricsSources
 import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.core.playback.ReplayGainSettings
@@ -15,6 +17,7 @@ const val MIN_LYRICS_OFFSET_MILLIS: Long = -2_000L
 const val MAX_LYRICS_OFFSET_MILLIS: Long = 2_000L
 const val DEFAULT_TRANSCODE_FORMAT: String = ""
 val SUPPORTED_TRANSCODE_FORMATS: List<String> = listOf("opus", "mp3", "aac")
+val DEFAULT_LYRICS_SOURCES: List<String> = listOf("Server", "Netease", "Lrclib")
 
 enum class LyricsFontScale(
     val persistedValue: String,
@@ -63,6 +66,9 @@ data class PlaybackPreferences(
     val lyricsAlignment: String = LyricsAlignment.Start.persistedValue,
     val lyricsOffsetMillis: Long = 0L,
     val lrclibFallbackEnabled: Boolean = true,
+    val japaneseFuriganaEnabled: Boolean = true,
+    val lyricsPlusEnabled: Boolean = false,
+    val preferredLyricsSources: List<String> = DEFAULT_LYRICS_SOURCES,
     val coverCacheLimitBytes: Long = DEFAULT_COVER_CACHE_LIMIT_BYTES,
     val autoSyncLibraryOnStart: Boolean = false,
 ) {
@@ -93,6 +99,21 @@ data class PlaybackPreferences(
     val effectiveCoverCacheLimitBytes: Long
         get() = coverCacheLimitBytes.takeIf { it > 0L } ?: DEFAULT_COVER_CACHE_LIMIT_BYTES
 
+    val resolvedPreferredLyricsSources: List<LyricsSourceKind>
+        get() = parseLyricsSources(preferredLyricsSources)
+
+    val effectiveLyricsSources: List<LyricsSourceKind>
+        get() {
+            val base = resolvedPreferredLyricsSources.filter {
+                lyricsPlusEnabled || it != LyricsSourceKind.LyricsPlus
+            }
+            return if (lyricsPlusEnabled && LyricsSourceKind.LyricsPlus !in base) {
+                base + LyricsSourceKind.LyricsPlus
+            } else {
+                base
+            }
+        }
+
     fun toReplayGainSettings(
         fallbackPreAmpDb: Double = effectiveReplayGainFallbackPreAmpDb,
     ): ReplayGainSettings = ReplayGainSettings(
@@ -120,6 +141,9 @@ data class PlaybackPreferences(
         lyricsAlignment = resolvedLyricsAlignment.persistedValue,
         lyricsOffsetMillis = effectiveLyricsOffsetMillis,
         lrclibFallbackEnabled = lrclibFallbackEnabled,
+        japaneseFuriganaEnabled = japaneseFuriganaEnabled,
+        lyricsPlusEnabled = lyricsPlusEnabled,
+        preferredLyricsSources = resolvedPreferredLyricsSources.map { it.name },
         coverCacheLimitBytes = effectiveCoverCacheLimitBytes,
         autoSyncLibraryOnStart = autoSyncLibraryOnStart,
     )
@@ -148,6 +172,9 @@ fun PersistedSettings.toPlaybackPreferences(): PlaybackPreferences = PlaybackPre
     lyricsAlignment = lyricsAlignment,
     lyricsOffsetMillis = lyricsOffsetMillis,
     lrclibFallbackEnabled = lrclibFallbackEnabled,
+    japaneseFuriganaEnabled = japaneseFuriganaEnabled,
+    lyricsPlusEnabled = lyricsPlusEnabled,
+    preferredLyricsSources = parseLyricsSources(preferredLyricsSources).map { it.name },
     coverCacheLimitBytes = coverCacheLimitBytes,
     autoSyncLibraryOnStart = autoSyncLibraryOnStart,
 )
@@ -174,6 +201,9 @@ fun PlaybackPreferences.toPersistedSettings(
     lyricsAlignment = resolvedLyricsAlignment.persistedValue,
     lyricsOffsetMillis = effectiveLyricsOffsetMillis,
     lrclibFallbackEnabled = lrclibFallbackEnabled,
+    japaneseFuriganaEnabled = japaneseFuriganaEnabled,
+    lyricsPlusEnabled = lyricsPlusEnabled,
+    preferredLyricsSources = resolvedPreferredLyricsSources.map { it.name },
     coverCacheLimitBytes = effectiveCoverCacheLimitBytes,
     autoSyncLibraryOnStart = autoSyncLibraryOnStart,
 )

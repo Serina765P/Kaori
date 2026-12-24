@@ -35,8 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -49,14 +47,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -68,9 +67,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaori.shared.core.lyrics.LyricsSourceKind
+import com.kaori.shared.core.lyrics.RichLyrics
+import com.kaori.shared.core.lyrics.toRichLyrics
 import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Track
-import com.kaori.shared.core.model.activeGroupIndexAt
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
@@ -84,9 +85,12 @@ import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.theme.deriveArtworkTint
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.theme.usesPureBlackSurfaces
+import com.kaori.shared.ui.components.AppleMusicLyricsView
+import com.kaori.shared.ui.components.AppleMusicMeshBackground
 import com.kaori.shared.ui.components.ArtworkCover
 import com.kaori.shared.ui.components.PlayerSharedBoundsTransform
 import com.kaori.shared.ui.components.comfortableLineHeight
+import com.kaori.shared.ui.components.resolveActiveRichLyricIndex
 import com.kaori.shared.ui.components.shouldShowArtistPicker
 import com.kaori.shared.ui.components.trackArtistCandidates
 import com.kaori.shared.ui.icons.KaoriIcons
@@ -147,21 +151,6 @@ fun NowPlayingScreen(
     } else {
         null
     }
-    val rawWashColor = if (artworkTint != null) {
-        val alpha = when {
-            pureBlack -> 0.16f
-            dark -> 0.24f
-            else -> 0.30f
-        }
-        artworkTint.copy(alpha = alpha)
-    } else {
-        Color.Transparent
-    }
-    val washColor by animateColorAsState(
-        targetValue = rawWashColor,
-        animationSpec = tween(420),
-        label = "NowPlayingAmbientWash",
-    )
     val rawLyricsCardTint = if (artworkTint != null) {
         val alpha = when {
             pureBlack -> 0.22f
@@ -177,6 +166,29 @@ fun NowPlayingScreen(
         animationSpec = tween(420),
         label = "NowPlayingLyricsCardTint",
     )
+
+    val latestPlayback by rememberUpdatedState(state.playback)
+    val positionMillisProvider = remember { { latestPlayback.positionMillis } }
+    val durationMillisProvider = remember { { latestPlayback.durationMillis } }
+    val effectiveRichLyrics = state.richLyrics ?: remember(state.currentLyrics) {
+        state.currentLyrics?.toRichLyrics()
+    }
+    val lyricsPrefs = state.playbackPreferences
+    val isPlaybackLoading = state.playback.status == PlaybackStatus.Loading
+    val onToggleFurigana = remember(controller) {
+        {
+            controller.updatePlaybackPreferences {
+                it.copy(japaneseFuriganaEnabled = !it.japaneseFuriganaEnabled)
+            }
+        }
+    }
+    val onToggleTranslation = remember(controller) {
+        {
+            controller.updatePlaybackPreferences {
+                it.copy(showLyricsTranslation = !it.showLyricsTranslation)
+            }
+        }
+    }
 
     val onArtistClick = {
         val candidates = trackArtistCandidates(track)
@@ -275,22 +287,23 @@ fun NowPlayingScreen(
             }
             .fillMaxSize()
             .background(pageBase)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(washColor, Color.Transparent),
-                ),
-            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            ),
     ) {
         val wide = maxWidth >= NowPlayingWideBreakpoint
+        AppleMusicMeshBackground(
+            artworkSeedArgb = state.artworkSeedArgb,
+            enabled = !pureBlack && lyricsPrefs.artworkDynamicColorEnabled,
+            intensity = if (wide || state.nowPlayingLyricsOpen) 1f else 0.72f,
+            modifier = Modifier.fillMaxSize(),
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 8.dp),
         ) {
             NowPlayingTopBar(
@@ -310,10 +323,29 @@ fun NowPlayingScreen(
 
             if (wide) {
                 WideNowPlayingBody(
-                    state = state,
                     track = track,
+                    isPlaying = state.isPlaying,
+                    isLoading = isPlaybackLoading,
+                    shuffleEnabled = state.shuffleEnabled,
+                    repeatMode = state.repeatMode,
+                    queueOpen = state.queueOpen,
+                    userVolume = state.userVolume,
+                    richLyrics = effectiveRichLyrics,
+                    lyricsLoading = state.lyricsLoading,
+                    lyricsSourceUsed = state.lyricsSourceUsed,
+                    lyricsSourceLoading = state.lyricsSourceLoading,
+                    showTranslation = lyricsPrefs.showLyricsTranslation,
+                    japaneseFuriganaEnabled = lyricsPrefs.japaneseFuriganaEnabled,
+                    lyricsPlusEnabled = lyricsPrefs.lyricsPlusEnabled,
+                    fontScale = lyricsPrefs.resolvedLyricsFontScale,
+                    alignment = lyricsPrefs.resolvedLyricsAlignment,
+                    manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
+                    positionMillisProvider = positionMillisProvider,
+                    durationMillisProvider = durationMillisProvider,
                     controller = controller,
                     onArtistClick = onArtistClick,
+                    onToggleFurigana = onToggleFurigana,
+                    onToggleTranslation = onToggleTranslation,
                     artworkSharedModifier = artworkSharedModifier,
                     titleSharedModifier = titleSharedModifier,
                     artistSharedModifier = artistSharedModifier,
@@ -322,11 +354,30 @@ fun NowPlayingScreen(
                 )
             } else {
                 CompactNowPlayingBody(
-                    state = state,
                     track = track,
+                    lyricsMode = state.nowPlayingLyricsOpen,
+                    isPlaying = state.isPlaying,
+                    isLoading = isPlaybackLoading,
+                    shuffleEnabled = state.shuffleEnabled,
+                    repeatMode = state.repeatMode,
+                    queueOpen = state.queueOpen,
                     lyricsCardColor = lyricsCardTint,
+                    richLyrics = effectiveRichLyrics,
+                    lyricsLoading = state.lyricsLoading,
+                    lyricsSourceUsed = state.lyricsSourceUsed,
+                    lyricsSourceLoading = state.lyricsSourceLoading,
+                    showTranslation = lyricsPrefs.showLyricsTranslation,
+                    japaneseFuriganaEnabled = lyricsPrefs.japaneseFuriganaEnabled,
+                    lyricsPlusEnabled = lyricsPrefs.lyricsPlusEnabled,
+                    fontScale = lyricsPrefs.resolvedLyricsFontScale,
+                    alignment = lyricsPrefs.resolvedLyricsAlignment,
+                    manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
+                    positionMillisProvider = positionMillisProvider,
+                    durationMillisProvider = durationMillisProvider,
                     controller = controller,
                     onArtistClick = onArtistClick,
+                    onToggleFurigana = onToggleFurigana,
+                    onToggleTranslation = onToggleTranslation,
                     artworkSharedModifier = artworkSharedModifier,
                     titleSharedModifier = titleSharedModifier,
                     artistSharedModifier = artistSharedModifier,
@@ -426,10 +477,29 @@ private fun resolveSourceHeaderTitle(source: PlaybackSource?, track: Track): Str
 
 @Composable
 private fun WideNowPlayingBody(
-    state: KaoriUiState,
     track: Track,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    queueOpen: Boolean,
+    userVolume: Float,
+    richLyrics: RichLyrics?,
+    lyricsLoading: Boolean,
+    lyricsSourceUsed: LyricsSourceKind?,
+    lyricsSourceLoading: LyricsSourceKind?,
+    showTranslation: Boolean,
+    japaneseFuriganaEnabled: Boolean,
+    lyricsPlusEnabled: Boolean,
+    fontScale: LyricsFontScale,
+    alignment: LyricsAlignment,
+    manualOffsetMillis: Long,
+    positionMillisProvider: () -> Long,
+    durationMillisProvider: () -> Long,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
+    onToggleFurigana: () -> Unit,
+    onToggleTranslation: () -> Unit,
     artworkSharedModifier: Modifier = Modifier,
     titleSharedModifier: Modifier = Modifier,
     artistSharedModifier: Modifier = Modifier,
@@ -473,16 +543,16 @@ private fun WideNowPlayingBody(
                 Spacer(Modifier.height(12.dp))
                 SeekProgressBlock(
                     track = track,
-                    positionMillis = state.playback.positionMillis,
-                    durationMillis = state.playback.durationMillis,
+                    positionMillisProvider = positionMillisProvider,
+                    durationMillisProvider = durationMillisProvider,
                     onSeekTo = controller::seekTo,
                 )
                 Spacer(Modifier.height(8.dp))
                 TransportControls(
-                    isPlaying = state.isPlaying,
-                    isLoading = state.playback.status == PlaybackStatus.Loading,
-                    shuffleEnabled = state.shuffleEnabled,
-                    repeatMode = state.repeatMode,
+                    isPlaying = isPlaying,
+                    isLoading = isLoading,
+                    shuffleEnabled = shuffleEnabled,
+                    repeatMode = repeatMode,
                     onToggleShuffle = controller::toggleShuffle,
                     onPrevious = controller::previousTrack,
                     onPlayToggle = controller::togglePlayback,
@@ -493,10 +563,10 @@ private fun WideNowPlayingBody(
                 Spacer(Modifier.height(10.dp))
                 WideBottomActions(
                     track = track,
-                    userVolume = state.userVolume,
-                    queueOpen = state.queueOpen,
+                    userVolume = userVolume,
+                    queueOpen = queueOpen,
                     onVolumeChange = controller::setVolume,
-                    onOpenQueue = { if (!state.queueOpen) controller.toggleQueue() },
+                    onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
                 )
             }
 
@@ -545,16 +615,23 @@ private fun WideNowPlayingBody(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                val lyricsPrefs = state.playbackPreferences
-                SyncedLyricsPanel(
-                    lyrics = state.currentLyrics,
-                    loading = state.lyricsLoading,
-                    positionMillis = state.playback.positionMillis,
+                AppleMusicLyricsView(
+                    richLyrics = richLyrics,
+                    loading = lyricsLoading,
+                    isPlaying = isPlaying,
+                    positionMillisProvider = positionMillisProvider,
                     onSeekTo = controller::seekTo,
-                    showTranslation = lyricsPrefs.showLyricsTranslation,
-                    fontScale = lyricsPrefs.resolvedLyricsFontScale,
-                    alignment = lyricsPrefs.resolvedLyricsAlignment,
-                    manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
+                    lyricsSourceUsed = lyricsSourceUsed,
+                    lyricsSourceLoading = lyricsSourceLoading,
+                    japaneseFuriganaEnabled = japaneseFuriganaEnabled,
+                    lyricsPlusEnabled = lyricsPlusEnabled,
+                    showTranslation = showTranslation,
+                    fontScale = fontScale,
+                    alignment = alignment,
+                    manualOffsetMillis = manualOffsetMillis,
+                    onSelectSource = controller::selectLyricsSource,
+                    onToggleFurigana = onToggleFurigana,
+                    onToggleTranslation = onToggleTranslation,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -565,11 +642,30 @@ private fun WideNowPlayingBody(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CompactNowPlayingBody(
-    state: KaoriUiState,
     track: Track,
+    lyricsMode: Boolean,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    queueOpen: Boolean,
     lyricsCardColor: Color,
+    richLyrics: RichLyrics?,
+    lyricsLoading: Boolean,
+    lyricsSourceUsed: LyricsSourceKind?,
+    lyricsSourceLoading: LyricsSourceKind?,
+    showTranslation: Boolean,
+    japaneseFuriganaEnabled: Boolean,
+    lyricsPlusEnabled: Boolean,
+    fontScale: LyricsFontScale,
+    alignment: LyricsAlignment,
+    manualOffsetMillis: Long,
+    positionMillisProvider: () -> Long,
+    durationMillisProvider: () -> Long,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
+    onToggleFurigana: () -> Unit,
+    onToggleTranslation: () -> Unit,
     artworkSharedModifier: Modifier = Modifier,
     titleSharedModifier: Modifier = Modifier,
     artistSharedModifier: Modifier = Modifier,
@@ -579,7 +675,7 @@ private fun CompactNowPlayingBody(
     val scheme = MaterialTheme.colorScheme
     val motionScheme = MaterialTheme.motionScheme
     AnimatedContent(
-        targetState = state.nowPlayingLyricsOpen,
+        targetState = lyricsMode,
         transitionSpec = {
             if (targetState) {
                 (fadeIn(motionScheme.defaultEffectsSpec()) + slideInVertically(
@@ -597,8 +693,8 @@ private fun CompactNowPlayingBody(
         },
         modifier = modifier,
         label = "NowPlayingCompactMode",
-    ) { lyricsMode ->
-        if (lyricsMode) {
+    ) { showLyrics ->
+        if (showLyrics) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
@@ -643,31 +739,38 @@ private fun CompactNowPlayingBody(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                val lyricsPrefs = state.playbackPreferences
-                SyncedLyricsPanel(
-                    lyrics = state.currentLyrics,
-                    loading = state.lyricsLoading,
-                    positionMillis = state.playback.positionMillis,
+                AppleMusicLyricsView(
+                    richLyrics = richLyrics,
+                    loading = lyricsLoading,
+                    isPlaying = isPlaying,
+                    positionMillisProvider = positionMillisProvider,
                     onSeekTo = controller::seekTo,
-                    showTranslation = lyricsPrefs.showLyricsTranslation,
-                    fontScale = lyricsPrefs.resolvedLyricsFontScale,
-                    alignment = lyricsPrefs.resolvedLyricsAlignment,
-                    manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
+                    lyricsSourceUsed = lyricsSourceUsed,
+                    lyricsSourceLoading = lyricsSourceLoading,
+                    japaneseFuriganaEnabled = japaneseFuriganaEnabled,
+                    lyricsPlusEnabled = lyricsPlusEnabled,
+                    showTranslation = showTranslation,
+                    fontScale = fontScale,
+                    alignment = alignment,
+                    manualOffsetMillis = manualOffsetMillis,
+                    onSelectSource = controller::selectLyricsSource,
+                    onToggleFurigana = onToggleFurigana,
+                    onToggleTranslation = onToggleTranslation,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
                 SeekProgressBlock(
                     track = track,
-                    positionMillis = state.playback.positionMillis,
-                    durationMillis = state.playback.durationMillis,
+                    positionMillisProvider = positionMillisProvider,
+                    durationMillisProvider = durationMillisProvider,
                     onSeekTo = controller::seekTo,
                 )
                 Spacer(Modifier.height(6.dp))
                 TransportControls(
-                    isPlaying = state.isPlaying,
-                    isLoading = state.playback.status == PlaybackStatus.Loading,
-                    shuffleEnabled = state.shuffleEnabled,
-                    repeatMode = state.repeatMode,
+                    isPlaying = isPlaying,
+                    isLoading = isLoading,
+                    shuffleEnabled = shuffleEnabled,
+                    repeatMode = repeatMode,
                     onToggleShuffle = controller::toggleShuffle,
                     onPrevious = controller::previousTrack,
                     onPlayToggle = controller::togglePlayback,
@@ -678,9 +781,9 @@ private fun CompactNowPlayingBody(
                 CompactBottomStrip(
                     track = track,
                     lyricsOpen = true,
-                    queueOpen = state.queueOpen,
+                    queueOpen = queueOpen,
                     onToggleLyrics = { controller.setNowPlayingLyricsOpen(false) },
-                    onOpenQueue = { if (!state.queueOpen) controller.toggleQueue() },
+                    onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
                 )
             }
         } else {
@@ -713,16 +816,16 @@ private fun CompactNowPlayingBody(
                         Spacer(Modifier.height(12.dp))
                         SeekProgressBlock(
                             track = track,
-                            positionMillis = state.playback.positionMillis,
-                            durationMillis = state.playback.durationMillis,
+                            positionMillisProvider = positionMillisProvider,
+                            durationMillisProvider = durationMillisProvider,
                             onSeekTo = controller::seekTo,
                         )
                         Spacer(Modifier.height(8.dp))
                         TransportControls(
-                            isPlaying = state.isPlaying,
-                            isLoading = state.playback.status == PlaybackStatus.Loading,
-                            shuffleEnabled = state.shuffleEnabled,
-                            repeatMode = state.repeatMode,
+                            isPlaying = isPlaying,
+                            isLoading = isLoading,
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode,
                             onToggleShuffle = controller::toggleShuffle,
                             onPrevious = controller::previousTrack,
                             onPlayToggle = controller::togglePlayback,
@@ -734,9 +837,9 @@ private fun CompactNowPlayingBody(
                         CompactBottomStrip(
                             track = track,
                             lyricsOpen = false,
-                            queueOpen = state.queueOpen,
+                            queueOpen = queueOpen,
                             onToggleLyrics = { controller.setNowPlayingLyricsOpen(true) },
-                            onOpenQueue = { if (!state.queueOpen) controller.toggleQueue() },
+                            onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
                         )
                     }
                 }
@@ -754,16 +857,15 @@ private fun CompactNowPlayingBody(
                 }
 
                 item(key = "lyrics-preview") {
-                    val lyricsPrefs = state.playbackPreferences
                     LyricsPreviewCard(
-                        lyrics = state.currentLyrics,
-                        loading = state.lyricsLoading,
-                        positionMillis = state.playback.positionMillis,
+                        richLyrics = richLyrics,
+                        loading = lyricsLoading,
+                        positionMillisProvider = positionMillisProvider,
                         containerColor = lyricsCardColor,
-                        showTranslation = lyricsPrefs.showLyricsTranslation,
-                        fontScale = lyricsPrefs.resolvedLyricsFontScale,
-                        alignment = lyricsPrefs.resolvedLyricsAlignment,
-                        manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
+                        showTranslation = showTranslation,
+                        fontScale = fontScale,
+                        alignment = alignment,
+                        manualOffsetMillis = manualOffsetMillis,
                         onExpand = { controller.setNowPlayingLyricsOpen(true) },
                     )
                 }
@@ -994,9 +1096,9 @@ private fun buildTopContributors(track: Track): List<TopContributor> {
 
 @Composable
 private fun LyricsPreviewCard(
-    lyrics: Lyrics?,
+    richLyrics: RichLyrics?,
     loading: Boolean,
-    positionMillis: Long,
+    positionMillisProvider: () -> Long,
     containerColor: Color,
     showTranslation: Boolean,
     fontScale: LyricsFontScale,
@@ -1006,13 +1108,16 @@ private fun LyricsPreviewCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val borderColor = AppSurfaces.surfaceBorderColor
-    val groups = remember(lyrics) { lyrics?.displayGroups().orEmpty() }
-    val effectiveOffsetMillis = (lyrics?.offsetMillis ?: 0L) + manualOffsetMillis
-    val activeIdx = remember(groups, positionMillis, lyrics?.offsetMillis, manualOffsetMillis) {
-        if (lyrics?.synced == true) {
-            groups.activeGroupIndexAt(positionMillis, effectiveOffsetMillis)
-        } else {
-            -1
+    val lines = richLyrics?.lines.orEmpty()
+    val synced = richLyrics?.synced == true
+    val effectiveOffsetMillis = (richLyrics?.offsetMillis ?: 0L) + manualOffsetMillis
+    val activeIdx by remember(lines, synced, effectiveOffsetMillis) {
+        derivedStateOf {
+            if (synced) {
+                resolveActiveRichLyricIndex(lines, true, positionMillisProvider(), effectiveOffsetMillis)
+            } else {
+                -1
+            }
         }
     }
     val scale = fontScale.fontScale
@@ -1066,7 +1171,7 @@ private fun LyricsPreviewCard(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                groups.isEmpty() -> {
+                lines.isEmpty() -> {
                     Text(
                         text = "暂无歌词",
                         style = MaterialTheme.typography.bodyMedium.comfortableLineHeight(22.sp),
@@ -1076,14 +1181,14 @@ private fun LyricsPreviewCard(
                 else -> {
                     val center = if (activeIdx >= 0) activeIdx else 0
                     val start = (center - 1).coerceAtLeast(0)
-                    val end = (center + 2).coerceAtMost(groups.lastIndex)
+                    val end = (center + 2).coerceAtMost(lines.lastIndex)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (idx in start..end) {
-                            val group = groups[idx]
+                            val line = lines[idx]
                             val highlighted = if (activeIdx >= 0) idx == activeIdx else idx == 0
                             Column {
                                 Text(
-                                    text = group.primaryText.ifBlank { " " },
+                                    text = line.text.ifBlank { " " },
                                     style = (if (highlighted) {
                                         MaterialTheme.typography.titleLarge
                                     } else {
@@ -1102,7 +1207,7 @@ private fun LyricsPreviewCard(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 if (showTranslation) {
-                                    group.secondaryText?.let { secondary ->
+                                    line.translation?.let { secondary ->
                                         Text(
                                             text = secondary,
                                             style = (if (highlighted) {
@@ -1286,15 +1391,15 @@ private fun TrackMetadataHeader(
 @Composable
 private fun SeekProgressBlock(
     track: Track,
-    positionMillis: Long,
-    durationMillis: Long,
+    positionMillisProvider: () -> Long,
+    durationMillisProvider: () -> Long,
     onSeekTo: (Long) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val totalMillis = durationMillis.takeIf { it > 0L }
+    val totalMillis = durationMillisProvider().takeIf { it > 0L }
         ?: (track.durationSeconds.coerceAtLeast(0).toLong() * 1000L)
     var dragPositionMillis by remember(track.id) { mutableStateOf<Long?>(null) }
-    val displayPositionMillis = (dragPositionMillis ?: positionMillis)
+    val displayPositionMillis = (dragPositionMillis ?: positionMillisProvider())
         .let { if (totalMillis > 0L) it.coerceIn(0L, totalMillis) else it.coerceAtLeast(0L) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1481,143 +1586,6 @@ private fun WideBottomActions(
             size = 38.dp,
             iconSize = 22.dp,
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SyncedLyricsPanel(
-    lyrics: Lyrics?,
-    loading: Boolean,
-    positionMillis: Long,
-    onSeekTo: (Long) -> Unit,
-    showTranslation: Boolean,
-    fontScale: LyricsFontScale,
-    alignment: LyricsAlignment,
-    manualOffsetMillis: Long,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    if (loading) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LoadingIndicator(modifier = Modifier.size(20.dp), color = scheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "正在载入…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-        }
-        return
-    }
-    if (lyrics == null || lyrics.lines.isEmpty()) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Text(
-                text = "暂无歌词",
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-            )
-        }
-        return
-    }
-
-    val groups = remember(lyrics) { lyrics.displayGroups() }
-    val listState = rememberLazyListState()
-    val effectiveOffsetMillis = lyrics.offsetMillis + manualOffsetMillis
-    val activeIndex = groups.activeGroupIndexAt(positionMillis, effectiveOffsetMillis)
-    val scale = fontScale.fontScale
-    val textAlign = alignment.toTextAlign()
-
-    LaunchedEffect(activeIndex, lyrics, effectiveOffsetMillis) {
-        if (lyrics.synced && activeIndex >= 0) {
-            val target = (activeIndex - 2).coerceAtLeast(0)
-            listState.animateScrollToItem(target)
-        }
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(if (lyrics.synced) 16.dp else 10.dp),
-    ) {
-        itemsIndexed(
-            items = groups,
-            key = { index, group -> "$index-${group.startMillis ?: -1L}-${group.primaryText.hashCode()}" },
-        ) { index, group ->
-            if (lyrics.synced) {
-                val active = index == activeIndex
-                val primaryColor by animateColorAsState(
-                    targetValue = if (active) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.62f),
-                    animationSpec = tween(180),
-                    label = "LyricLineColor",
-                )
-                val secondaryColor by animateColorAsState(
-                    targetValue = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    animationSpec = tween(180),
-                    label = "LyricTranslationColor",
-                )
-                val startMillis = group.startMillis
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .then(
-                            if (startMillis != null) {
-                                Modifier.clickable { onSeekTo(startMillis) }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = group.primaryText.ifBlank { " " },
-                        style = (if (active) {
-                            MaterialTheme.typography.titleLarge
-                        } else {
-                            MaterialTheme.typography.titleMedium
-                        }).scaledLyricsStyle(scale).comfortableLineHeight(),
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = primaryColor,
-                        textAlign = textAlign,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (showTranslation) {
-                        group.secondaryText?.let { secondary ->
-                            Text(
-                                text = secondary,
-                                style = (if (active) {
-                                    MaterialTheme.typography.titleMedium
-                                } else {
-                                    MaterialTheme.typography.bodyMedium
-                                }).scaledLyricsStyle(scale).comfortableLineHeight(),
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = secondaryColor,
-                                textAlign = textAlign,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 3.dp),
-                            )
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    text = group.primaryText,
-                    style = MaterialTheme.typography.bodyLarge
-                        .scaledLyricsStyle(scale)
-                        .comfortableLineHeight(),
-                    color = scheme.onSurface,
-                    textAlign = textAlign,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
     }
 }
 

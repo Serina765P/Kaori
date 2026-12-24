@@ -124,6 +124,7 @@ import com.kaori.shared.ui.platform.KaoriBackHandler
 import com.kaori.shared.ui.platform.KaoriPredictiveBackHandler
 import com.kaori.shared.ui.screens.AlbumDetailScreen
 import com.kaori.shared.ui.screens.ArtistDetailScreen
+import com.kaori.shared.ui.screens.CachedTracksScreen
 import com.kaori.shared.ui.screens.HomeScreen
 import com.kaori.shared.ui.screens.LibraryScreen
 import com.kaori.shared.ui.screens.NowPlayingScreen
@@ -131,6 +132,7 @@ import com.kaori.shared.ui.screens.PlaylistDetailScreen
 import com.kaori.shared.ui.screens.SearchScreen
 import com.kaori.shared.ui.screens.SettingsScreen
 import com.kaori.shared.ui.screens.SettingsSubpageScreen
+import com.kaori.shared.ui.screens.StarredTracksScreen
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.CoroutineStart
@@ -156,12 +158,16 @@ private sealed interface SecondaryPage {
     data class Album(val albumId: String) : SecondaryPage
     data class Playlist(val playlistId: String) : SecondaryPage
     data class Artist(val name: String, val id: String?) : SecondaryPage
+    data object Starred : SecondaryPage
+    data object Cached : SecondaryPage
 }
 
 private fun resolveSecondaryPage(state: KaoriUiState): SecondaryPage? = when {
     state.artistDetailName != null -> SecondaryPage.Artist(state.artistDetailName, state.artistDetailId)
     state.playlistDetailId != null -> SecondaryPage.Playlist(state.playlistDetailId)
     state.albumDetailId != null -> SecondaryPage.Album(state.albumDetailId)
+    state.starredOpen -> SecondaryPage.Starred
+    state.cachedOpen -> SecondaryPage.Cached
     state.settingsSection != null -> SecondaryPage.Settings(state.settingsSection)
     else -> null
 }
@@ -171,6 +177,8 @@ private fun popSecondaryPage(page: SecondaryPage, controller: KaoriAppController
         is SecondaryPage.Artist -> controller.closeArtist()
         is SecondaryPage.Playlist -> controller.closePlaylist()
         is SecondaryPage.Album -> controller.closeAlbum()
+        SecondaryPage.Starred -> controller.closeStarred()
+        SecondaryPage.Cached -> controller.closeCached()
         is SecondaryPage.Settings -> controller.closeSettingsSection()
     }
 }
@@ -439,7 +447,7 @@ fun KaoriShell(
                 state
             }
         }
-        is SecondaryPage.Settings -> state
+        is SecondaryPage.Settings, SecondaryPage.Starred, SecondaryPage.Cached -> state
     }
 
     BoxWithConstraints(
@@ -1388,7 +1396,11 @@ private fun PrimaryTabContent(
     ) { tab ->
         when (tab) {
             KaoriTab.Home -> HomeScreen(state = state, controller = controller)
-            KaoriTab.Library -> LibraryScreen(state = state, controller = controller)
+            KaoriTab.Library -> LibraryScreen(
+                state = state,
+                controller = controller,
+                onOpenCached = controller::openCached,
+            )
             KaoriTab.Search -> SearchScreen(
                 state = state,
                 controller = controller,
@@ -1414,5 +1426,15 @@ private fun SecondaryPageContent(
         is SecondaryPage.Album -> AlbumDetailScreen(state = state, controller = controller)
         is SecondaryPage.Playlist -> PlaylistDetailScreen(state = state, controller = controller)
         is SecondaryPage.Artist -> ArtistDetailScreen(state = state, controller = controller)
+        SecondaryPage.Starred -> StarredTracksScreen(
+            state = state,
+            controller = controller,
+            onBack = controller::closeStarred,
+        )
+        SecondaryPage.Cached -> CachedTracksScreen(
+            state = state,
+            controller = controller,
+            onBack = controller::closeCached,
+        )
     }
 }

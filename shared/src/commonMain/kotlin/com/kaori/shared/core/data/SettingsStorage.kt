@@ -82,6 +82,9 @@ data class PersistedSettings(
     val lyricsAlignment: String = "Start",
     val lyricsOffsetMillis: Long = 0L,
     val lrclibFallbackEnabled: Boolean = true,
+    val japaneseFuriganaEnabled: Boolean = true,
+    val lyricsPlusEnabled: Boolean = false,
+    val preferredLyricsSources: List<String> = listOf("Server", "Netease", "Lrclib"),
     val coverCacheLimitBytes: Long = 256L * 1024 * 1024,
     val autoSyncLibraryOnStart: Boolean = false,
 )

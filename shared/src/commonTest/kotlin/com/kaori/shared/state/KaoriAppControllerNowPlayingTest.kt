@@ -2,6 +2,8 @@ package com.kaori.shared.state
 
 import com.kaori.shared.core.data.InMemorySettingsStorage
 import com.kaori.shared.core.data.KaoriSettingsRepository
+import com.kaori.shared.core.lyrics.LyricsSourceKind
+import com.kaori.shared.core.lyrics.NeteaseLyricsClient
 import com.kaori.shared.core.model.AuthMode
 import com.kaori.shared.core.model.Contributor
 import com.kaori.shared.core.model.ReplayGainInfo
@@ -469,6 +471,106 @@ class KaoriAppControllerNowPlayingTest {
                 controller.state.value.playbackPreferences.audioCacheLimitBytes,
                 repo.load().audioCacheLimitBytes,
             )
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun cachedAndStarredPagesCloseViaHandleBack() = runTest {
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+            ),
+            clientFactory = mockClientFactory(),
+            audioEngine = RecordingAudioEngine(),
+        )
+        try {
+            controller.openCached()
+            assertTrue(controller.state.value.cachedOpen)
+            assertTrue(controller.handleBack())
+            assertFalse(controller.state.value.cachedOpen)
+
+            controller.openStarred()
+            assertTrue(controller.state.value.starredOpen)
+            assertTrue(controller.handleBack())
+            assertFalse(controller.state.value.starredOpen)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun selectLyricsSourceSwitchesBetweenServerAndNetease() = runTest {
+        val track = sampleTrack(id = "switch-1", albumId = "alb-sw")
+        val neteaseEngine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/search/get/web" -> respond(
+                    content = """{"code":200,"result":{"songs":[{"id":123,"name":"Track switch-1","duration":210000,"artists":[{"id":1,"name":"天海春香"}]}]}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                "/api/song/lyric" -> respond(
+                    content = """{"code":200,"yrc":{"lyric":"[1000,2000](1000,1000,0)言葉(2000,1000,0)を"},"tlyric":{"lyric":"[00:01.00]话语"}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+        val serverEngine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/rest/getLyricsBySongId" -> respond(
+                    content = """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.64.2","openSubsonic":true,"lyricsList":{"structuredLyrics":[{"synced":true,"line":[{"start":1000,"value":"Server line"}]}]}}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                "/rest/stream" -> respond(
+                    content = "",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("audio/mpeg"),
+                        HttpHeaders.AcceptRanges to listOf("bytes"),
+                    ),
+                )
+                else -> respond(okEnvelope(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                queue = listOf(track),
+                currentTrackIndex = 0,
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(serverEngine),
+                saltProvider = { "test-salt" },
+            ),
+            audioEngine = RecordingAudioEngine(),
+            neteaseLyricsClient = NeteaseLyricsClient(httpClient = HttpClient(neteaseEngine)),
+        )
+        try {
+            controller.playTrack(0)
+            controller.awaitState { it.richLyrics != null && !it.lyricsLoading }
+            assertEquals(LyricsSourceKind.Server, controller.state.value.lyricsSourceUsed)
+            assertEquals(listOf("Server line"), controller.state.value.richLyrics?.lines?.map { it.text })
+
+            controller.selectLyricsSource(LyricsSourceKind.Netease)
+            controller.awaitState {
+                it.lyricsSourceUsed == LyricsSourceKind.Netease && it.lyricsSourceLoading == null
+            }
+            val netease = controller.state.value.richLyrics
+            assertNotNull(netease)
+            assertTrue(netease.wordSynced)
+            assertEquals("话语", netease.lines.single().translation)
+            assertEquals(listOf("言葉", "を"), netease.lines.single().words.map { it.text })
+            assertEquals(listOf("言葉を", "话语"), controller.state.value.currentLyrics?.lines?.map { it.text })
+
+            controller.selectLyricsSource(LyricsSourceKind.Server)
+            assertEquals(LyricsSourceKind.Server, controller.state.value.lyricsSourceUsed)
+            assertEquals(listOf("Server line"), controller.state.value.richLyrics?.lines?.map { it.text })
         } finally {
             controller.close()
         }

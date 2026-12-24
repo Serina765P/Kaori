@@ -1,12 +1,19 @@
 package com.kaori.shared.core.lyrics
 
+import com.kaori.shared.core.model.LyricLine
 import com.kaori.shared.core.model.Lyrics
 
-enum class LyricsSourceKind(val label: String) {
-    Server("服务器"),
-    Netease("网易云音乐"),
-    Lrclib("LRCLIB"),
-    LyricsPlus("LyricsPlus"),
+enum class LyricsSourceKind(val label: String, val shortLabel: String) {
+    Server("服务器", "服务器"),
+    Netease("网易云音乐", "网易云"),
+    Lrclib("LRCLIB", "LRCLIB"),
+    LyricsPlus("LyricsPlus", "LyricsPlus"),
+    ;
+
+    companion object {
+        fun fromName(raw: String): LyricsSourceKind? =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+    }
 }
 
 data class LyricWord(
@@ -50,4 +57,35 @@ fun Lyrics.toRichLyrics(source: LyricsSourceKind = LyricsSourceKind.Server): Ric
         offsetMillis = offsetMillis,
         language = language,
     )
+}
+
+fun RichLyrics.toLyrics(): Lyrics = Lyrics(
+    lines = buildList {
+        for (line in lines) {
+            add(
+                LyricLine(
+                    startMillis = line.startMillis,
+                    endMillis = line.endMillis,
+                    text = line.text,
+                ),
+            )
+            if (synced && line.startMillis != null && !line.translation.isNullOrBlank()) {
+                add(
+                    LyricLine(
+                        startMillis = line.startMillis,
+                        endMillis = line.endMillis,
+                        text = line.translation,
+                    ),
+                )
+            }
+        }
+    },
+    synced = synced,
+    language = language,
+    offsetMillis = offsetMillis,
+)
+
+fun parseLyricsSources(raw: List<String>): List<LyricsSourceKind> {
+    val parsed = raw.mapNotNull(LyricsSourceKind::fromName).distinct()
+    return parsed.ifEmpty { MultiSourceLyricsResolver.DEFAULT_PRIORITY }
 }

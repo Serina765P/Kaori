@@ -153,6 +153,9 @@ class SettingsRepositoryTest {
         assertEquals("Start", legacyLoaded.lyricsAlignment)
         assertEquals(0L, legacyLoaded.lyricsOffsetMillis)
         assertTrue(legacyLoaded.lrclibFallbackEnabled)
+        assertTrue(legacyLoaded.japaneseFuriganaEnabled)
+        assertFalse(legacyLoaded.lyricsPlusEnabled)
+        assertEquals(listOf("Server", "Netease", "Lrclib"), legacyLoaded.preferredLyricsSources)
         assertEquals(256L * 1024 * 1024, legacyLoaded.coverCacheLimitBytes)
         assertFalse(legacyLoaded.autoSyncLibraryOnStart)
         assertEquals(0.8f, legacyLoaded.appearance.toAppearance().glassBottomBarWidthFraction)
@@ -171,6 +174,9 @@ class SettingsRepositoryTest {
             lyricsAlignment = "Center",
             lyricsOffsetMillis = 3_500L,
             lrclibFallbackEnabled = false,
+            japaneseFuriganaEnabled = false,
+            lyricsPlusEnabled = true,
+            preferredLyricsSources = listOf("Netease", "Server", "LyricsPlus"),
             coverCacheLimitBytes = 512L * 1024 * 1024,
             autoSyncLibraryOnStart = true,
         )
@@ -191,6 +197,9 @@ class SettingsRepositoryTest {
         assertEquals("Center", loaded.lyricsAlignment)
         assertEquals(2_000L, loaded.lyricsOffsetMillis)
         assertFalse(loaded.lrclibFallbackEnabled)
+        assertFalse(loaded.japaneseFuriganaEnabled)
+        assertTrue(loaded.lyricsPlusEnabled)
+        assertEquals(listOf("Netease", "Server", "LyricsPlus"), loaded.preferredLyricsSources)
         assertEquals(512L * 1024 * 1024, loaded.coverCacheLimitBytes)
         assertTrue(loaded.autoSyncLibraryOnStart)
         assertEquals(1f, loaded.appearance.glassBottomBarWidthFraction)
@@ -201,6 +210,9 @@ class SettingsRepositoryTest {
         assertEquals(12.0, restored.effectiveReplayGainPreAmpDb)
         assertEquals(-6.0, restored.effectiveReplayGainFallbackPreAmpDb)
         assertEquals("opus", restored.effectiveTranscodeFormat)
+        assertFalse(restored.japaneseFuriganaEnabled)
+        assertTrue(restored.lyricsPlusEnabled)
+        assertEquals(listOf("Netease", "Server", "LyricsPlus"), restored.preferredLyricsSources)
         assertEquals(512L * 1024 * 1024, restored.effectiveCoverCacheLimitBytes)
         val gainSettings = restored.toReplayGainSettings()
         assertEquals(12.0, gainSettings.preAmpDb)

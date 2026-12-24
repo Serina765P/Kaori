@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.cache.CacheDirectoryStats
 import com.kaori.shared.core.cache.defaultAudioCacheLimitBytes
 import com.kaori.shared.core.cache.getAvailableStorageBytes
+import com.kaori.shared.core.lyrics.LyricsSourceKind
 import com.kaori.shared.core.model.AuthMode
 import com.kaori.shared.core.model.KaoriAppInfo
 import com.kaori.shared.core.model.ServerConfig
@@ -335,7 +336,7 @@ private fun SettingsHome(
         SettingsMenuItem(
             section = SettingsSection.Lyrics,
             icon = KaoriIcons.Lyrics,
-            summary = "${if (prefs.showLyricsTranslation) "双语" else "原文"} · ${prefs.resolvedLyricsFontScale.label}",
+            summary = "${if (prefs.showLyricsTranslation) "双语" else "原文"} · ${if (prefs.japaneseFuriganaEnabled) "注音" else prefs.resolvedLyricsFontScale.label}",
         ),
         SettingsMenuItem(
             section = SettingsSection.Cache,
@@ -758,6 +759,7 @@ private fun LyricsSettingsPage(
             ),
         ) {
             item(key = "lyrics") {
+                val orderedSources = prefs.effectiveLyricsSources
                 SegmentedGroup {
                     SegmentedSwitchItem(
                         title = "显示译文",
@@ -768,6 +770,18 @@ private fun LyricsSettingsPage(
                             }
                         },
                         isTop = true,
+                        isBottom = false,
+                    )
+                    SegmentedSwitchItem(
+                        title = "日语注音",
+                        subtitle = "汉字上方显示假名",
+                        checked = prefs.japaneseFuriganaEnabled,
+                        onCheckedChange = { enabled ->
+                            controller.updatePlaybackPreferences {
+                                it.copy(japaneseFuriganaEnabled = enabled)
+                            }
+                        },
+                        isTop = false,
                         isBottom = false,
                     )
                     ChoiceSettingRow(
@@ -817,6 +831,18 @@ private fun LyricsSettingsPage(
                         steps = 39,
                     )
                     SegmentedSwitchItem(
+                        title = "LyricsPlus 镜像",
+                        subtitle = "启用社区镜像逐字歌词",
+                        checked = prefs.lyricsPlusEnabled,
+                        onCheckedChange = { enabled ->
+                            controller.updatePlaybackPreferences {
+                                it.copy(lyricsPlusEnabled = enabled)
+                            }
+                        },
+                        isTop = false,
+                        isBottom = false,
+                    )
+                    SegmentedSwitchItem(
                         title = "在线歌词回退",
                         subtitle = "曲库没有歌词时查找在线歌词",
                         checked = prefs.lrclibFallbackEnabled,
@@ -826,9 +852,27 @@ private fun LyricsSettingsPage(
                             }
                         },
                         isTop = false,
+                        isBottom = false,
+                    )
+                    LyricsSourcePriorityRow(
+                        sources = orderedSources,
+                        onReorder = { nextOrder ->
+                            controller.updatePlaybackPreferences {
+                                it.copy(preferredLyricsSources = nextOrder.map { src -> src.name })
+                            }
+                        },
+                        isTop = false,
                         isBottom = true,
                     )
                 }
+            }
+            item(key = "lyricsSourceNote") {
+                Text(
+                    text = "当前支持网易云音乐 / LRCLIB / LyricsPlus 歌词源",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
             }
         }
     }
@@ -1267,6 +1311,34 @@ private fun AboutSettingsPage(
                     )
                 }
             }
+            item(key = "attributions") {
+                SegmentedGroup(title = "开源致谢") {
+                    SegmentedRowContainer(
+                        isTop = true,
+                        isBottom = true,
+                        onClick = null,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Kuromoji / IPADIC",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = "日语形态素分析基于 Atilika Kuromoji (Apache License 2.0)。词典包含 IPADIC，版权归属 Nara Institute of Science and Technology (NAIST) 及 ICOT。按“原样”提供，不附带任何明示或默示担保（NO WARRANTY）。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1547,6 +1619,107 @@ private fun ChoiceSettingRow(
                         onClick = { onSelect(index) },
                         horizontalPadding = chipHorizontalPadding,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSourcePriorityRow(
+    sources: List<LyricsSourceKind>,
+    onReorder: (List<LyricsSourceKind>) -> Unit,
+    isTop: Boolean,
+    isBottom: Boolean,
+) {
+    val scheme = MaterialTheme.colorScheme
+    SegmentedRowContainer(
+        isTop = isTop,
+        isBottom = isBottom,
+        onClick = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = KaoriIcons.Lyrics,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = "歌词来源优先级",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
+            }
+            sources.forEachIndexed { index, source ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AppSurfaces.insetContainerColor)
+                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${index + 1}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        modifier = Modifier.width(20.dp),
+                    )
+                    Text(
+                        text = source.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = index > 0, role = Role.Button) {
+                                val next = sources.toMutableList()
+                                val item = next.removeAt(index)
+                                next.add(index - 1, item)
+                                onReorder(next)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = KaoriIcons.ExpandLess,
+                            contentDescription = "上移",
+                            tint = if (index > 0) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.28f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = index < sources.lastIndex, role = Role.Button) {
+                                val next = sources.toMutableList()
+                                val item = next.removeAt(index)
+                                next.add(index + 1, item)
+                                onReorder(next)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = KaoriIcons.ExpandMore,
+                            contentDescription = "下移",
+                            tint = if (index < sources.lastIndex) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.28f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

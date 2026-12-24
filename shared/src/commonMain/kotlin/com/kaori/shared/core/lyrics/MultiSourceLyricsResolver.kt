@@ -7,8 +7,8 @@ import kotlinx.coroutines.CancellationException
 
 class MultiSourceLyricsResolver(
     private val serverLyricsLoader: (suspend (Track) -> Lyrics?)? = null,
-    private val neteaseClient: NeteaseLyricsClient = NeteaseLyricsClient(),
-    private val lrclibClient: LrclibClient = LrclibClient(),
+    private val neteaseClient: NeteaseLyricsClient? = NeteaseLyricsClient(),
+    private val lrclibClient: LrclibClient? = LrclibClient(),
     private val lyricsPlusClient: LyricsPlusClient? = null,
 ) {
     suspend fun resolve(
@@ -30,8 +30,8 @@ class MultiSourceLyricsResolver(
     ): RichLyrics? = try {
         when (source) {
             LyricsSourceKind.Server -> serverLyricsLoader?.invoke(track)?.toRichLyrics(LyricsSourceKind.Server)
-            LyricsSourceKind.Netease -> neteaseClient.fetchLyrics(track)
-            LyricsSourceKind.Lrclib -> lrclibClient.fetchLyrics(track)?.toRichLyrics(LyricsSourceKind.Lrclib)
+            LyricsSourceKind.Netease -> neteaseClient?.fetchLyrics(track)
+            LyricsSourceKind.Lrclib -> lrclibClient?.fetchLyrics(track)?.toRichLyrics(LyricsSourceKind.Lrclib)
             LyricsSourceKind.LyricsPlus -> lyricsPlusClient?.fetchLyrics(track)
         }
     } catch (e: CancellationException) {

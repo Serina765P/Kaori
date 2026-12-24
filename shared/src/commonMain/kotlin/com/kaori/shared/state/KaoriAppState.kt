@@ -26,6 +26,13 @@ import com.kaori.shared.core.index.ContributorIndexStats
 import com.kaori.shared.core.index.CreditMatch
 import com.kaori.shared.core.index.LibraryCatalog
 import com.kaori.shared.core.index.LibraryCatalogStore
+import com.kaori.shared.core.lyrics.LyricsPlusClient
+import com.kaori.shared.core.lyrics.LyricsSourceKind
+import com.kaori.shared.core.lyrics.MultiSourceLyricsResolver
+import com.kaori.shared.core.lyrics.NeteaseLyricsClient
+import com.kaori.shared.core.lyrics.RichLyrics
+import com.kaori.shared.core.lyrics.toLyrics
+import com.kaori.shared.core.lyrics.toRichLyrics
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.model.Genre
@@ -186,6 +193,7 @@ data class KaoriUiState(
     val starredLoading: Boolean = false,
     val starredOpen: Boolean = false,
     val cachedTracks: List<Track> = emptyList(),
+    val cachedOpen: Boolean = false,
     val albumDetailId: String? = null,
     val albumDetail: Album? = null,
     val albumDetailLoading: Boolean = false,
@@ -226,6 +234,9 @@ data class KaoriUiState(
     val addToPlaylistError: String? = null,
     val addToPlaylistErrorIsCredential: Boolean = false,
     val currentLyrics: Lyrics? = null,
+    val richLyrics: RichLyrics? = null,
+    val lyricsSourceUsed: LyricsSourceKind? = null,
+    val lyricsSourceLoading: LyricsSourceKind? = null,
     val lyricsLoading: Boolean = false,
     val artworkSeedArgb: Int? = null,
     val userVolume: Float = 1f,
@@ -272,6 +283,8 @@ class KaoriAppController(
     private val lrclibClient: LrclibClient? = null,
     preloadedSettings: PersistedSettings? = null,
     private val database: KaoriDatabase? = null,
+    private val neteaseLyricsClient: NeteaseLyricsClient? = null,
+    private val lyricsPlusClient: LyricsPlusClient? = null,
 ) {
     private val asyncStartupHydration: Boolean = preloadedSettings != null
     private val _state = MutableStateFlow(initialState)
@@ -303,7 +316,8 @@ class KaoriAppController(
     private var scrobbledSessionId: String? = null
     private var endedHandled: Boolean = false
     private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
-    private val lyricsCache = mutableMapOf<String, Lyrics?>()
+    private val lyricsCache = mutableMapOf<String, RichLyrics?>()
+    private val sourceLyricsCache = mutableMapOf<Pair<String, LyricsSourceKind>, RichLyrics?>()
     private val artworkSeedLock = Any()
     private val artworkSeedCache = mutableMapOf<String, Int?>()
     private var previousLoadedAlbumId: String? = null
@@ -785,6 +799,15 @@ class KaoriAppController(
         starredJob?.cancel()
         starredJob = null
         _state.update { it.copy(starredOpen = false, starredLoading = false) }
+    }
+
+    fun openCached() {
+        _state.update { it.copy(cachedOpen = true) }
+        refreshCachedTracks()
+    }
+
+    fun closeCached() {
+        _state.update { it.copy(cachedOpen = false) }
     }
 
     fun refreshStarred() {
@@ -2185,6 +2208,8 @@ class KaoriAppController(
                 playlistDetailError = null,
                 playlistDetailErrorIsCredential = false,
                 settingsSection = null,
+                starredOpen = false,
+                cachedOpen = false,
                 selectedTab = KaoriTab.Search,
             )
         }
@@ -2228,16 +2253,24 @@ class KaoriAppController(
                 launchScrobbleFlush(activeClient, serverId)
             }
         }
-        if (!previous.lrclibFallbackEnabled && updated.lrclibFallbackEnabled) {
+        val lyricsSourcesChanged =
+            previous.lrclibFallbackEnabled != updated.lrclibFallbackEnabled ||
+                previous.lyricsPlusEnabled != updated.lyricsPlusEnabled ||
+                previous.resolvedPreferredLyricsSources != updated.resolvedPreferredLyricsSources
+        if (lyricsSourcesChanged) {
+            lyricsCache.clear()
             val client = activeClient
             val track = _state.value.currentTrack
-            if (
+            val shouldRefetch =
                 client != null &&
-                track != null &&
-                !isDemoTrack(track) &&
-                _state.value.currentLyrics == null
-            ) {
-                lyricsCache.remove(track.id)
+                    track != null &&
+                    !isDemoTrack(track) &&
+                    (
+                        (!previous.lrclibFallbackEnabled && updated.lrclibFallbackEnabled && _state.value.richLyrics == null) ||
+                            previous.resolvedPreferredLyricsSources != updated.resolvedPreferredLyricsSources ||
+                            (!previous.lyricsPlusEnabled && updated.lyricsPlusEnabled && _state.value.richLyrics == null)
+                        )
+            if (shouldRefetch && client != null && track != null) {
                 launchLyricsFetch(client, track)
             }
         }
@@ -2248,7 +2281,7 @@ class KaoriAppController(
     }
 
     private data class LyricsResolution(
-        val lyrics: Lyrics?,
+        val richLyrics: RichLyrics?,
         val cacheable: Boolean,
     )
 
@@ -2338,6 +2371,10 @@ class KaoriAppController(
             }
             current.starredOpen -> {
                 closeStarred()
+                true
+            }
+            current.cachedOpen -> {
+                closeCached()
                 true
             }
             current.settingsSection != null -> {
@@ -2545,6 +2582,9 @@ class KaoriAppController(
                 playbackSource = null,
                 playback = PlaybackSnapshot(),
                 currentLyrics = null,
+                richLyrics = null,
+                lyricsSourceUsed = null,
+                lyricsSourceLoading = null,
                 lyricsLoading = false,
                 artworkSeedArgb = null,
                 sleepTimerRemainingSeconds = null,
@@ -3075,21 +3115,110 @@ class KaoriAppController(
     private fun resetTrackMetadata() {
         lyricsJob?.cancel()
         lyricsJob = null
-        _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+        _state.update {
+            it.copy(
+                currentLyrics = null,
+                richLyrics = null,
+                lyricsSourceUsed = null,
+                lyricsSourceLoading = null,
+                lyricsLoading = false,
+            )
+        }
     }
 
-    private fun launchLyricsFetch(client: OpenSubsonicClient, track: Track) {
+    fun selectLyricsSource(source: LyricsSourceKind) {
+        val track = _state.value.currentTrack ?: return
+        val client = activeClient
+        if (source == LyricsSourceKind.Server && client == null) return
+        if (isDemoTrack(track) && source == LyricsSourceKind.Server) return
         lyricsJob?.cancel()
-        if (lyricsCache.containsKey(track.id)) {
+        val cacheKey = track.id to source
+        if (sourceLyricsCache.containsKey(cacheKey)) {
+            val cached = sourceLyricsCache[cacheKey]
+            lyricsCache[track.id] = cached
             _state.update {
                 it.copy(
-                    currentLyrics = lyricsCache[track.id],
+                    currentLyrics = cached?.toLyrics(),
+                    richLyrics = cached,
+                    lyricsSourceUsed = cached?.source,
+                    lyricsSourceLoading = null,
                     lyricsLoading = false,
                 )
             }
             return
         }
-        _state.update { it.copy(currentLyrics = null, lyricsLoading = true) }
+        val keepExisting = _state.value.richLyrics != null
+        _state.update {
+            it.copy(
+                lyricsSourceLoading = source,
+                lyricsLoading = !keepExisting,
+            )
+        }
+        lyricsJob = scope.launch {
+            val resolution = try {
+                when (source) {
+                    LyricsSourceKind.Server -> {
+                        val active = client ?: return@launch
+                        val serverCheck = fetchServerLyricsGuarded(active, track)
+                        if (serverCheck.blocked) {
+                            LyricsResolution(richLyrics = null, cacheable = false)
+                        } else {
+                            LyricsResolution(richLyrics = serverCheck.lyrics, cacheable = true)
+                        }
+                    }
+                    else -> {
+                        val resolver = createLyricsResolver(serverLyrics = null)
+                        val fetched = resolver.fetchFromSource(track, source)
+                            ?.takeIf { it.lines.isNotEmpty() }
+                        LyricsResolution(richLyrics = fetched, cacheable = fetched != null)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                LyricsResolution(richLyrics = null, cacheable = false)
+            }
+            if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
+            if (resolution.cacheable) {
+                sourceLyricsCache[cacheKey] = resolution.richLyrics
+                lyricsCache[track.id] = resolution.richLyrics
+            }
+            _state.update {
+                it.copy(
+                    currentLyrics = resolution.richLyrics?.toLyrics(),
+                    richLyrics = resolution.richLyrics,
+                    lyricsSourceUsed = resolution.richLyrics?.source,
+                    lyricsSourceLoading = null,
+                    lyricsLoading = false,
+                )
+            }
+        }
+    }
+
+    private fun launchLyricsFetch(client: OpenSubsonicClient, track: Track) {
+        lyricsJob?.cancel()
+        if (lyricsCache.containsKey(track.id)) {
+            val cached = lyricsCache[track.id]
+            _state.update {
+                it.copy(
+                    currentLyrics = cached?.toLyrics(),
+                    richLyrics = cached,
+                    lyricsSourceUsed = cached?.source,
+                    lyricsSourceLoading = null,
+                    lyricsLoading = false,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                currentLyrics = null,
+                richLyrics = null,
+                lyricsSourceUsed = null,
+                lyricsSourceLoading = null,
+                lyricsLoading = true,
+            )
+        }
         lyricsJob = scope.launch {
             val resolution = try {
                 resolveTrackLyrics(client, track)
@@ -3098,26 +3227,50 @@ class KaoriAppController(
             } catch (e: SubsonicException) {
                 if (e.isCredentialError) {
                     if (activeClient === client && _state.value.currentTrack?.id == track.id) {
-                        _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
+                        _state.update {
+                            it.copy(
+                                currentLyrics = null,
+                                richLyrics = null,
+                                lyricsSourceUsed = null,
+                                lyricsSourceLoading = null,
+                                lyricsLoading = false,
+                            )
+                        }
                     }
                     return@launch
                 }
-                LyricsResolution(lyrics = null, cacheable = false)
+                LyricsResolution(richLyrics = null, cacheable = false)
             } catch (_: Exception) {
-                LyricsResolution(lyrics = null, cacheable = false)
+                LyricsResolution(richLyrics = null, cacheable = false)
             }
             if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
             if (resolution.cacheable) {
-                lyricsCache[track.id] = resolution.lyrics
+                lyricsCache[track.id] = resolution.richLyrics
+                resolution.richLyrics?.let { rich ->
+                    sourceLyricsCache[track.id to rich.source] = rich
+                }
             }
-            _state.update { it.copy(currentLyrics = resolution.lyrics, lyricsLoading = false) }
+            _state.update {
+                it.copy(
+                    currentLyrics = resolution.richLyrics?.toLyrics(),
+                    richLyrics = resolution.richLyrics,
+                    lyricsSourceUsed = resolution.richLyrics?.source,
+                    lyricsSourceLoading = null,
+                    lyricsLoading = false,
+                )
+            }
         }
     }
 
-    private suspend fun resolveTrackLyrics(
+    private data class ServerLyricsCheck(
+        val lyrics: RichLyrics?,
+        val blocked: Boolean,
+    )
+
+    private suspend fun fetchServerLyricsGuarded(
         client: OpenSubsonicClient,
         track: Track,
-    ): LyricsResolution {
+    ): ServerLyricsCheck {
         val serverLyrics = try {
             client.getLyricsBySongId(
                 songId = track.id,
@@ -3129,34 +3282,66 @@ class KaoriAppController(
         } catch (e: SubsonicApiException) {
             if (e.isCredentialError) throw e
             return if (e.code == SubsonicErrorCodes.NOT_FOUND) {
-                LyricsResolution(lyrics = fallbackLyrics(track), cacheable = true)
+                ServerLyricsCheck(lyrics = null, blocked = false)
             } else {
-                LyricsResolution(lyrics = null, cacheable = false)
+                ServerLyricsCheck(lyrics = null, blocked = true)
             }
         } catch (e: SubsonicHttpException) {
             return when (e.statusCode) {
-                401, 403 -> LyricsResolution(lyrics = null, cacheable = false)
-                404 -> LyricsResolution(lyrics = fallbackLyrics(track), cacheable = true)
-                else -> LyricsResolution(lyrics = null, cacheable = false)
+                404 -> ServerLyricsCheck(lyrics = null, blocked = false)
+                else -> ServerLyricsCheck(lyrics = null, blocked = true)
             }
         } catch (_: Exception) {
-            return LyricsResolution(lyrics = null, cacheable = false)
+            return ServerLyricsCheck(lyrics = null, blocked = true)
         }
-        if (serverLyrics != null && serverLyrics.lines.isNotEmpty()) {
-            return LyricsResolution(lyrics = serverLyrics, cacheable = true)
-        }
-        return LyricsResolution(lyrics = fallbackLyrics(track), cacheable = true)
+        val rich = serverLyrics
+            ?.takeIf { it.lines.isNotEmpty() }
+            ?.toRichLyrics(LyricsSourceKind.Server)
+        return ServerLyricsCheck(lyrics = rich, blocked = false)
     }
 
-    private suspend fun fallbackLyrics(track: Track): Lyrics? {
-        if (!_state.value.playbackPreferences.lrclibFallbackEnabled) return null
-        val lrclib = lrclibClient ?: return null
-        return lrclib.fetchLyrics(
-            artist = track.outerArtist,
-            title = track.title,
-            album = track.album.takeIf { it.isNotBlank() },
-            durationSeconds = track.durationSeconds,
+    private fun createLyricsResolver(serverLyrics: RichLyrics?): MultiSourceLyricsResolver =
+        MultiSourceLyricsResolver(
+            serverLyricsLoader = { serverLyrics?.toLyrics() },
+            neteaseClient = neteaseLyricsClient,
+            lrclibClient = lrclibClient,
+            lyricsPlusClient = lyricsPlusClient,
         )
+
+    private suspend fun resolveTrackLyrics(
+        client: OpenSubsonicClient,
+        track: Track,
+    ): LyricsResolution {
+        val prefs = _state.value.playbackPreferences
+        val effectivePriority = prefs.effectiveLyricsSources
+        val serverCheck = fetchServerLyricsGuarded(client, track)
+        if (serverCheck.blocked) {
+            return LyricsResolution(richLyrics = null, cacheable = false)
+        }
+        val serverRich = serverCheck.lyrics
+        sourceLyricsCache[track.id to LyricsSourceKind.Server] = serverRich
+
+        val priorityToTry = if (prefs.lrclibFallbackEnabled) {
+            effectivePriority
+        } else {
+            effectivePriority.filter { it == LyricsSourceKind.Server }
+        }
+        if (priorityToTry.isEmpty()) {
+            return LyricsResolution(richLyrics = null, cacheable = true)
+        }
+
+        val resolver = createLyricsResolver(serverRich)
+        for (source in priorityToTry) {
+            val found = if (source == LyricsSourceKind.Server) {
+                serverRich
+            } else {
+                resolver.fetchFromSource(track, source)?.takeIf { it.lines.isNotEmpty() }
+            }
+            if (found != null && found.lines.isNotEmpty()) {
+                return LyricsResolution(richLyrics = found, cacheable = true)
+            }
+        }
+        return LyricsResolution(richLyrics = null, cacheable = true)
     }
 
     suspend fun resolveArtworkSeedColor(
@@ -3422,6 +3607,7 @@ class KaoriAppController(
         endedHandled = false
         streamAcceptRangesCache.clear()
         lyricsCache.clear()
+        sourceLyricsCache.clear()
         synchronizedBlock(artworkSeedLock) {
             artworkSeedCache.clear()
         }
@@ -3547,6 +3733,7 @@ class KaoriAppController(
                 starredLoading = false,
                 starredOpen = false,
                 cachedTracks = emptyList(),
+                cachedOpen = false,
                 albumDetailId = null,
                 albumDetail = null,
                 albumDetailLoading = false,
@@ -3587,6 +3774,9 @@ class KaoriAppController(
                 addToPlaylistError = null,
                 addToPlaylistErrorIsCredential = false,
                 currentLyrics = null,
+                richLyrics = null,
+                lyricsSourceUsed = null,
+                lyricsSourceLoading = null,
                 lyricsLoading = false,
                 artworkSeedArgb = null,
                 serverCapabilities = null,

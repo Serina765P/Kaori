@@ -1,0 +1,1141 @@
+package com.kaori.shared.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kaori.shared.core.lyrics.LyricWord
+import com.kaori.shared.core.lyrics.LyricsSourceKind
+import com.kaori.shared.core.lyrics.RichLyricLine
+import com.kaori.shared.core.lyrics.RichLyrics
+import com.kaori.shared.core.lyrics.RubySegment
+import com.kaori.shared.core.lyrics.annotateJapaneseFurigana
+import com.kaori.shared.core.lyrics.containsKanji
+import com.kaori.shared.core.settings.LyricsAlignment
+import com.kaori.shared.core.settings.LyricsFontScale
+import com.kaori.shared.theme.AppAccents
+import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.theme.usesDarkSurfaces
+import com.kaori.shared.theme.usesPureBlackSurfaces
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+// Exact Compose unit-mass equivalents of AMLL damped springs:
+// Scale: mass = 2, damping = 25, stiffness = 100  -> k/m = 50, c/(2*sqrt(k*m)) = 25/(2*sqrt(200))
+private const val AmllScaleMass = 2f
+private const val AmllScaleDamping = 25f
+private const val AmllScaleStiffness = 100f
+private val AmllScaleSpringSpec = spring<Float>(
+    dampingRatio = AmllScaleDamping / (2f * sqrt(AmllScaleMass * AmllScaleStiffness)),
+    stiffness = AmllScaleStiffness / AmllScaleMass,
+)
+
+// PosY: mass = 0.9, damping = 15, stiffness = 90 -> k/m = 100, c/(2*sqrt(k*m)) = 15/(2*sqrt(81))
+private const val AmllPosYMass = 0.9f
+private const val AmllPosYDamping = 15f
+private const val AmllPosYStiffness = 90f
+private val AmllPosYSpringSpec = spring<Float>(
+    dampingRatio = AmllPosYDamping / (2f * sqrt(AmllPosYMass * AmllPosYStiffness)),
+    stiffness = AmllPosYStiffness / AmllPosYMass,
+)
+
+private val WordFadeWidth = 18.dp
+private const val KaraokeRestAlpha = 0.38f
+
+fun resolveActiveRichLyricIndex(
+    lines: List<RichLyricLine>,
+    synced: Boolean,
+    positionMillis: Long,
+    offsetMillis: Long = 0L,
+): Int {
+    if (!synced || lines.isEmpty()) return -1
+    val effective = positionMillis + offsetMillis
+    var active = -1
+    for (index in lines.indices) {
+        val start = lines[index].startMillis ?: continue
+        if (start <= effective) {
+            active = index
+        } else if (active >= 0) {
+            break
+        }
+    }
+    return active
+}
+
+fun hasJapaneseKana(text: String): Boolean = text.any { ch ->
+    ch.code in 0x3041..0x3096 || ch.code in 0x30A1..0x30F6
+}
+
+@Composable
+fun AppleMusicMeshBackground(
+    artworkSeedArgb: Int?,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    intensity: Float = 1f,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.usesDarkSurfaces()
+    val pureBlack = scheme.usesPureBlackSurfaces()
+    val pageBase = AppSurfaces.pageContainerColor
+
+    if (!enabled || pureBlack) {
+        Box(modifier = modifier.background(pageBase))
+        return
+    }
+
+    val targets = remember(artworkSeedArgb, dark, scheme.primary, scheme.secondary, scheme.tertiary, scheme.primaryContainer) {
+        deriveMeshColors(
+            seedArgb = artworkSeedArgb,
+            darkTheme = dark,
+            fallbackPrimary = scheme.primary,
+            fallbackSecondary = scheme.secondary,
+            fallbackTertiary = scheme.tertiary,
+            fallbackContainer = scheme.primaryContainer,
+        )
+    }
+
+    val color0 by animateColorAsState(targets[0], animationSpec = tween(750), label = "MeshBlob0")
+    val color1 by animateColorAsState(targets[1], animationSpec = tween(750), label = "MeshBlob1")
+    val color2 by animateColorAsState(targets[2], animationSpec = tween(750), label = "MeshBlob2")
+    val color3 by animateColorAsState(targets[3], animationSpec = tween(750), label = "MeshBlob3")
+
+    val infiniteTransition = rememberInfiniteTransition(label = "AppleMusicMesh")
+    val phaseA by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 22_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "MeshPhaseA",
+    )
+    val phaseB by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 31_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "MeshPhaseB",
+    )
+
+    val baseAlpha = (if (dark) 0.34f else 0.28f) * intensity.coerceIn(0f, 1f)
+
+    Canvas(modifier = modifier.background(pageBase)) {
+        val w = size.width
+        val h = size.height
+        val minDim = minOf(w, h)
+        if (minDim <= 1f) return@Canvas
+
+        val blobs = arrayOf(
+            MeshBlob(
+                color = color0.copy(alpha = baseAlpha),
+                center = Offset(
+                    x = w * (0.22f + 0.14f * cos(phaseA)),
+                    y = h * (0.20f + 0.12f * sin(phaseA * 0.9f)),
+                ),
+                radius = minDim * (0.78f + 0.08f * sin(phaseB)),
+            ),
+            MeshBlob(
+                color = color1.copy(alpha = baseAlpha * 0.92f),
+                center = Offset(
+                    x = w * (0.80f + 0.12f * sin(phaseB + 1.1f)),
+                    y = h * (0.28f + 0.14f * cos(phaseA + 0.7f)),
+                ),
+                radius = minDim * (0.72f + 0.10f * cos(phaseA)),
+            ),
+            MeshBlob(
+                color = color2.copy(alpha = baseAlpha * 0.88f),
+                center = Offset(
+                    x = w * (0.30f + 0.16f * cos(phaseB + 2.4f)),
+                    y = h * (0.78f + 0.10f * sin(phaseA + 2.0f)),
+                ),
+                radius = minDim * (0.82f + 0.09f * sin(phaseA + 1.4f)),
+            ),
+            MeshBlob(
+                color = color3.copy(alpha = baseAlpha * 0.84f),
+                center = Offset(
+                    x = w * (0.78f + 0.13f * sin(phaseA + 3.6f)),
+                    y = h * (0.76f + 0.13f * cos(phaseB + 1.9f)),
+                ),
+                radius = minDim * (0.76f + 0.10f * cos(phaseB + 0.8f)),
+            ),
+        )
+
+        for (blob in blobs) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(blob.color, Color.Transparent),
+                    center = blob.center,
+                    radius = blob.radius,
+                ),
+                radius = blob.radius,
+                center = blob.center,
+            )
+        }
+    }
+}
+
+private data class MeshBlob(
+    val color: Color,
+    val center: Offset,
+    val radius: Float,
+)
+
+private fun deriveMeshColors(
+    seedArgb: Int?,
+    darkTheme: Boolean,
+    fallbackPrimary: Color,
+    fallbackSecondary: Color,
+    fallbackTertiary: Color,
+    fallbackContainer: Color,
+): List<Color> {
+    if (seedArgb == null) {
+        return listOf(fallbackPrimary, fallbackTertiary, fallbackSecondary, fallbackContainer)
+    }
+    val r = (seedArgb ushr 16) and 0xFF
+    val g = (seedArgb ushr 8) and 0xFF
+    val b = seedArgb and 0xFF
+    val (h, s, v) = rgbToHsvValues(r, g, b)
+    val baseSat = if (darkTheme) {
+        (s * 0.85f).coerceIn(0.32f, 0.72f)
+    } else {
+        (s * 0.65f).coerceIn(0.24f, 0.56f)
+    }
+    val baseVal = if (darkTheme) {
+        (v * 0.72f).coerceIn(0.34f, 0.62f)
+    } else {
+        0.92f
+    }
+    return listOf(
+        hsvToColor(h, baseSat, baseVal),
+        hsvToColor(h + 32f, (baseSat * 0.92f).coerceIn(0.2f, 0.72f), (baseVal * 1.05f).coerceIn(0.25f, 0.96f)),
+        hsvToColor(h - 38f, (baseSat * 0.86f).coerceIn(0.2f, 0.68f), (baseVal * 0.90f).coerceIn(0.22f, 0.92f)),
+        hsvToColor(h + 150f, (baseSat * 0.62f).coerceIn(0.16f, 0.52f), (baseVal * 0.82f).coerceIn(0.22f, 0.90f)),
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AppleMusicLyricsView(
+    richLyrics: RichLyrics?,
+    loading: Boolean,
+    isPlaying: Boolean,
+    positionMillisProvider: () -> Long,
+    onSeekTo: (Long) -> Unit,
+    lyricsSourceUsed: LyricsSourceKind?,
+    lyricsSourceLoading: LyricsSourceKind?,
+    japaneseFuriganaEnabled: Boolean,
+    lyricsPlusEnabled: Boolean,
+    showTranslation: Boolean,
+    fontScale: LyricsFontScale,
+    alignment: LyricsAlignment,
+    manualOffsetMillis: Long,
+    onSelectSource: (LyricsSourceKind) -> Unit,
+    onToggleFurigana: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val lines = richLyrics?.lines.orEmpty()
+    val synced = richLyrics?.synced == true
+    val effectiveOffsetMillis = (richLyrics?.offsetMillis ?: 0L) + manualOffsetMillis
+
+    val listState = rememberLazyListState()
+    var activeIndex by remember(richLyrics, effectiveOffsetMillis) {
+        mutableIntStateOf(
+            if (synced) {
+                resolveActiveRichLyricIndex(lines, true, positionMillisProvider(), effectiveOffsetMillis)
+            } else {
+                -1
+            },
+        )
+    }
+
+    LaunchedEffect(lines, synced, effectiveOffsetMillis) {
+        if (!synced || lines.isEmpty()) {
+            activeIndex = -1
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            resolveActiveRichLyricIndex(lines, true, positionMillisProvider(), effectiveOffsetMillis)
+        }
+            .distinctUntilChanged()
+            .collect { next -> activeIndex = next }
+    }
+
+    val isDragging = listState.isScrollInProgress
+
+    LaunchedEffect(activeIndex, richLyrics) {
+        if (synced && activeIndex >= 0 && !listState.isScrollInProgress) {
+            val target = (activeIndex - 2).coerceAtLeast(0)
+            listState.animateScrollToItem(target)
+        }
+    }
+
+    val songHasJapanese = remember(richLyrics) {
+        richLyrics != null && (
+            richLyrics.language?.startsWith("ja", ignoreCase = true) == true ||
+                richLyrics.lines.any { hasJapaneseKana(it.text) }
+            )
+    }
+    val furiganaCache = remember(richLyrics) { mutableStateMapOf<String, List<RubySegment>>() }
+
+    LaunchedEffect(richLyrics, japaneseFuriganaEnabled, songHasJapanese) {
+        if (!japaneseFuriganaEnabled || !songHasJapanese || lines.isEmpty()) return@LaunchedEffect
+        val pivot = activeIndex.coerceAtLeast(0)
+        val orderedTexts = lines.indices
+            .sortedBy { abs(it - pivot) }
+            .map { lines[it].text }
+            .distinct()
+            .filter { it.isNotBlank() && containsKanji(it) && !furiganaCache.containsKey(it) }
+        for (text in orderedTexts) {
+            val segments = withContext(Dispatchers.Default) { annotateJapaneseFurigana(text) }
+            furiganaCache[text] = segments
+        }
+    }
+
+    val activeLineHasWords = synced && activeIndex in lines.indices && lines[activeIndex].words.isNotEmpty()
+    val interpolatedPosState = rememberInterpolatedPositionMillis(
+        positionMillisProvider = positionMillisProvider,
+        isPlaying = isPlaying,
+        active = activeLineHasWords,
+    )
+
+    Column(modifier = modifier) {
+        LyricsToolbarRow(
+            activeSource = lyricsSourceUsed,
+            loadingSource = lyricsSourceLoading,
+            lyricsPlusEnabled = lyricsPlusEnabled,
+            furiganaEnabled = japaneseFuriganaEnabled,
+            showTranslation = showTranslation,
+            onSelectSource = onSelectSource,
+            onToggleFurigana = onToggleFurigana,
+            onToggleTranslation = onToggleTranslation,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+        )
+
+        when {
+            loading && lines.isEmpty() -> {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LoadingIndicator(modifier = Modifier.size(20.dp), color = scheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "正在载入…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            lines.isEmpty() -> {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "暂无歌词",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
+                }
+            }
+            else -> {
+                val scale = fontScale.fontScale
+                val textAlign = when (alignment) {
+                    LyricsAlignment.Start -> TextAlign.Start
+                    LyricsAlignment.Center -> TextAlign.Center
+                }
+                val horizontalAlignment = when (alignment) {
+                    LyricsAlignment.Start -> Alignment.Start
+                    LyricsAlignment.Center -> Alignment.CenterHorizontally
+                }
+                val transformOrigin = when (alignment) {
+                    LyricsAlignment.Start -> TransformOrigin(0f, 0.5f)
+                    LyricsAlignment.Center -> TransformOrigin(0.5f, 0.5f)
+                }
+                val density = LocalDensity.current
+                val wordFadeWidthPx = with(density) { WordFadeWidth.toPx() }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(top = 20.dp, bottom = 72.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (synced) 18.dp else 10.dp),
+                ) {
+                    itemsIndexed(
+                        items = lines,
+                        key = { index, line -> "$index-${line.startMillis ?: -1L}-${line.text.hashCode()}" },
+                    ) { index, line ->
+                        if (synced) {
+                            AppleMusicSyncedLyricRow(
+                                index = index,
+                                activeIndex = activeIndex,
+                                line = line,
+                                effectiveOffsetMillis = effectiveOffsetMillis,
+                                isDragging = isDragging,
+                                positionState = interpolatedPosState,
+                                rubySegments = if (japaneseFuriganaEnabled && songHasJapanese) {
+                                    furiganaCache[line.text]
+                                } else {
+                                    null
+                                },
+                                showTranslation = showTranslation,
+                                fontScale = scale,
+                                textAlign = textAlign,
+                                horizontalAlignment = horizontalAlignment,
+                                transformOrigin = transformOrigin,
+                                wordFadeWidthPx = wordFadeWidthPx,
+                                onSeek = {
+                                    val start = line.startMillis ?: return@AppleMusicSyncedLyricRow
+                                    onSeekTo((start - effectiveOffsetMillis).coerceAtLeast(0L))
+                                },
+                            )
+                        } else {
+                            val plainSegments = if (japaneseFuriganaEnabled && songHasJapanese) {
+                                furiganaCache[line.text]
+                            } else {
+                                null
+                            }
+                            val plainStyle = MaterialTheme.typography.bodyLarge
+                                .scaledAmllStyle(scale)
+                                .comfortableLineHeight()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                if (plainSegments != null && plainSegments.any { !it.furigana.isNullOrEmpty() }) {
+                                    RubyText(
+                                        segments = plainSegments,
+                                        color = scheme.onSurface,
+                                        style = plainStyle,
+                                        horizontalAlignment = horizontalAlignment,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    Text(
+                                        text = line.text,
+                                        style = plainStyle,
+                                        color = scheme.onSurface,
+                                        textAlign = textAlign,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleMusicSyncedLyricRow(
+    index: Int,
+    activeIndex: Int,
+    line: RichLyricLine,
+    effectiveOffsetMillis: Long,
+    isDragging: Boolean,
+    positionState: State<Long>,
+    rubySegments: List<RubySegment>?,
+    showTranslation: Boolean,
+    fontScale: Float,
+    textAlign: TextAlign,
+    horizontalAlignment: Alignment.Horizontal,
+    transformOrigin: TransformOrigin,
+    wordFadeWidthPx: Float,
+    onSeek: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isActive = index == activeIndex
+    val rawDistance = if (activeIndex >= 0) index - activeIndex else index
+    val absDistance = abs(rawDistance)
+
+    var delayedActiveIndex by remember { mutableIntStateOf(activeIndex) }
+    LaunchedEffect(activeIndex, isDragging) {
+        if (isDragging || activeIndex < 0) {
+            delayedActiveIndex = activeIndex
+        } else {
+            val lagSteps = abs(index - activeIndex).coerceAtMost(4)
+            if (lagSteps > 0) delay(lagSteps * 26L)
+            delayedActiveIndex = activeIndex
+        }
+    }
+
+    val targetScale = if (isActive) 1.0f else 0.97f
+    val animatedScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = AmllScaleSpringSpec,
+        label = "AmllLineScale",
+    )
+
+    val shiftDirection = if (delayedActiveIndex >= 0) {
+        (index - delayedActiveIndex).coerceIn(-4, 4)
+    } else {
+        0
+    }
+    val density = LocalDensity.current
+    val targetShiftPx = with(density) { (shiftDirection * 2.5f).dp.toPx() }
+    val animatedShiftPx by animateFloatAsState(
+        targetValue = targetShiftPx,
+        animationSpec = AmllPosYSpringSpec,
+        label = "AmllLinePosY",
+    )
+
+    val targetBlur: Dp = if (isActive || isDragging || activeIndex < 0) {
+        0.dp
+    } else {
+        when (absDistance) {
+            1 -> 1.4.dp
+            2 -> 2.6.dp
+            else -> 4.5.dp
+        }.coerceAtMost(5.dp)
+    }
+    val animatedBlur by animateDpAsState(
+        targetValue = targetBlur,
+        animationSpec = tween(durationMillis = 260),
+        label = "AmllLineBlur",
+    )
+
+    val targetAlpha = when {
+        isActive || activeIndex < 0 -> 1.0f
+        isDragging -> 0.85f
+        absDistance == 1 -> 0.50f
+        absDistance == 2 -> 0.34f
+        else -> 0.24f
+    }
+    val animatedAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(durationMillis = 260),
+        label = "AmllLineAlpha",
+    )
+
+    val lineStyle = (if (isActive) {
+        MaterialTheme.typography.headlineSmall
+    } else {
+        MaterialTheme.typography.titleLarge
+    }).scaledAmllStyle(fontScale).comfortableLineHeight()
+        .copy(fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold)
+
+    val translationStyle = (if (isActive) {
+        MaterialTheme.typography.titleMedium
+    } else {
+        MaterialTheme.typography.bodyMedium
+    }).scaledAmllStyle(fontScale).comfortableLineHeight()
+        .copy(fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal)
+
+    val hasRuby = !rubySegments.isNullOrEmpty() && rubySegments.any { !it.furigana.isNullOrEmpty() }
+    val isWordSyncedActive = isActive && line.words.isNotEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = animatedScale
+                scaleY = animatedScale
+                translationY = animatedShiftPx
+                alpha = animatedAlpha
+                this.transformOrigin = transformOrigin
+            }
+            .then(
+                if (animatedBlur > 0.1.dp) {
+                    Modifier.blur(radius = animatedBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                } else {
+                    Modifier
+                },
+            )
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (line.startMillis != null) Modifier.clickable(onClick = onSeek) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        when {
+            isWordSyncedActive && hasRuby -> {
+                KaraokeRubyLine(
+                    segments = rubySegments!!,
+                    words = line.words,
+                    effectiveOffsetMillis = effectiveOffsetMillis,
+                    positionState = positionState,
+                    activeColor = scheme.onSurface,
+                    restColor = scheme.onSurface.copy(alpha = KaraokeRestAlpha),
+                    style = lineStyle,
+                    horizontalAlignment = horizontalAlignment,
+                    wordFadeWidthPx = wordFadeWidthPx,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            isWordSyncedActive -> {
+                KaraokeWordLine(
+                    text = line.text.ifBlank { " " },
+                    words = line.words,
+                    effectiveOffsetMillis = effectiveOffsetMillis,
+                    positionState = positionState,
+                    activeColor = scheme.onSurface,
+                    restColor = scheme.onSurface.copy(alpha = KaraokeRestAlpha),
+                    style = lineStyle,
+                    textAlign = textAlign,
+                    wordFadeWidthPx = wordFadeWidthPx,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            hasRuby -> {
+                RubyText(
+                    segments = rubySegments!!,
+                    color = if (isActive) scheme.onSurface else scheme.onSurfaceVariant,
+                    style = lineStyle,
+                    horizontalAlignment = horizontalAlignment,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            else -> {
+                Text(
+                    text = line.text.ifBlank { " " },
+                    style = lineStyle,
+                    color = if (isActive) scheme.onSurface else scheme.onSurfaceVariant,
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (showTranslation && !line.translation.isNullOrBlank()) {
+            Text(
+                text = line.translation,
+                style = translationStyle,
+                color = if (isActive) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                textAlign = textAlign,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun KaraokeWordLine(
+    text: String,
+    words: List<LyricWord>,
+    effectiveOffsetMillis: Long,
+    positionState: State<Long>,
+    activeColor: Color,
+    restColor: Color,
+    style: TextStyle,
+    textAlign: TextAlign,
+    wordFadeWidthPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val wordRanges = remember(text, words) { mapWordCharRanges(text, words) }
+    var textLayout by remember(text, style) { mutableStateOf<TextLayoutResult?>(null) }
+
+    Box(modifier = modifier) {
+        Text(
+            text = text,
+            style = style,
+            color = restColor,
+            textAlign = textAlign,
+            onTextLayout = { textLayout = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = text,
+            style = style,
+            color = activeColor,
+            textAlign = textAlign,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    val layout = textLayout ?: return@drawWithContent
+                    val effectivePos = positionState.value + effectiveOffsetMillis
+                    val lineCount = layout.lineCount
+                    if (lineCount <= 0 || size.width <= 1f || wordRanges.isEmpty()) return@drawWithContent
+
+                    drawContent()
+
+                    for (lineIdx in 0 until lineCount) {
+                        val lineStartChar = layout.getLineStart(lineIdx)
+                        val lineEndChar = layout.getLineEnd(lineIdx, visibleEnd = true)
+                        val lineTop = layout.getLineTop(lineIdx)
+                        val lineBottom = layout.getLineBottom(lineIdx)
+                        if (lineBottom <= lineTop) continue
+
+                        val stops = computeVisualLineSweepStops(
+                            layout = layout,
+                            lineIdx = lineIdx,
+                            lineStartChar = lineStartChar,
+                            lineEndChar = lineEndChar,
+                            widthPx = size.width,
+                            wordRanges = wordRanges,
+                            effectivePositionMillis = effectivePos,
+                            fadeWidthPx = wordFadeWidthPx,
+                        )
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colorStops = stops,
+                                startX = 0f,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(0f, lineTop),
+                            size = Size(size.width, lineBottom - lineTop),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun KaraokeRubyLine(
+    segments: List<RubySegment>,
+    words: List<LyricWord>,
+    effectiveOffsetMillis: Long,
+    positionState: State<Long>,
+    activeColor: Color,
+    restColor: Color,
+    style: TextStyle,
+    horizontalAlignment: Alignment.Horizontal,
+    wordFadeWidthPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val totalChars = remember(words) { words.sumOf { it.text.length.coerceAtLeast(1) }.coerceAtLeast(1) }
+
+    Box(modifier = modifier) {
+        RubyText(
+            segments = segments,
+            color = restColor,
+            style = style,
+            horizontalAlignment = horizontalAlignment,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        RubyText(
+            segments = segments,
+            color = activeColor,
+            style = style,
+            horizontalAlignment = horizontalAlignment,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    if (size.width <= 1f || size.height <= 1f) return@drawWithContent
+                    val effectivePos = positionState.value + effectiveOffsetMillis
+                    val fraction = computeWeightedLineProgress(words, totalChars, effectivePos)
+                    if (fraction <= 0f) return@drawWithContent
+
+                    drawContent()
+
+                    if (fraction < 1f) {
+                        val fadeRatio = (wordFadeWidthPx / size.width).coerceIn(0.02f, 0.25f)
+                        val solidEnd = (fraction - fadeRatio * 0.35f).coerceIn(0f, 1f)
+                        val fadeEnd = (fraction + fadeRatio * 0.65f).coerceIn(solidEnd, 1f)
+                        val stops = arrayOf(
+                            0f to Color.Black,
+                            solidEnd to Color.Black,
+                            fadeEnd to Color.Transparent,
+                            1f to Color.Transparent,
+                        )
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colorStops = stops,
+                                startX = 0f,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset.Zero,
+                            size = size,
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+        )
+    }
+}
+
+private data class MappedWordRange(
+    val word: LyricWord,
+    val startChar: Int,
+    val endChar: Int,
+)
+
+private fun mapWordCharRanges(text: String, words: List<LyricWord>): List<MappedWordRange> {
+    val result = ArrayList<MappedWordRange>(words.size)
+    var cursor = 0
+    for (word in words) {
+        if (word.text.isEmpty()) continue
+        val idx = text.indexOf(word.text, startIndex = cursor)
+        if (idx >= 0) {
+            result += MappedWordRange(word, idx, idx + word.text.length)
+            cursor = idx + word.text.length
+        } else {
+            val fallbackEnd = (cursor + word.text.length).coerceAtMost(text.length)
+            if (fallbackEnd > cursor) {
+                result += MappedWordRange(word, cursor, fallbackEnd)
+                cursor = fallbackEnd
+            }
+        }
+    }
+    return result
+}
+
+private fun computeVisualLineSweepStops(
+    layout: TextLayoutResult,
+    lineIdx: Int,
+    lineStartChar: Int,
+    lineEndChar: Int,
+    widthPx: Float,
+    wordRanges: List<MappedWordRange>,
+    effectivePositionMillis: Long,
+    fadeWidthPx: Float,
+): Array<Pair<Float, Color>> {
+    val lineWords = wordRanges.filter { it.endChar > lineStartChar && it.startChar < lineEndChar }
+    if (lineWords.isEmpty()) {
+        val lastWordEnd = wordRanges.lastOrNull()?.word?.endMillis ?: 0L
+        val allDone = effectivePositionMillis >= lastWordEnd
+        val c = if (allDone) Color.Black else Color.Transparent
+        return arrayOf(0f to c, 1f to c)
+    }
+
+    val firstWord = lineWords.first().word
+    val lastWord = lineWords.last().word
+    if (effectivePositionMillis >= lastWord.endMillis) {
+        return arrayOf(0f to Color.Black, 1f to Color.Black)
+    }
+    if (effectivePositionMillis <= firstWord.startMillis) {
+        return arrayOf(0f to Color.Transparent, 1f to Color.Transparent)
+    }
+
+    var sweepEdgeX = layout.getLineLeft(lineIdx)
+    for (mapped in lineWords) {
+        val word = mapped.word
+        val clippedStart = max(mapped.startChar, lineStartChar)
+        val clippedEnd = minOf(mapped.endChar, lineEndChar)
+        if (clippedEnd <= clippedStart) continue
+        val leftX = layout.getBoundingBox(clippedStart).left
+        val rightX = layout.getBoundingBox((clippedEnd - 1).coerceAtLeast(clippedStart)).right
+
+        if (effectivePositionMillis >= word.endMillis) {
+            sweepEdgeX = max(sweepEdgeX, rightX)
+        } else if (effectivePositionMillis > word.startMillis) {
+            val wordLen = (mapped.endChar - mapped.startChar).coerceAtLeast(1)
+            val startFrac = (clippedStart - mapped.startChar).toFloat() / wordLen
+            val endFrac = (clippedEnd - mapped.startChar).toFloat() / wordLen
+            val wordDuration = (word.endMillis - word.startMillis).coerceAtLeast(1L)
+            val overallProgress = ((effectivePositionMillis - word.startMillis).toFloat() / wordDuration).coerceIn(0f, 1f)
+            val localProgress = when {
+                overallProgress <= startFrac -> 0f
+                overallProgress >= endFrac -> 1f
+                else -> (overallProgress - startFrac) / (endFrac - startFrac).coerceAtLeast(0.001f)
+            }
+            sweepEdgeX = leftX + (rightX - leftX) * localProgress
+            break
+        } else {
+            break
+        }
+    }
+
+    val safeWidth = widthPx.coerceAtLeast(1f)
+    val solidStop = ((sweepEdgeX - fadeWidthPx * 0.3f) / safeWidth).coerceIn(0f, 1f)
+    val fadeStop = ((sweepEdgeX + fadeWidthPx * 0.7f) / safeWidth).coerceIn(solidStop, 1f)
+    return arrayOf(
+        0f to Color.Black,
+        solidStop to Color.Black,
+        fadeStop to Color.Transparent,
+        1f to Color.Transparent,
+    )
+}
+
+private fun computeWeightedLineProgress(
+    words: List<LyricWord>,
+    totalChars: Int,
+    effectivePositionMillis: Long,
+): Float {
+    var doneChars = 0f
+    for (word in words) {
+        val weight = word.text.length.coerceAtLeast(1).toFloat()
+        if (effectivePositionMillis >= word.endMillis) {
+            doneChars += weight
+        } else if (effectivePositionMillis > word.startMillis) {
+            val dur = (word.endMillis - word.startMillis).coerceAtLeast(1L)
+            val p = ((effectivePositionMillis - word.startMillis).toFloat() / dur).coerceIn(0f, 1f)
+            doneChars += weight * p
+            break
+        } else {
+            break
+        }
+    }
+    return (doneChars / totalChars.toFloat()).coerceIn(0f, 1f)
+}
+
+@Composable
+private fun rememberInterpolatedPositionMillis(
+    positionMillisProvider: () -> Long,
+    isPlaying: Boolean,
+    active: Boolean,
+): State<Long> {
+    val state = remember { mutableLongStateOf(positionMillisProvider()) }
+
+    LaunchedEffect(isPlaying, active) {
+        if (!isPlaying || !active) {
+            snapshotFlow(positionMillisProvider)
+                .distinctUntilChanged()
+                .collect { state.longValue = it }
+            return@LaunchedEffect
+        }
+        var anchorPos = positionMillisProvider()
+        var anchorFrameNanos = -1L
+        state.longValue = anchorPos
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val reported = positionMillisProvider()
+                if (anchorFrameNanos < 0L) {
+                    anchorPos = reported
+                    anchorFrameNanos = frameNanos
+                    state.longValue = reported
+                    return@withFrameNanos
+                }
+                val predicted = anchorPos + (frameNanos - anchorFrameNanos) / 1_000_000L
+                val drift = reported - predicted
+                if (abs(drift) > 350L || reported < anchorPos) {
+                    anchorPos = reported
+                    anchorFrameNanos = frameNanos
+                    state.longValue = reported
+                } else if (reported > anchorPos) {
+                    anchorPos = reported
+                    anchorFrameNanos = frameNanos
+                    state.longValue = max(predicted, reported - 25L)
+                } else {
+                    state.longValue = predicted
+                }
+            }
+        }
+    }
+
+    return state
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LyricsToolbarRow(
+    activeSource: LyricsSourceKind?,
+    loadingSource: LyricsSourceKind?,
+    lyricsPlusEnabled: Boolean,
+    furiganaEnabled: Boolean,
+    showTranslation: Boolean,
+    onSelectSource: (LyricsSourceKind) -> Unit,
+    onToggleFurigana: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sources = remember(lyricsPlusEnabled, activeSource, loadingSource) {
+        buildList {
+            add(LyricsSourceKind.Server)
+            add(LyricsSourceKind.Netease)
+            add(LyricsSourceKind.Lrclib)
+            if (lyricsPlusEnabled ||
+                activeSource == LyricsSourceKind.LyricsPlus ||
+                loadingSource == LyricsSourceKind.LyricsPlus
+            ) {
+                add(LyricsSourceKind.LyricsPlus)
+            }
+        }
+    }
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        sources.forEach { source ->
+            val selected = activeSource == source && loadingSource == null
+            val isLoadingThis = loadingSource == source
+            ToolbarPillChip(
+                label = source.shortLabel,
+                selected = selected,
+                loading = isLoadingThis,
+                onClick = { onSelectSource(source) },
+            )
+        }
+        Spacer(Modifier.width(2.dp))
+        ToolbarPillChip(
+            label = "注音",
+            selected = furiganaEnabled,
+            loading = false,
+            onClick = onToggleFurigana,
+        )
+        ToolbarPillChip(
+            label = "译文",
+            selected = showTranslation,
+            loading = false,
+            onClick = onToggleTranslation,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ToolbarPillChip(
+    label: String,
+    selected: Boolean,
+    loading: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val container = if (selected) AppAccents.fill else scheme.onSurface.copy(alpha = 0.08f)
+    val content = if (selected) AppAccents.onFill else scheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(container, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (loading) {
+            LoadingIndicator(
+                modifier = Modifier.size(12.dp),
+                color = if (selected) AppAccents.onFill else scheme.primary,
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.comfortableLineHeight(16.sp),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = content,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun TextStyle.scaledAmllStyle(scale: Float): TextStyle {
+    if (scale == 1f) return this
+    return copy(
+        fontSize = (fontSize.value * scale).sp,
+        lineHeight = (lineHeight.value * scale).sp,
+    )
+}
+
+private fun rgbToHsvValues(r: Int, g: Int, b: Int): Triple<Float, Float, Float> {
+    val rf = r / 255f
+    val gf = g / 255f
+    val bf = b / 255f
+    val max = maxOf(rf, gf, bf)
+    val min = minOf(rf, gf, bf)
+    val delta = max - min
+    var hue = 0f
+    if (delta > 1e-6f) {
+        hue = when (max) {
+            rf -> 60f * (((gf - bf) / delta) % 6f)
+            gf -> 60f * (((bf - rf) / delta) + 2f)
+            else -> 60f * (((rf - gf) / delta) + 4f)
+        }
+        if (hue < 0f) hue += 360f
+    }
+    val saturation = if (max <= 1e-6f) 0f else delta / max
+    return Triple(hue, saturation, max)
+}
+
+private fun hsvToColor(hue: Float, saturation: Float, value: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val c = value * saturation
+    val x = c * (1f - abs((h / 60f) % 2f - 1f))
+    val m = value - c
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(
+        red = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255) / 255f,
+        green = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255) / 255f,
+        blue = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255) / 255f,
+        alpha = 1f,
+    )
+}

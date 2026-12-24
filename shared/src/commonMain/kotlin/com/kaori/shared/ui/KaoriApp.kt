@@ -21,6 +21,8 @@ import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.index.LibraryCatalogStore
 import com.kaori.shared.core.index.createContributorIndexStorage
 import com.kaori.shared.core.index.createLibraryCatalogStorage
+import com.kaori.shared.core.lyrics.LyricsPlusClient
+import com.kaori.shared.core.lyrics.NeteaseLyricsClient
 import com.kaori.shared.core.network.LrclibClient
 import com.kaori.shared.core.playback.PlaybackSessionStore
 import com.kaori.shared.core.playback.ScrobbleQueue
@@ -54,7 +56,9 @@ fun KaoriApp(
     val playbackSessionStore = remember { PlaybackSessionStore(createPlaybackSessionStorage()) }
     val audioEngine = remember { createPlatformAudioPlayerEngine() }
     val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage(), loadOnInit = false) }
+    val neteaseLyricsClient = remember { NeteaseLyricsClient() }
     val lrclibClient = remember { LrclibClient() }
+    val lyricsPlusClient = remember { LyricsPlusClient() }
     val audioCacheManager = remember {
         AudioCacheManager(
             fileSystem = createPlatformAudioCacheFileSystem(),
@@ -73,7 +77,9 @@ fun KaoriApp(
         libraryCatalogStore,
         database,
         playbackSessionStore,
+        neteaseLyricsClient,
         lrclibClient,
+        lyricsPlusClient,
     ) {
         KaoriAppController(
             initialState = initialState,
@@ -87,6 +93,8 @@ fun KaoriApp(
             lrclibClient = lrclibClient,
             preloadedSettings = preloadedSettings,
             database = database,
+            neteaseLyricsClient = neteaseLyricsClient,
+            lyricsPlusClient = lyricsPlusClient,
         )
     }
     DisposableEffect(controller) {
