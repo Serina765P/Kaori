@@ -62,6 +62,38 @@ fun alignKanjiFurigana(surface: String, hiraganaReading: String): List<RubySegme
 
 expect fun annotateJapaneseFurigana(text: String): List<RubySegment>
 
+fun resolveJapaneseFuriganaLines(
+    lineTexts: List<String>,
+    segmentsByText: Map<String, List<RubySegment>>,
+    enabled: Boolean,
+    repeat: Boolean,
+): List<List<RubySegment>?> {
+    if (!enabled) return List(lineTexts.size) { null }
+    val seenKeys = mutableSetOf<Pair<String, String>>()
+    val resolved = ArrayList<List<RubySegment>?>(lineTexts.size)
+    for (text in lineTexts) {
+        val rawSegments = segmentsByText[text]
+        if (rawSegments == null || rawSegments.isEmpty()) {
+            resolved += null
+            continue
+        }
+        if (repeat) {
+            resolved += rawSegments
+            continue
+        }
+        resolved += rawSegments.map { segment ->
+            val reading = segment.furigana
+            if (reading.isNullOrEmpty()) {
+                segment
+            } else {
+                val key = segment.text to katakanaToHiragana(reading.trim())
+                if (seenKeys.add(key)) segment else RubySegment(text = segment.text)
+            }
+        }
+    }
+    return resolved
+}
+
 private fun isKanjiChar(ch: Char): Boolean =
     ch.code in 0x4E00..0x9FFF ||
         ch.code in 0x3400..0x4DBF ||

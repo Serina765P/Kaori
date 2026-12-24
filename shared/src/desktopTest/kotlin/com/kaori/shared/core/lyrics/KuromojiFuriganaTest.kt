@@ -31,4 +31,27 @@ class KuromojiFuriganaTest {
             "Trailing okurigana い should be split from 願: $segments",
         )
     }
+
+    @Test
+    fun repeatPolicyUsesDictionarySegmentsForIdenticalLines() {
+        val raw = annotateJapaneseFurigana("言葉")
+        val repeated = resolveJapaneseFuriganaLines(
+            lineTexts = listOf("言葉", "言葉"),
+            segmentsByText = mapOf("言葉" to raw),
+            enabled = true,
+            repeat = true,
+        )
+        assertEquals(repeated[0], repeated[1])
+        assertTrue(repeated.all { line -> line.orEmpty().any { it.text == "言葉" && it.furigana == "ことば" } })
+
+        val deduplicated = resolveJapaneseFuriganaLines(
+            lineTexts = listOf("言葉", "言葉"),
+            segmentsByText = mapOf("言葉" to raw),
+            enabled = true,
+            repeat = false,
+        )
+        assertTrue(deduplicated[0].orEmpty().any { it.text == "言葉" && it.furigana == "ことば" })
+        assertTrue(deduplicated[1].orEmpty().all { it.furigana.isNullOrEmpty() })
+        assertEquals(raw.joinToString("") { it.text }, deduplicated[1].orEmpty().joinToString("") { it.text })
+    }
 }

@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +63,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -318,6 +322,20 @@ fun NowPlayingScreen(
                 },
                 onSourceClick = { controller.openPlaybackSource() },
                 onMoreClick = { controller.openTrackActions(track) },
+                lyricsOptions = {
+                    if (wide || state.nowPlayingLyricsOpen) {
+                        LyricsOptionsMenu(
+                            source = state.lyricsSourceUsed,
+                            loadingSource = state.lyricsSourceLoading,
+                            lyricsPlusEnabled = lyricsPrefs.lyricsPlusEnabled,
+                            showFurigana = lyricsPrefs.japaneseFuriganaEnabled,
+                            showTranslation = lyricsPrefs.showLyricsTranslation,
+                            onSelectSource = controller::selectLyricsSource,
+                            onToggleFurigana = onToggleFurigana,
+                            onToggleTranslation = onToggleTranslation,
+                        )
+                    }
+                },
             )
             Spacer(Modifier.height(if (wide) 14.dp else 6.dp))
 
@@ -332,11 +350,9 @@ fun NowPlayingScreen(
                     userVolume = state.userVolume,
                     richLyrics = effectiveRichLyrics,
                     lyricsLoading = state.lyricsLoading,
-                    lyricsSourceUsed = state.lyricsSourceUsed,
-                    lyricsSourceLoading = state.lyricsSourceLoading,
                     showTranslation = lyricsPrefs.showLyricsTranslation,
                     japaneseFuriganaEnabled = lyricsPrefs.japaneseFuriganaEnabled,
-                    lyricsPlusEnabled = lyricsPrefs.lyricsPlusEnabled,
+                    repeatJapaneseFurigana = lyricsPrefs.repeatJapaneseFurigana,
                     fontScale = lyricsPrefs.resolvedLyricsFontScale,
                     alignment = lyricsPrefs.resolvedLyricsAlignment,
                     manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
@@ -344,8 +360,6 @@ fun NowPlayingScreen(
                     durationMillisProvider = durationMillisProvider,
                     controller = controller,
                     onArtistClick = onArtistClick,
-                    onToggleFurigana = onToggleFurigana,
-                    onToggleTranslation = onToggleTranslation,
                     artworkSharedModifier = artworkSharedModifier,
                     titleSharedModifier = titleSharedModifier,
                     artistSharedModifier = artistSharedModifier,
@@ -364,11 +378,9 @@ fun NowPlayingScreen(
                     lyricsCardColor = lyricsCardTint,
                     richLyrics = effectiveRichLyrics,
                     lyricsLoading = state.lyricsLoading,
-                    lyricsSourceUsed = state.lyricsSourceUsed,
-                    lyricsSourceLoading = state.lyricsSourceLoading,
                     showTranslation = lyricsPrefs.showLyricsTranslation,
                     japaneseFuriganaEnabled = lyricsPrefs.japaneseFuriganaEnabled,
-                    lyricsPlusEnabled = lyricsPrefs.lyricsPlusEnabled,
+                    repeatJapaneseFurigana = lyricsPrefs.repeatJapaneseFurigana,
                     fontScale = lyricsPrefs.resolvedLyricsFontScale,
                     alignment = lyricsPrefs.resolvedLyricsAlignment,
                     manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
@@ -376,8 +388,6 @@ fun NowPlayingScreen(
                     durationMillisProvider = durationMillisProvider,
                     controller = controller,
                     onArtistClick = onArtistClick,
-                    onToggleFurigana = onToggleFurigana,
-                    onToggleTranslation = onToggleTranslation,
                     artworkSharedModifier = artworkSharedModifier,
                     titleSharedModifier = titleSharedModifier,
                     artistSharedModifier = artistSharedModifier,
@@ -396,6 +406,7 @@ private fun NowPlayingTopBar(
     onDismiss: () -> Unit,
     onSourceClick: () -> Unit,
     onMoreClick: () -> Unit,
+    lyricsOptions: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sourceLabel = resolveSourceHeaderLabel(playbackSource, track)
@@ -452,6 +463,7 @@ private fun NowPlayingTopBar(
                 }
             }
         }
+        lyricsOptions()
         RoundIconAction(
             icon = KaoriIcons.MoreHoriz,
             contentDescription = "更多操作",
@@ -460,6 +472,76 @@ private fun NowPlayingTopBar(
             size = 42.dp,
             iconSize = 24.dp,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LyricsOptionsMenu(
+    source: LyricsSourceKind?,
+    loadingSource: LyricsSourceKind?,
+    lyricsPlusEnabled: Boolean,
+    showFurigana: Boolean,
+    showTranslation: Boolean,
+    onSelectSource: (LyricsSourceKind) -> Unit,
+    onToggleFurigana: () -> Unit,
+    onToggleTranslation: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    Box {
+        RoundIconAction(
+            icon = KaoriIcons.Tune,
+            contentDescription = "歌词选项",
+            tint = scheme.onSurface,
+            onClick = { expanded = true },
+            size = 42.dp,
+            iconSize = 22.dp,
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = AppSurfaces.modalContainerColor,
+        ) {
+            DropdownMenuItem(
+                text = { Text("日语注音") },
+                onClick = onToggleFurigana,
+                modifier = Modifier.semantics { selected = showFurigana },
+                trailingIcon = { if (showFurigana) Icon(KaoriIcons.Check, null, tint = scheme.primary) },
+            )
+            DropdownMenuItem(
+                text = { Text("显示译文") },
+                onClick = onToggleTranslation,
+                modifier = Modifier.semantics { selected = showTranslation },
+                trailingIcon = { if (showTranslation) Icon(KaoriIcons.Check, null, tint = scheme.primary) },
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Text(
+                text = "歌词来源",
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            LyricsSourceKind.entries.forEach { option ->
+                if (option != LyricsSourceKind.LyricsPlus || lyricsPlusEnabled || option == source || option == loadingSource) {
+                    val isSelected = option == (loadingSource ?: source)
+                    DropdownMenuItem(
+                        text = { Text(option.shortLabel) },
+                        onClick = {
+                            expanded = false
+                            onSelectSource(option)
+                        },
+                        modifier = Modifier.semantics { selected = isSelected },
+                        trailingIcon = {
+                            when {
+                                option == loadingSource -> LoadingIndicator(modifier = Modifier.size(18.dp), color = scheme.primary)
+                                isSelected -> Icon(KaoriIcons.Check, null, tint = scheme.primary)
+                            }
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -486,11 +568,9 @@ private fun WideNowPlayingBody(
     userVolume: Float,
     richLyrics: RichLyrics?,
     lyricsLoading: Boolean,
-    lyricsSourceUsed: LyricsSourceKind?,
-    lyricsSourceLoading: LyricsSourceKind?,
     showTranslation: Boolean,
     japaneseFuriganaEnabled: Boolean,
-    lyricsPlusEnabled: Boolean,
+    repeatJapaneseFurigana: Boolean,
     fontScale: LyricsFontScale,
     alignment: LyricsAlignment,
     manualOffsetMillis: Long,
@@ -498,8 +578,6 @@ private fun WideNowPlayingBody(
     durationMillisProvider: () -> Long,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
-    onToggleFurigana: () -> Unit,
-    onToggleTranslation: () -> Unit,
     artworkSharedModifier: Modifier = Modifier,
     titleSharedModifier: Modifier = Modifier,
     artistSharedModifier: Modifier = Modifier,
@@ -621,17 +699,12 @@ private fun WideNowPlayingBody(
                     isPlaying = isPlaying,
                     positionMillisProvider = positionMillisProvider,
                     onSeekTo = controller::seekTo,
-                    lyricsSourceUsed = lyricsSourceUsed,
-                    lyricsSourceLoading = lyricsSourceLoading,
                     japaneseFuriganaEnabled = japaneseFuriganaEnabled,
-                    lyricsPlusEnabled = lyricsPlusEnabled,
+                    repeatJapaneseFurigana = repeatJapaneseFurigana,
                     showTranslation = showTranslation,
                     fontScale = fontScale,
                     alignment = alignment,
                     manualOffsetMillis = manualOffsetMillis,
-                    onSelectSource = controller::selectLyricsSource,
-                    onToggleFurigana = onToggleFurigana,
-                    onToggleTranslation = onToggleTranslation,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -652,11 +725,9 @@ private fun CompactNowPlayingBody(
     lyricsCardColor: Color,
     richLyrics: RichLyrics?,
     lyricsLoading: Boolean,
-    lyricsSourceUsed: LyricsSourceKind?,
-    lyricsSourceLoading: LyricsSourceKind?,
     showTranslation: Boolean,
     japaneseFuriganaEnabled: Boolean,
-    lyricsPlusEnabled: Boolean,
+    repeatJapaneseFurigana: Boolean,
     fontScale: LyricsFontScale,
     alignment: LyricsAlignment,
     manualOffsetMillis: Long,
@@ -664,8 +735,6 @@ private fun CompactNowPlayingBody(
     durationMillisProvider: () -> Long,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
-    onToggleFurigana: () -> Unit,
-    onToggleTranslation: () -> Unit,
     artworkSharedModifier: Modifier = Modifier,
     titleSharedModifier: Modifier = Modifier,
     artistSharedModifier: Modifier = Modifier,
@@ -745,17 +814,12 @@ private fun CompactNowPlayingBody(
                     isPlaying = isPlaying,
                     positionMillisProvider = positionMillisProvider,
                     onSeekTo = controller::seekTo,
-                    lyricsSourceUsed = lyricsSourceUsed,
-                    lyricsSourceLoading = lyricsSourceLoading,
                     japaneseFuriganaEnabled = japaneseFuriganaEnabled,
-                    lyricsPlusEnabled = lyricsPlusEnabled,
+                    repeatJapaneseFurigana = repeatJapaneseFurigana,
                     showTranslation = showTranslation,
                     fontScale = fontScale,
                     alignment = alignment,
                     manualOffsetMillis = manualOffsetMillis,
-                    onSelectSource = controller::selectLyricsSource,
-                    onToggleFurigana = onToggleFurigana,
-                    onToggleTranslation = onToggleTranslation,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))

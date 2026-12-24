@@ -784,6 +784,18 @@ private fun LyricsSettingsPage(
                         isTop = false,
                         isBottom = false,
                     )
+                    SegmentedSwitchItem(
+                        title = "重复标注假名",
+                        subtitle = "再次出现的词也显示假名",
+                        checked = prefs.repeatJapaneseFurigana,
+                        onCheckedChange = { enabled ->
+                            controller.updatePlaybackPreferences {
+                                it.copy(repeatJapaneseFurigana = enabled)
+                            }
+                        },
+                        isTop = false,
+                        isBottom = false,
+                    )
                     ChoiceSettingRow(
                         title = "字号",
                         icon = KaoriIcons.Tune,
