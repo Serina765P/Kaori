@@ -48,9 +48,10 @@ internal data class LyricsPlusMetadata(
 
 class LyricsPlusClient(
     baseUrl: String = DEFAULT_BASE_URL,
-    private val httpClient: HttpClient = createLyricsPlusHttpClient(),
+    httpClient: HttpClient? = null,
 ) {
     private val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
+    private val httpClient by lazy { httpClient ?: createLyricsPlusHttpClient() }
 
     suspend fun fetchLyrics(track: Track): RichLyrics? = fetchLyrics(
         title = track.title,

@@ -87,14 +87,15 @@ object KaoriAndroidAudioCache {
 
     fun createDataSourceFactory(context: Context): DataSource.Factory {
         val appContext = context.applicationContext
-        val cache = get(appContext)
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
         val directFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        val cacheFactory = CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(httpFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val cacheFactory = lazy {
+            CacheDataSource.Factory()
+                .setCache(get(appContext))
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }
         return RoutingAudioDataSourceFactory(
             cacheFactory = cacheFactory,
             directFactory = directFactory,
@@ -129,11 +130,11 @@ object KaoriAndroidAudioCache {
     }
 
     private class RoutingAudioDataSourceFactory(
-        private val cacheFactory: DataSource.Factory,
+        private val cacheFactory: Lazy<DataSource.Factory>,
         private val directFactory: DataSource.Factory,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource = RoutingAudioDataSource(
-            cacheDataSource = cacheFactory.createDataSource(),
+            cacheDataSource = cacheFactory.value.createDataSource(),
             directDataSource = directFactory.createDataSource(),
         )
     }

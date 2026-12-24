@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.compose.LocalPlatformContext
@@ -32,6 +33,10 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.LocalKaoriResolvedTheme
 import com.kaori.shared.theme.NaviGlassTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 
 @OptIn(DelicateCoilApi::class)
 @Composable
@@ -39,6 +44,12 @@ fun KaoriApp(
     initialState: KaoriUiState = KaoriUiState(),
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
+    val startupFrame = remember { CompletableDeferred<Unit>() }
+    LaunchedEffect(startupFrame) {
+        withFrameNanos { }
+        withFrameNanos { }
+        startupFrame.complete(Unit)
+    }
     val settingsRepository = remember { createPlatformSettingsRepository() }
     val preloadedSettings = remember(settingsRepository) { settingsRepository.load() }
     val initialCoverCacheLimitBytes = preloadedSettings.coverCacheLimitBytes
@@ -95,6 +106,7 @@ fun KaoriApp(
             database = database,
             neteaseLyricsClient = neteaseLyricsClient,
             lyricsPlusClient = lyricsPlusClient,
+            awaitInitialFrame = { startupFrame.await() },
         )
     }
     DisposableEffect(controller) {
@@ -107,15 +119,17 @@ fun KaoriApp(
     val platformContext = LocalPlatformContext.current
     val coverCacheLimitBytes = state.playbackPreferences.effectiveCoverCacheLimitBytes
     LaunchedEffect(coverCacheLimitBytes) {
+        startupFrame.await()
         val current = runCatching { SingletonImageLoader.get(platformContext) }.getOrNull()
             ?: return@LaunchedEffect
-        if (current.diskCache?.maxSize == coverCacheLimitBytes) return@LaunchedEffect
+        val currentLimit = withContext(Dispatchers.IO) { current.diskCache?.maxSize }
+        if (currentLimit == coverCacheLimitBytes) return@LaunchedEffect
         runCatching {
-            current.shutdown()
             val updated = buildKaoriImageLoader(
                 context = platformContext,
                 maxDiskCacheBytes = coverCacheLimitBytes,
             )
+            current.shutdown()
             SingletonImageLoader.setUnsafe(updated)
         }
     }

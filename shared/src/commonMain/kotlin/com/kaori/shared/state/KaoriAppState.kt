@@ -296,6 +296,7 @@ class KaoriAppController(
     private val database: KaoriDatabase? = null,
     private val neteaseLyricsClient: NeteaseLyricsClient? = null,
     private val lyricsPlusClient: LyricsPlusClient? = null,
+    private val awaitInitialFrame: suspend () -> Unit = {},
 ) {
     private val asyncStartupHydration: Boolean = preloadedSettings != null
     private val _state = MutableStateFlow(initialState)
@@ -375,12 +376,14 @@ class KaoriAppController(
                 if (activeId != null) {
                     bindActiveClient(activeId, refresh = true)
                 } else if (scrobbleQueue != null) {
-                    scope.launch {
+                    scope.launch(Dispatchers.IO) {
+                        awaitInitialFrame()
                         scrobbleQueue.reload()
                         refreshScrobblePendingCount()
                     }
                 }
-                scope.launch {
+                scope.launch(Dispatchers.IO) {
+                    awaitInitialFrame()
                     val savedLimit = persisted.audioCacheLimitBytes
                     val resolvedLimit = if (savedLimit > 0L) {
                         savedLimit
@@ -469,7 +472,8 @@ class KaoriAppController(
         if (startupDb != null) {
             if (asyncStartupHydration) {
                 if (_state.value.activeServerId == null) {
-                    scope.launch {
+                    scope.launch(Dispatchers.IO) {
+                        awaitInitialFrame()
                         val savedSort = loadLibrarySortFromDb(startupDb)
                         if (savedSort != null) {
                             _state.update { it.copy(librarySort = savedSort) }
@@ -865,7 +869,7 @@ class KaoriAppController(
         val transcodeFormat = prefs.effectiveTranscodeFormat?.lowercase()
         val transcodeBitRate = prefs.effectiveTranscodeMaxBitRate
 
-        cachedTracksJob = scope.launch(Dispatchers.Default) {
+        cachedTracksJob = scope.launch(Dispatchers.IO) {
             val keys = runCatching { manager.cachedKeys() }.getOrDefault(emptySet())
             if (activeClient !== client || _state.value.activeServerId != serverId) return@launch
             if (keys.isEmpty()) {
@@ -3969,7 +3973,8 @@ class KaoriAppController(
         }
         if (config != null && boundClient != null) {
             if (asyncStartupHydration) {
-                hydrationJob = scope.launch {
+                hydrationJob = scope.launch(Dispatchers.IO) {
+                    awaitInitialFrame()
                     scrobbleQueue?.reload()
                     if (activeClient !== boundClient) return@launch
                     refreshScrobblePendingCount()

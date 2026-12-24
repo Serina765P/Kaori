@@ -30,9 +30,10 @@ internal data class LrclibRecord(
 
 class LrclibClient(
     baseUrl: String = DEFAULT_BASE_URL,
-    private val httpClient: HttpClient = createLrclibHttpClient(),
+    httpClient: HttpClient? = null,
 ) {
     private val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
+    private val httpClient by lazy { httpClient ?: createLrclibHttpClient() }
 
     suspend fun fetchLyrics(track: Track): Lyrics? = fetchLyrics(
         artist = track.outerArtist,

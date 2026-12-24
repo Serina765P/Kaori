@@ -67,9 +67,10 @@ internal data class NeteaseLyricBody(
 
 class NeteaseLyricsClient(
     baseUrl: String = DEFAULT_BASE_URL,
-    private val httpClient: HttpClient = createNeteaseHttpClient(),
+    httpClient: HttpClient? = null,
 ) {
     private val normalizedBaseUrl: String = baseUrl.trim().trimEnd('/')
+    private val httpClient by lazy { httpClient ?: createNeteaseHttpClient() }
 
     suspend fun fetchLyrics(track: Track): RichLyrics? = fetchLyrics(
         artist = track.outerArtist,
