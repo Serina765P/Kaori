@@ -25,6 +25,7 @@ data class PlaybackSource(
     val type: PlaybackSourceType,
     val id: String,
     val title: String,
+    val isCatalogEntry: Boolean = true,
 )
 
 data class PlaybackSession(

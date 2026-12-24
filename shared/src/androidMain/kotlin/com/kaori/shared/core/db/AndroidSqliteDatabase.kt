@@ -1,5 +1,8 @@
 package com.kaori.shared.core.db
 
+import com.kaori.shared.core.playback.PlaybackSourceKey
+import com.kaori.shared.core.playback.PlaybackSourceType
+
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -608,6 +611,27 @@ class AndroidSqliteDatabase(
             }
         }
         return result
+    }
+
+    override fun recordLibraryPlayback(serverId: String, source: PlaybackSourceKey, playedAtMillis: Long) {
+        if (serverId.isBlank() || source.id.isBlank() || source.type == PlaybackSourceType.Search) return
+        helper.writableDatabase.compileStatement(KaoriDatabaseSchema.RECORD_LIBRARY_PLAYBACK).use { stmt ->
+            stmt.bindString(1, serverId)
+            stmt.bindString(2, source.type.name)
+            stmt.bindString(3, source.id)
+            stmt.bindLong(4, playedAtMillis)
+            stmt.executeInsert()
+        }
+    }
+
+    override fun getLastPlayedLibrarySources(serverId: String): Map<PlaybackSourceKey, Long> = buildMap {
+        if (serverId.isBlank()) return@buildMap
+        helper.readableDatabase.rawQuery(KaoriDatabaseSchema.GET_LIBRARY_PLAYBACK, arrayOf(serverId)).use { cursor ->
+            while (cursor.moveToNext()) {
+                val type = PlaybackSourceType.entries.firstOrNull { it.name == cursor.getString(0) } ?: continue
+                put(PlaybackSourceKey(type, cursor.getString(1)), cursor.getLong(2))
+            }
+        }
     }
 
     override fun getMeta(key: String): String? {

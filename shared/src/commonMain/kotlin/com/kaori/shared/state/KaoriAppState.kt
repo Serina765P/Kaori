@@ -61,6 +61,7 @@ import com.kaori.shared.core.playback.PlaybackSession
 import com.kaori.shared.core.playback.PlaybackSessionStore
 import com.kaori.shared.core.playback.PlaybackSnapshot
 import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceKey
 import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.ReconnectedMediaProvider
@@ -101,6 +102,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -117,10 +119,13 @@ enum class KaoriTab(val label: String) {
 }
 
 enum class LibrarySection(val label: String) {
+    All("全部"),
     Albums("专辑"),
     Artists("艺人"),
-    Playlists("歌单"),
-    Genres("流派"),
+    Playlists("歌单");
+
+    internal val contentSections: List<LibrarySection>
+        get() = if (this == All) entries.drop(1) else listOf(this)
 }
 
 enum class LibrarySort(val label: String) {
@@ -130,6 +135,8 @@ enum class LibrarySort(val label: String) {
     Creator("艺人"),
     Year("年份"),
 }
+
+data class LibraryLoadError(val message: String, val isCredentialError: Boolean)
 
 enum class SettingsSection(val title: String) {
     Server("服务器"),
@@ -183,19 +190,21 @@ data class KaoriUiState(
     val homeLoading: Boolean = false,
     val homeError: String? = null,
     val homeErrorIsCredential: Boolean = false,
-    val librarySection: LibrarySection = LibrarySection.Albums,
+    val librarySection: LibrarySection = LibrarySection.All,
     val librarySort: LibrarySort = LibrarySort.RecentPlayed,
+    val libraryGridView: Boolean = false,
     val libraryAlbums: List<Album> = emptyList(),
     val libraryArtists: List<Artist> = emptyList(),
     val libraryPlaylists: List<Playlist> = emptyList(),
     val libraryGenres: List<Genre> = emptyList(),
     val loadedLibrarySections: Set<LibrarySection> = emptySet(),
     val loadingLibrarySections: Set<LibrarySection> = emptySet(),
+    val libraryLoadErrors: Map<LibrarySection, LibraryLoadError> = emptyMap(),
     val libraryError: String? = null,
     val libraryErrorIsCredential: Boolean = false,
     val searchHistory: List<SearchHistoryEntry> = emptyList(),
     val recentPlayedTracks: List<Track> = emptyList(),
-    val lastPlayedAlbumIds: Map<String, Long> = emptyMap(),
+    val lastPlayedLibrarySources: Map<PlaybackSourceKey, Long> = emptyMap(),
     val starredTracks: List<Track> = emptyList(),
     val starredLoading: Boolean = false,
     val starredOpen: Boolean = false,
@@ -270,9 +279,6 @@ data class KaoriUiState(
             KaoriDemoData.tracks.filter { it.genre == libraryFilter }
         }
 
-    val sortedLibraryAlbums: List<Album>
-        get() = libraryAlbums.sortedFor(librarySort, lastPlayedAlbumIds)
-
     val searchResults: List<Track>
         get() = searchResult.tracks
 
@@ -303,11 +309,13 @@ class KaoriAppController(
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val settingsPersistenceLock = Any()
     private var activeClient: OpenSubsonicClient? = null
     private var ownedArtworkHttpClient: HttpClient? = null
     private var hydrationJob: Job? = null
     private var homeJob: Job? = null
     private val libraryJobs = mutableMapOf<LibrarySection, Job>()
+    private val libraryCatalogMutex = Mutex()
     private var albumJob: Job? = null
     private var artistJob: Job? = null
     private var playlistJob: Job? = null
@@ -324,6 +332,7 @@ class KaoriAppController(
     private var serverCapabilitiesJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var playSessionId: String = ""
+    private val pendingLibraryPlayback = MutableStateFlow<PendingLibraryPlayback?>(null)
     private val loadedPlayback = MutableStateFlow<LoadedPlayback?>(null)
     private val currentLoadedTrackId: String? get() = loadedPlayback.value?.trackId
     private val playbackStateLock = Any()
@@ -371,6 +380,7 @@ class KaoriAppController(
                         servers = persisted.servers,
                         activeServerId = activeId,
                         playbackPreferences = initialPrefs,
+                        libraryGridView = persisted.libraryGridView,
                     )
                 }
                 if (activeId != null) {
@@ -432,6 +442,7 @@ class KaoriAppController(
                         servers = persisted.servers,
                         activeServerId = activeId,
                         playbackPreferences = resolvedPrefs,
+                        libraryGridView = persisted.libraryGridView,
                     )
                 }
                 if (activeId != null) {
@@ -795,6 +806,11 @@ class KaoriAppController(
         } else {
             runCatching { db.setMeta(META_LIBRARY_SORT, sort.name) }
         }
+    }
+
+    fun setLibraryGridView(enabled: Boolean) {
+        _state.update { it.copy(libraryGridView = enabled) }
+        persistSettings()
     }
 
     fun openStarred() {
@@ -2775,7 +2791,7 @@ class KaoriAppController(
             it.copy(
                 queue = queue,
                 currentTrackIndex = index,
-                playbackSource = source ?: it.playbackSource,
+                playbackSource = source,
             )
         }
         val client = activeClient
@@ -2797,6 +2813,7 @@ class KaoriAppController(
                 timeOffsetSeconds = null,
                 autoPlay = true,
                 newSession = true,
+                source = source,
             )
         }
     }
@@ -2979,6 +2996,7 @@ class KaoriAppController(
         } ?: return
         val current = _state.value
         val track = current.currentTrack
+        confirmLibraryPlayback(snapshot)
         if (track != null && hasRealPlayback(track) && playSessionId.isNotEmpty()) {
             maybeEnqueueScrobble(track, snapshot)
         }
@@ -3037,12 +3055,22 @@ class KaoriAppController(
         timeOffsetSeconds: Int?,
         autoPlay: Boolean,
         newSession: Boolean,
+        source: PlaybackSource? = null,
     ) {
         cancelPlaybackReconnect()
         val previousPlayback = loadedPlayback.value?.takeIf { it.trackId == track.id }
         if (newSession) {
             restoredPlaybackPending = false
             playSessionId = generatePlaySessionId()
+            val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() }
+            pendingLibraryPlayback.value = if (
+                autoPlay && serverId != null && source != null &&
+                source.isCatalogEntry && source.type != PlaybackSourceType.Search && source.id.isNotBlank()
+            ) {
+                PendingLibraryPlayback(playSessionId, serverId, PlaybackSourceKey(source.type, source.id))
+            } else {
+                null
+            }
             scrobbledSessionId = null
             if (previousPlayback == null) updateTrackTransition(track)
             _state.update { it.copy(playbackError = null) }
@@ -3260,6 +3288,7 @@ class KaoriAppController(
         probeJob = null
         synchronizedBlock(playbackStateLock) {
             playSessionId = ""
+            pendingLibraryPlayback.value = null
             loadedPlayback.value = null
             scrobbledSessionId = null
             restoredPlaybackPending = false
@@ -3657,42 +3686,46 @@ class KaoriAppController(
         isCredentialError || (this is SubsonicHttpException && (statusCode == 401 || statusCode == 403))
 
     private fun ensureLibrarySectionLoaded(section: LibrarySection, force: Boolean = false) {
+        if (section == LibrarySection.All) {
+            section.contentSections.forEach { ensureLibrarySectionLoaded(it, force) }
+            return
+        }
         val client = activeClient ?: return
         val current = _state.value
+        val serverId = current.activeServerId ?: return
         if (!force && (section in current.loadedLibrarySections || section in current.loadingLibrarySections)) {
             return
         }
         libraryJobs[section]?.cancel()
         _state.update {
+            if (it.activeServerId != serverId || activeClient !== client) return@update it
             it.copy(
                 loadingLibrarySections = it.loadingLibrarySections + section,
+                libraryLoadErrors = it.libraryLoadErrors - section,
                 libraryError = null,
                 libraryErrorIsCredential = false,
             )
         }
-        libraryJobs[section] = scope.launch {
+        libraryJobs[section] = scope.launch(Dispatchers.IO) {
             try {
                 when (section) {
+                    LibrarySection.All -> Unit
                     LibrarySection.Albums -> {
                         val items = client.getAllAlbums()
-                        saveCatalogSection(client, section, items)
-                        applyLibrarySuccess(client, section) { it.copy(libraryAlbums = items) }
+                        applyLibrarySuccess(client, serverId, section) { it.copy(libraryAlbums = items) }
+                        saveCatalogSection(client, section, items, serverId)
                     }
                     LibrarySection.Artists -> {
                         val items = client.getArtists()
-                        saveCatalogSection(client, section, items)
-                        applyLibrarySuccess(client, section) { it.copy(libraryArtists = items) }
+                        applyLibrarySuccess(client, serverId, section) { it.copy(libraryArtists = items) }
+                        saveCatalogSection(client, section, items, serverId)
                     }
                     LibrarySection.Playlists -> {
                         val items = client.getPlaylists()
-                        indexTracks(_state.value.activeServerId, items.flatMap { it.tracks })
-                        saveCatalogSection(client, section, items)
-                        applyLibrarySuccess(client, section) { it.copy(libraryPlaylists = items) }
-                    }
-                    LibrarySection.Genres -> {
-                        val items = client.getGenres()
-                        saveCatalogSection(client, section, items)
-                        applyLibrarySuccess(client, section) { it.copy(libraryGenres = items) }
+                        if (activeClient !== client) return@launch
+                        applyLibrarySuccess(client, serverId, section) { it.copy(libraryPlaylists = items) }
+                        saveCatalogSection(client, section, items, serverId)
+                        if (activeClient === client) indexTracks(serverId, items.flatMap { it.tracks })
                     }
                 }
             } catch (e: CancellationException) {
@@ -3700,26 +3733,35 @@ class KaoriAppController(
             } catch (e: Exception) {
                 if (activeClient !== client) return@launch
                 _state.update {
+                    if (it.activeServerId != serverId || activeClient !== client) return@update it
                     it.copy(
                         loadingLibrarySections = it.loadingLibrarySections - section,
-                        libraryError = e.userMessage(),
-                        libraryErrorIsCredential = e.isCredentialError(),
+                        libraryLoadErrors = it.libraryLoadErrors + (section to LibraryLoadError(e.userMessage(), e.isCredentialError())),
                     )
                 }
             }
         }
     }
 
-    private fun saveCatalogSection(
+    private suspend fun saveCatalogSection(
         client: OpenSubsonicClient,
         section: LibrarySection,
         items: List<*>,
+        serverId: String? = _state.value.activeServerId,
     ) {
-        if (activeClient !== client) return
-        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
+        val resolvedServerId = serverId?.takeIf { it.isNotBlank() } ?: return
+        withContext(Dispatchers.IO) {
+            libraryCatalogMutex.withLock {
+                val current = _state.value
+                if (activeClient !== client || current.activeServerId != resolvedServerId) return@withLock
+                writeCatalogSection(resolvedServerId, current, section, items)
+            }
+        }
+    }
+
+    private fun writeCatalogSection(serverId: String, state: KaoriUiState, section: LibrarySection, items: List<*>) {
         val db = database
         if (db != null) {
-            val state = _state.value
             val loaded = state.loadedLibrarySections
             runCatching {
                 val existing = db.loadCatalog(serverId)
@@ -3738,17 +3780,12 @@ class KaoriAppController(
                     LibrarySection.Playlists in loaded -> state.libraryPlaylists
                     else -> state.libraryPlaylists.ifEmpty { existing.playlists }
                 }
-                val genres = when {
-                    section == LibrarySection.Genres -> items.filterIsInstance<Genre>()
-                    LibrarySection.Genres in loaded -> state.libraryGenres
-                    else -> state.libraryGenres.ifEmpty { existing.genres }
-                }
                 db.saveCatalog(
                     serverId = serverId,
                     albums = albums,
                     artists = artists,
                     playlists = playlists,
-                    genres = genres,
+                    genres = state.libraryGenres.ifEmpty { existing.genres },
                 )
             }
             return
@@ -3756,27 +3793,27 @@ class KaoriAppController(
         val store = libraryCatalogStore ?: return
         runCatching {
             when (section) {
+                LibrarySection.All -> Unit
                 LibrarySection.Albums -> store.saveAlbums(serverId, items.filterIsInstance<Album>())
                 LibrarySection.Artists -> store.saveArtists(serverId, items.filterIsInstance<Artist>())
                 LibrarySection.Playlists -> store.savePlaylists(serverId, items.filterIsInstance<Playlist>())
-                LibrarySection.Genres -> store.saveGenres(serverId, items.filterIsInstance<Genre>())
             }
         }
     }
 
     private fun applyLibrarySuccess(
         client: OpenSubsonicClient,
+        serverId: String,
         section: LibrarySection,
         transform: (KaoriUiState) -> KaoriUiState,
     ) {
-        if (activeClient !== client) return
         _state.update { state ->
+            if (state.activeServerId != serverId || activeClient !== client) return@update state
             val updated = transform(state)
             updated.copy(
                 loadedLibrarySections = state.loadedLibrarySections + section,
                 loadingLibrarySections = state.loadingLibrarySections - section,
-                libraryError = null,
-                libraryErrorIsCredential = false,
+                libraryLoadErrors = state.libraryLoadErrors - section,
             )
         }
     }
@@ -3850,8 +3887,8 @@ class KaoriAppController(
         } else {
             emptyList()
         }
-        val initialLastPlayedAlbums = if (!asyncStartupHydration && db != null && config != null) {
-            runCatching { db.getLastPlayedAlbumIds(config.id) }.getOrDefault(emptyMap())
+        val initialLastPlayedSources = if (!asyncStartupHydration && db != null && config != null) {
+            runCatching { db.getLastPlayedLibrarySources(config.id) }.getOrDefault(emptyMap())
         } else {
             emptyMap()
         }
@@ -3912,11 +3949,12 @@ class KaoriAppController(
                 librarySort = initialLibrarySort ?: state.librarySort,
                 loadedLibrarySections = emptySet(),
                 loadingLibrarySections = emptySet(),
+                libraryLoadErrors = emptyMap(),
                 libraryError = null,
                 libraryErrorIsCredential = false,
                 searchHistory = initialSearchHistory,
                 recentPlayedTracks = initialRecentPlayed,
-                lastPlayedAlbumIds = initialLastPlayedAlbums,
+                lastPlayedLibrarySources = initialLastPlayedSources,
                 starredTracks = emptyList(),
                 starredLoading = false,
                 starredOpen = false,
@@ -4045,6 +4083,7 @@ class KaoriAppController(
                     if (activeClient !== boundClient) return@launch
                     if (asyncCatalog != null) {
                         _state.update { state ->
+                            if (state.activeServerId != config.id || activeClient !== boundClient) return@update state
                             state.copy(
                                 libraryAlbums = if (LibrarySection.Albums !in state.loadedLibrarySections && state.libraryAlbums.isEmpty()) {
                                     asyncCatalog.albums
@@ -4061,7 +4100,7 @@ class KaoriAppController(
                                 } else {
                                     state.libraryPlaylists
                                 },
-                                libraryGenres = if (LibrarySection.Genres !in state.loadedLibrarySections && state.libraryGenres.isEmpty()) {
+                                libraryGenres = if (state.libraryGenres.isEmpty()) {
                                     asyncCatalog.genres
                                 } else {
                                     state.libraryGenres
@@ -4074,16 +4113,17 @@ class KaoriAppController(
                         val savedSort = loadLibrarySortFromDb(asyncDb)
                         val history = runCatching { asyncDb.getSearchHistory(config.id) }.getOrDefault(emptyList())
                         val recentPlayed = loadRecentPlayedTracks(asyncDb, config.id, boundClient)
-                        val lastPlayedAlbums = runCatching {
-                            asyncDb.getLastPlayedAlbumIds(config.id)
+                        val lastPlayedSources = runCatching {
+                            asyncDb.getLastPlayedLibrarySources(config.id)
                         }.getOrDefault(emptyMap())
                         if (activeClient !== boundClient) return@launch
                         _state.update { state ->
+                            if (state.activeServerId != config.id || activeClient !== boundClient) return@update state
                             state.copy(
                                 librarySort = savedSort ?: state.librarySort,
                                 searchHistory = history,
                                 recentPlayedTracks = recentPlayed,
-                                lastPlayedAlbumIds = lastPlayedAlbums,
+                                lastPlayedLibrarySources = lastPlayedSources + state.lastPlayedLibrarySources,
                             )
                         }
                     }
@@ -4426,6 +4466,35 @@ class KaoriAppController(
         _state.update { it.copy(indexStats = stats) }
     }
 
+    private data class PendingLibraryPlayback(
+        val requestId: String,
+        val serverId: String,
+        val source: PlaybackSourceKey,
+    )
+
+    private fun confirmLibraryPlayback(snapshot: PlaybackSnapshot) {
+        val pending = pendingLibraryPlayback.value ?: return
+        if (snapshot.requestId != pending.requestId) return
+        if (snapshot.status == PlaybackStatus.Error) {
+            pendingLibraryPlayback.compareAndSet(pending, null)
+            return
+        }
+        if (snapshot.status != PlaybackStatus.Playing || !pendingLibraryPlayback.compareAndSet(pending, null)) return
+        val playedAt = currentEpochMillis()
+        _state.update { state ->
+            if (state.activeServerId != pending.serverId) return@update state
+            val previous = state.lastPlayedLibrarySources[pending.source] ?: playedAt
+            state.copy(
+                lastPlayedLibrarySources = state.lastPlayedLibrarySources + (pending.source to maxOf(playedAt, previous)),
+            )
+        }
+        database?.let { db ->
+            scope.launch(Dispatchers.IO) {
+                runCatching { db.recordLibraryPlayback(pending.serverId, pending.source, playedAt) }
+            }
+        }
+    }
+
     private fun recordPlayHistory(track: Track) {
         val db = database ?: return
         val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
@@ -4446,11 +4515,9 @@ class KaoriAppController(
                 }
                 if (_state.value.activeServerId != serverId) return@launch
                 val recentTracks = loadRecentPlayedTracks(db, serverId, client)
-                val lastPlayedAlbums = runCatching { db.getLastPlayedAlbumIds(serverId) }.getOrDefault(emptyMap())
                 _state.update {
                     it.copy(
                         recentPlayedTracks = recentTracks,
-                        lastPlayedAlbumIds = lastPlayedAlbums,
                     )
                 }
             }
@@ -4465,11 +4532,9 @@ class KaoriAppController(
                 )
             }
             val recentTracks = loadRecentPlayedTracks(db, serverId, client)
-            val lastPlayedAlbums = runCatching { db.getLastPlayedAlbumIds(serverId) }.getOrDefault(emptyMap())
             _state.update {
                 it.copy(
                     recentPlayedTracks = recentTracks,
-                    lastPlayedAlbumIds = lastPlayedAlbums,
                 )
             }
         }
@@ -4506,11 +4571,8 @@ class KaoriAppController(
             val items = client.getPlaylists()
             if (activeClient !== client) return
             indexTracks(_state.value.activeServerId, items.flatMap { it.tracks })
-            val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() }
-            if (serverId != null) {
-                saveCatalogSection(client, LibrarySection.Playlists, items)
-            }
-            _state.update { state ->
+            val updated = _state.updateAndGet { state ->
+                if (activeClient !== client) return@updateAndGet state
                 val next = if (items.isEmpty() && state.libraryPlaylists.isNotEmpty()) {
                     state.libraryPlaylists
                 } else {
@@ -4520,10 +4582,12 @@ class KaoriAppController(
                     libraryPlaylists = next,
                     loadedLibrarySections = state.loadedLibrarySections + LibrarySection.Playlists,
                     loadingLibrarySections = state.loadingLibrarySections - LibrarySection.Playlists,
+                    libraryLoadErrors = state.libraryLoadErrors - LibrarySection.Playlists,
                     libraryError = null,
                     libraryErrorIsCredential = false,
                 )
             }
+            saveCatalogSection(client, LibrarySection.Playlists, updated.libraryPlaylists)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -4543,16 +4607,19 @@ class KaoriAppController(
 
     private fun persistSettings() {
         val repository = settingsRepository ?: return
-        val state = _state.value
-        repository.save(
-            state.playbackPreferences.applyTo(
-                PersistedSettings(
-                    appearance = state.appearance.toPersisted(),
-                    servers = state.servers,
-                    activeServerId = state.activeServerId,
+        synchronizedBlock(settingsPersistenceLock) {
+            val state = _state.value
+            repository.save(
+                state.playbackPreferences.applyTo(
+                    PersistedSettings(
+                        appearance = state.appearance.toPersisted(),
+                        servers = state.servers,
+                        activeServerId = state.activeServerId,
+                        libraryGridView = state.libraryGridView,
+                    ),
                 ),
-            ),
-        )
+            )
+        }
     }
 
     private fun indexTracks(serverId: String?, tracks: List<Track>, albumId: String? = null) {
@@ -4601,36 +4668,6 @@ class KaoriAppController(
         const val RECENT_PLAYED_LIMIT = 40
         const val RECENT_PLAYED_FETCH_LIMIT = 80
     }
-}
-
-fun List<Album>.sortedFor(
-    sort: LibrarySort,
-    lastPlayedAlbumIds: Map<String, Long>,
-): List<Album> = when (sort) {
-    LibrarySort.RecentPlayed -> sortedWith(
-        compareByDescending<Album> { lastPlayedAlbumIds[it.id] ?: Long.MIN_VALUE }
-            .thenBy { it.name.lowercase() }
-            .thenBy { it.id },
-    )
-    LibrarySort.RecentlyAdded -> sortedWith(
-        compareByDescending<Album> { it.created?.takeIf(String::isNotBlank) ?: "" }
-            .thenBy { it.name.lowercase() }
-            .thenBy { it.id },
-    )
-    LibrarySort.Alphabetical -> sortedWith(
-        compareBy<Album> { it.name.lowercase() }
-            .thenBy { it.id },
-    )
-    LibrarySort.Creator -> sortedWith(
-        compareBy<Album> { (it.displayArtist?.takeIf(String::isNotBlank) ?: it.artist).lowercase() }
-            .thenBy { it.name.lowercase() }
-            .thenBy { it.id },
-    )
-    LibrarySort.Year -> sortedWith(
-        compareByDescending<Album> { it.year ?: Int.MIN_VALUE }
-            .thenBy { it.name.lowercase() }
-            .thenBy { it.id },
-    )
 }
 
 private fun CreditHitRecord.toCreditMatch(client: OpenSubsonicClient?): CreditMatch? {

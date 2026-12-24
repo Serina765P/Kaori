@@ -68,6 +68,7 @@ data class PersistedSettings(
     val appearance: PersistedAppearance = PersistedAppearance(),
     val servers: List<ServerConfig> = emptyList(),
     val activeServerId: String? = null,
+    val libraryGridView: Boolean = false,
     val replayGainMode: String = ReplayGainMode.Smart.name,
     val replayGainPreAmpDb: Double = 0.0,
     val replayGainFallbackPreAmpDb: Double = 0.0,

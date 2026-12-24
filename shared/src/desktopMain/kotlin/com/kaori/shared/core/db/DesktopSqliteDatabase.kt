@@ -1,5 +1,8 @@
 package com.kaori.shared.core.db
 
+import com.kaori.shared.core.playback.PlaybackSourceKey
+import com.kaori.shared.core.playback.PlaybackSourceType
+
 import com.kaori.shared.core.data.kaoriDataDir
 import com.kaori.shared.core.data.restrictFilePermissionsToOwner
 import com.kaori.shared.core.model.Album
@@ -674,6 +677,36 @@ class DesktopSqliteDatabase(
                 }
             }
             result
+        }
+    }
+
+    override fun recordLibraryPlayback(serverId: String, source: PlaybackSourceKey, playedAtMillis: Long) {
+        if (serverId.isBlank() || source.id.isBlank() || source.type == PlaybackSourceType.Search) return
+        withConnection { conn ->
+            conn.prepareStatement(KaoriDatabaseSchema.RECORD_LIBRARY_PLAYBACK).use { stmt ->
+                stmt.setString(1, serverId)
+                stmt.setString(2, source.type.name)
+                stmt.setString(3, source.id)
+                stmt.setLong(4, playedAtMillis)
+                stmt.executeUpdate()
+            }
+        }
+    }
+
+    override fun getLastPlayedLibrarySources(serverId: String): Map<PlaybackSourceKey, Long> {
+        if (serverId.isBlank()) return emptyMap()
+        return withConnection { conn ->
+            buildMap {
+                conn.prepareStatement(KaoriDatabaseSchema.GET_LIBRARY_PLAYBACK).use { stmt ->
+                    stmt.setString(1, serverId)
+                    stmt.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val type = PlaybackSourceType.entries.firstOrNull { it.name == rs.getString(1) } ?: continue
+                            put(PlaybackSourceKey(type, rs.getString(2)), rs.getLong(3))
+                        }
+                    }
+                }
+            }
         }
     }
 

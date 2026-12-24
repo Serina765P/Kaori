@@ -29,6 +29,8 @@ enum class PlaybackStatus {
     Error,
 }
 
+data class PlaybackSourceKey(val type: PlaybackSourceType, val id: String)
+
 data class PlaybackRequest(
     val track: Track,
     val streamUrl: String,

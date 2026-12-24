@@ -7,6 +7,8 @@ import com.kaori.shared.core.model.Contributor
 import com.kaori.shared.core.model.Genre
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.core.playback.PlaybackSourceKey
+import com.kaori.shared.core.playback.PlaybackSourceType
 import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
@@ -234,6 +236,40 @@ class DesktopSqliteDatabaseTest {
         assertFalse(lastAlbums.containsKey("al-0"))
 
         assertNoLeakedUrlInTable(dbFile, "play_history", "track_json")
+    }
+
+    @Test
+    fun libraryPlaybackMigrationPreservesTrackHistoryAndScopesSourceKeys() = withTempDatabase { dbFile, db ->
+        db.recordPlayHistory("srv-a", encodeSanitizedTrackJson(Track("track", "Track", "Artist")), "track", "same", 900L)
+        db.close()
+        DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("DROP TABLE library_play_history")
+                stmt.execute("PRAGMA user_version = 1")
+            }
+        }
+
+        val album = PlaybackSourceKey(PlaybackSourceType.Album, "same")
+        val artist = PlaybackSourceKey(PlaybackSourceType.Artist, "same")
+        val migrated = DesktopSqliteDatabase(dbFile)
+        try {
+            assertEquals(2, migrated.userVersion())
+            assertEquals("track", migrated.getRecentPlayed("srv-a").single().trackId)
+            assertTrue(migrated.getLastPlayedLibrarySources("srv-a").isEmpty())
+            migrated.recordLibraryPlayback("srv-a", album, 300L)
+            migrated.recordLibraryPlayback("srv-a", album, 200L)
+            migrated.recordLibraryPlayback("srv-a", artist, 400L)
+            migrated.recordLibraryPlayback("srv-b", album, 500L)
+        } finally {
+            migrated.close()
+        }
+        val reopened = DesktopSqliteDatabase(dbFile)
+        try {
+            assertEquals(mapOf(album to 300L, artist to 400L), reopened.getLastPlayedLibrarySources("srv-a"))
+            assertEquals(mapOf(album to 500L), reopened.getLastPlayedLibrarySources("srv-b"))
+        } finally {
+            reopened.close()
+        }
     }
 
     private fun assertNoLeakedUrlInTable(dbFile: File, table: String, column: String) {

@@ -4,6 +4,8 @@ import com.kaori.shared.core.cache.AudioCacheManager
 import com.kaori.shared.core.cache.InMemoryAudioCacheFileSystem
 import com.kaori.shared.core.cache.audioCacheKey
 import com.kaori.shared.core.data.InMemorySettingsStorage
+import com.kaori.shared.core.data.KaoriSettingsRepository
+import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.db.InMemoryKaoriDatabase
 import com.kaori.shared.core.db.KaoriDatabaseMigrator
 import com.kaori.shared.core.db.SearchHistoryEntry
@@ -20,6 +22,15 @@ import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.network.OpenSubsonicClientFactory
+import com.kaori.shared.core.playback.AudioPlayerEngine
+import com.kaori.shared.core.playback.NoOpAudioPlayerEngine
+import com.kaori.shared.core.playback.PlaybackRequest
+import com.kaori.shared.core.playback.PlaybackSnapshot
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceKey
+import com.kaori.shared.core.playback.PlaybackSourceType
+import com.kaori.shared.core.playback.PlaybackStatus
+import com.kaori.shared.core.settings.PlaybackPreferences
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -28,6 +39,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -191,69 +203,103 @@ class KaoriAppControllerDatabaseTest {
     }
 
     @Test
-    fun playHistoryPopulatesRecentPlayedAndRecentPlayedLibrarySortOrdersAlbums() = runTest {
+    fun libraryPlaybackHistoryUsesAcceptedPageSourcesAndPersistsLayout() = runTest {
         val server = sampleServer("srv-play")
         val db = InMemoryKaoriDatabase()
-        val albumA = Album(id = "al-a", name = "Alpha", artist = "A", year = 2022, created = "2022-01-01T00:00:00Z")
-        val albumB = Album(id = "al-b", name = "Beta", artist = "B", year = 2025, created = "2025-01-01T00:00:00Z")
-        val albumC = Album(id = "al-c", name = "Gamma", artist = "C", year = 2023, created = "2023-01-01T00:00:00Z")
-        db.saveCatalog(
-            serverId = server.id,
-            albums = listOf(albumA, albumB, albumC),
-            artists = emptyList(),
-            playlists = emptyList(),
-            genres = emptyList(),
-        )
+        val settings = KaoriSettingsRepository(InMemorySettingsStorage())
+        settings.save(PersistedSettings(servers = listOf(server), activeServerId = server.id, audioCacheLimitBytes = 64L))
+        val albumA = Album(id = "a", name = "Alpha", artist = "A", year = 2022)
+        val albumB = Album(id = "b", name = "Beta", artist = "B", year = 2025)
+        val artist = Artist(id = "b", name = "Gamma")
+        val playlist = Playlist(id = "c", name = "Delta")
+        db.saveCatalog(server.id, listOf(albumA, albumB), listOf(artist), listOf(playlist), emptyList())
+        val audio = LibraryHistoryEngine()
         val controller = KaoriAppController(
-            initialState = KaoriUiState(
-                servers = listOf(server),
-                activeServerId = server.id,
-            ),
+            settingsRepository = settings,
             clientFactory = okEmptyClientFactory(),
+            audioEngine = audio,
             database = db,
         )
+        val trackA = Track(id = "real-t-a", title = "Song A", artist = "A", albumId = albumA.id)
+        val trackB = Track(id = "real-t-b", title = "Song B", artist = "B", albumId = albumB.id)
+        val albumAKey = PlaybackSourceKey(PlaybackSourceType.Album, albumA.id)
+        val artistKey = PlaybackSourceKey(PlaybackSourceType.Artist, artist.id)
+        val playlistKey = PlaybackSourceKey(PlaybackSourceType.Playlist, playlist.id)
         try {
-            val trackA = Track(id = "real-t-a", title = "Song A", artist = "A", album = "Alpha", albumId = "al-a")
-            val trackC = Track(id = "real-t-c", title = "Song C", artist = "C", album = "Gamma", albumId = "al-c")
+            assertEquals(LibrarySection.All, controller.state.value.librarySection)
+            assertFalse(controller.state.value.libraryGridView)
+            controller.playTrack(trackA, source = PlaybackSource(PlaybackSourceType.Search, "Song A", "Song A"))
+            audio.publish(PlaybackStatus.Playing)
+            controller.awaitLibraryState { it.playback.status == PlaybackStatus.Playing }
+            assertTrue(controller.state.value.lastPlayedLibrarySources.isEmpty())
 
-            controller.playTrack(trackA)
-            withContext(Dispatchers.Default) { delay(5) }
-            controller.playTrack(trackC)
+            controller.playTrack(trackA, source = PlaybackSource(PlaybackSourceType.Playlist, playlist.id, "Pinned", isCatalogEntry = false))
+            audio.publish(PlaybackStatus.Playing)
+            controller.awaitLibraryState { it.playback.status == PlaybackStatus.Playing && it.playbackSource?.isCatalogEntry == false }
+            assertTrue(controller.state.value.lastPlayedLibrarySources.isEmpty())
 
-            val recentIds = controller.state.value.recentPlayedTracks.map { it.id }
-            assertEquals(listOf("real-t-c", "real-t-a"), recentIds)
+            controller.playTrack(trackA, source = PlaybackSource(PlaybackSourceType.Album, albumA.id, albumA.name))
+            val replacedRequest = audio.requests.value.last()
+            controller.playTrack(trackA, source = PlaybackSource(PlaybackSourceType.Playlist, playlist.id, playlist.name))
+            audio.publish(PlaybackStatus.Playing, replacedRequest)
+            audio.publish(PlaybackStatus.Error)
+            controller.awaitLibraryState { it.playback.status == PlaybackStatus.Error }
+            audio.publish(PlaybackStatus.Playing)
+            controller.awaitLibraryState { it.playback.status == PlaybackStatus.Playing }
+            assertTrue(controller.state.value.lastPlayedLibrarySources.isEmpty())
+
+            controller.playTrack(trackB, listOf(trackB, trackA), PlaybackSource(PlaybackSourceType.Artist, artist.id, artist.name))
+            val accepted = audio.requests.value.last()
+            audio.publish(PlaybackStatus.Playing)
+            controller.awaitLibraryState { artistKey in it.lastPlayedLibrarySources }
+            audio.publish(PlaybackStatus.Ended, accepted)
+            withContext(Dispatchers.Default) {
+                withTimeout(3_000) { audio.requests.first { it.last().track.id == trackA.id } }
+            }
+            audio.publish(PlaybackStatus.Playing)
+            controller.awaitLibraryState { it.playback.status == PlaybackStatus.Playing && it.currentTrack?.id == trackA.id }
+            assertEquals(setOf(artistKey), controller.state.value.lastPlayedLibrarySources.keys)
+
+            controller.playTrack(trackA, source = PlaybackSource(PlaybackSourceType.Album, albumA.id, albumA.name))
+            audio.publish(PlaybackStatus.Playing)
+            controller.awaitLibraryState { albumAKey in it.lastPlayedLibrarySources }
             assertEquals(
-                listOf("al-c", "al-a", "al-b"),
-                controller.state.value.sortedLibraryAlbums.map { it.id },
+                listOf(albumAKey, artistKey, PlaybackSourceKey(PlaybackSourceType.Album, albumB.id), playlistKey),
+                controller.state.value.sortedLibraryEntries().map { it.source },
             )
-            assertTrue(controller.state.value.lastPlayedAlbumIds.containsKey("al-c"))
-            assertTrue(controller.state.value.lastPlayedAlbumIds.containsKey("al-a"))
+            assertEquals(listOf(trackA.id, trackB.id), controller.state.value.recentPlayedTracks.map { it.id })
+            withContext(Dispatchers.Default) {
+                withTimeout(3_000) {
+                    while (db.getLastPlayedLibrarySources(server.id).keys != setOf(albumAKey, artistKey)) delay(5)
+                }
+            }
 
+            controller.setLibraryGridView(true)
             controller.setLibrarySort(LibrarySort.Year)
             assertEquals("Year", db.getMeta("library_sort"))
-            assertEquals(
-                listOf("al-b", "al-c", "al-a"),
-                controller.state.value.sortedLibraryAlbums.map { it.id },
-            )
+            assertEquals(albumB.id, controller.state.value.sortedLibraryEntries().first().source.id)
+            controller.refreshLibrarySection(LibrarySection.All)
+            assertTrue(controller.state.value.libraryGridView)
         } finally {
             controller.close()
         }
 
-        // Sort preference persists across controller restarts.
         val restored = KaoriAppController(
-            initialState = KaoriUiState(
-                servers = listOf(server),
-                activeServerId = server.id,
-            ),
+            settingsRepository = settings,
             clientFactory = okEmptyClientFactory(),
             database = db,
         )
         try {
+            assertTrue(restored.state.value.libraryGridView)
             assertEquals(LibrarySort.Year, restored.state.value.librarySort)
-            assertEquals(listOf("real-t-c", "real-t-a"), restored.state.value.recentPlayedTracks.map { it.id })
+            assertEquals(setOf(albumAKey, artistKey), restored.state.value.lastPlayedLibrarySources.keys)
         } finally {
             restored.close()
         }
+    }
+
+    private suspend fun KaoriAppController.awaitLibraryState(predicate: (KaoriUiState) -> Boolean) {
+        withContext(Dispatchers.Default) { withTimeout(3_000) { state.first(predicate) } }
     }
 
     @Test
@@ -401,6 +447,20 @@ class KaoriAppControllerDatabaseTest {
         } finally {
             controller.close()
         }
+    }
+}
+
+private class LibraryHistoryEngine : AudioPlayerEngine by NoOpAudioPlayerEngine() {
+    override val state = MutableStateFlow(PlaybackSnapshot())
+    val requests = MutableStateFlow(emptyList<PlaybackRequest>())
+
+    override fun load(request: PlaybackRequest, autoPlay: Boolean) {
+        state.value = PlaybackSnapshot(PlaybackStatus.Loading, requestId = request.requestId)
+        requests.value = requests.value + request
+    }
+
+    fun publish(status: PlaybackStatus, request: PlaybackRequest = requests.value.last()) {
+        state.value = PlaybackSnapshot(status, requestId = request.requestId)
     }
 }
 

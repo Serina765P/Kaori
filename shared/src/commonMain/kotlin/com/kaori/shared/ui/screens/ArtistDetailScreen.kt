@@ -206,6 +206,8 @@ fun ArtistDetailScreen(
 
     val currentTrackId = state.currentTrack?.id
     val artistActive = currentTrackId != null &&
+        state.playbackSource?.type == PlaybackSourceType.Artist &&
+        state.playbackSource.id == source.id &&
         playableTracks.any { it.id == currentTrackId }
     val artistPlaying = artistActive && state.isPlaying
 

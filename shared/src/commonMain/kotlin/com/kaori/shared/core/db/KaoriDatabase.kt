@@ -9,6 +9,7 @@ import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.ReplayGainInfo
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.network.KaoriJson
+import com.kaori.shared.core.playback.PlaybackSourceKey
 import com.kaori.shared.core.playback.currentEpochMillis
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -141,6 +142,10 @@ interface KaoriDatabase {
 
     fun getLastPlayedAlbumIds(serverId: String): Map<String, Long>
 
+    fun recordLibraryPlayback(serverId: String, source: PlaybackSourceKey, playedAtMillis: Long)
+
+    fun getLastPlayedLibrarySources(serverId: String): Map<PlaybackSourceKey, Long>
+
     fun getMeta(key: String): String?
 
     fun setMeta(key: String, value: String)
@@ -161,7 +166,19 @@ interface KaoriDatabase {
 
 object KaoriDatabaseSchema {
     const val DB_FILE_NAME = "kaori.db"
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
+
+    val RECORD_LIBRARY_PLAYBACK = """
+        INSERT OR REPLACE INTO library_play_history (server_id, source_type, source_id, played_at_ms)
+        VALUES (?1, ?2, ?3, MAX(?4, COALESCE((
+            SELECT played_at_ms FROM library_play_history
+            WHERE server_id = ?1 AND source_type = ?2 AND source_id = ?3
+        ), ?4)))
+    """.trimIndent()
+
+    val GET_LIBRARY_PLAYBACK = """
+        SELECT source_type, source_id, played_at_ms FROM library_play_history WHERE server_id = ?
+    """.trimIndent()
 
     val ALL_CREATE_STATEMENTS: List<String> = listOf(
         """
@@ -266,6 +283,15 @@ object KaoriDatabaseSchema {
         )
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS idx_play_history_time ON play_history(server_id, played_at_ms DESC)",
+        """
+        CREATE TABLE IF NOT EXISTS library_play_history (
+            server_id TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            played_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (server_id, source_type, source_id)
+        )
+        """.trimIndent(),
         """
         CREATE TABLE IF NOT EXISTS meta (
             key TEXT PRIMARY KEY,

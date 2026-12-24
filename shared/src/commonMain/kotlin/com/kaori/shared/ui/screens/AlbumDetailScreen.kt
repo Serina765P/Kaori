@@ -231,6 +231,8 @@ fun AlbumDetailScreen(
         val currentTrackId = state.currentTrack?.id
         val albumSource = album?.let { PlaybackSource(PlaybackSourceType.Album, it.id, it.name) }
         val albumIsActive = album != null &&
+            state.playbackSource?.type == PlaybackSourceType.Album &&
+            state.playbackSource.id == album.id &&
             currentTrackId != null &&
             album.tracks.any { it.id == currentTrackId }
         val albumIsPlaying = albumIsActive && state.isPlaying

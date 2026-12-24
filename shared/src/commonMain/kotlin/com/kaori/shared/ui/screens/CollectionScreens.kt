@@ -155,7 +155,7 @@ fun StarredTracksScreen(
     val pullState = rememberPullToRefreshState()
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
     val isRefreshing = state.starredLoading && tracks.isNotEmpty()
-    val source = PlaybackSource(PlaybackSourceType.Playlist, "starred", "已点赞的歌曲")
+    val source = PlaybackSource(PlaybackSourceType.Playlist, "starred", "已点赞的歌曲", isCatalogEntry = false)
 
     LaunchedEffect(state.activeServerId) {
         if (state.hasActiveServer && state.starredTracks.isEmpty() && !state.starredLoading) {
@@ -282,7 +282,7 @@ fun CachedTracksScreen(
     val tracks = state.cachedTracks
     val listState = rememberLazyListState()
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
-    val source = PlaybackSource(PlaybackSourceType.Playlist, "cached", "已缓存")
+    val source = PlaybackSource(PlaybackSourceType.Playlist, "cached", "已缓存", isCatalogEntry = false)
 
     LaunchedEffect(state.activeServerId) {
         controller.refreshCachedTracks()

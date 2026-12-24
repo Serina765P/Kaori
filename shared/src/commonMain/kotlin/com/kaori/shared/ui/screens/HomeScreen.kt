@@ -200,7 +200,12 @@ fun HomeScreen(
                                 controller.playTrack(
                                     track,
                                     dedupedRecentTracks,
-                                    source = PlaybackSource(PlaybackSourceType.Playlist, "recent", "最近播放"),
+                                    source = PlaybackSource(
+                                        PlaybackSourceType.Playlist,
+                                        "recent",
+                                        "最近播放",
+                                        isCatalogEntry = false,
+                                    ),
                                 )
                             },
                         )

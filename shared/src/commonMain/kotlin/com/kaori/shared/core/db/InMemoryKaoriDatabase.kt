@@ -4,6 +4,8 @@ import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
 import com.kaori.shared.core.model.Genre
 import com.kaori.shared.core.model.Playlist
+import com.kaori.shared.core.playback.PlaybackSourceKey
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.currentEpochMillis
 import com.kaori.shared.core.util.synchronizedBlock
 
@@ -18,6 +20,7 @@ class InMemoryKaoriDatabase : KaoriDatabase {
     private val indexedAlbumsByServer = LinkedHashMap<String, LinkedHashSet<String>>()
     private val searchHistoryByServer = LinkedHashMap<String, LinkedHashMap<SearchHistoryKey, StoredSearchHistory>>()
     private val playHistoryByServer = LinkedHashMap<String, MutableList<PlayHistoryRecord>>()
+    private val libraryPlayHistoryByServer = mutableMapOf<String, MutableMap<PlaybackSourceKey, Long>>()
     private val meta = LinkedHashMap<String, String>()
     private var nextSearchRowId = 1L
     private var nextPlayHistoryId = 1L
@@ -391,6 +394,17 @@ class InMemoryKaoriDatabase : KaoriDatabase {
                 .associateTo(LinkedHashMap()) { it.key to it.value }
         }
     }
+
+    override fun recordLibraryPlayback(serverId: String, source: PlaybackSourceKey, playedAtMillis: Long) {
+        if (serverId.isBlank() || source.id.isBlank() || source.type == PlaybackSourceType.Search) return
+        synchronizedBlock(lock) {
+            val history = libraryPlayHistoryByServer.getOrPut(serverId) { mutableMapOf() }
+            history[source] = maxOf(history[source] ?: playedAtMillis, playedAtMillis)
+        }
+    }
+
+    override fun getLastPlayedLibrarySources(serverId: String): Map<PlaybackSourceKey, Long> =
+        synchronizedBlock(lock) { libraryPlayHistoryByServer[serverId]?.toMap().orEmpty() }
 
     override fun getMeta(key: String): String? {
         if (key.isBlank()) return null
