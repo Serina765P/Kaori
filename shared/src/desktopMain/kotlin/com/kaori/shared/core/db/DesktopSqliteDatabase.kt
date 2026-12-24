@@ -300,30 +300,13 @@ class DesktopSqliteDatabase(
         val pattern = "%${escapeSqlLikePattern(trimmed.lowercase())}%"
         return withConnection { conn ->
             val baseHits = ArrayList<BaseHit>()
-            conn.prepareStatement(
-                """
-                SELECT DISTINCT t.id, t.album_id, t.title, t.outer_artist, t.json
-                FROM tracks t
-                WHERE t.server_id = ?
-                  AND (
-                      EXISTS (
-                          SELECT 1 FROM track_credits c
-                          WHERE c.server_id = t.server_id
-                            AND c.track_id = t.id
-                            AND c.person_lower LIKE ? ESCAPE '\'
-                      )
-                      OR LOWER(t.title) LIKE ? ESCAPE '\'
-                      OR LOWER(t.outer_artist) LIKE ? ESCAPE '\'
-                  )
-                ORDER BY t.title COLLATE NOCASE ASC, t.id ASC
-                LIMIT ?
-                """.trimIndent(),
-            ).use { stmt ->
+            conn.prepareStatement(searchIndexedTracksSql).use { stmt ->
                 stmt.setString(1, serverId)
                 stmt.setString(2, pattern)
                 stmt.setString(3, pattern)
-                stmt.setString(4, pattern)
-                stmt.setInt(5, limit)
+                stmt.setString(4, serverId)
+                stmt.setString(5, pattern)
+                stmt.setInt(6, limit)
                 stmt.executeQuery().use { rs ->
                     while (rs.next()) {
                         baseHits += BaseHit(

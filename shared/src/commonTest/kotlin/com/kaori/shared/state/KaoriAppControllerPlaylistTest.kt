@@ -606,6 +606,323 @@ class KaoriAppControllerPlaylistTest {
     }
 
     @Test
+    fun autoSyncDefaultsEnabledAndFollowsServerSwitch() = runTest {
+        val serverA = ServerConfig(
+            id = "srv-auto-a",
+            name = "A",
+            baseUrl = "https://a.example",
+            authMode = AuthMode.ApiKey,
+            apiKey = "nds_a",
+        )
+        val serverB = ServerConfig(
+            id = "srv-auto-b",
+            name = "B",
+            baseUrl = "https://b.example",
+            authMode = AuthMode.ApiKey,
+            apiKey = "nds_b",
+        )
+        val index = ContributorIndex(InMemorySettingsStorage())
+        val engine = MockEngine { request ->
+            val host = request.url.host
+            when (request.url.encodedPath) {
+                "/rest/getAlbumList2" -> {
+                    val albumId = if (host == "a.example") "al-a" else "al-b"
+                    respond(
+                        jsonEnvelope(""""albumList2":{"album":[{"id":"$albumId","name":"Album $albumId"}]}"""),
+                        HttpStatusCode.OK,
+                        jsonHeaders(),
+                    )
+                }
+                "/rest/getAlbum" -> {
+                    val albumId = request.url.parameters["id"].orEmpty()
+                    respond(
+                        jsonEnvelope(
+                            """"album":{"id":"$albumId","name":"Album","song":[{"id":"t-$albumId",""" +
+                                """"title":"Track","artist":"Idol","album":"Album","duration":100}]}""",
+                        ),
+                        HttpStatusCode.OK,
+                        jsonHeaders(),
+                    )
+                }
+                else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = controller(
+            initialState = KaoriUiState(
+                servers = listOf(serverA, serverB),
+                activeServerId = serverA.id,
+            ),
+            engine = engine,
+            contributorIndex = index,
+        )
+        try {
+            val first = controller.awaitState {
+                !it.indexSyncing && it.indexStats.indexedAlbumIds == setOf("al-a")
+            }
+            assertEquals(1, first.indexStats.trackCount)
+            assertTrue(controller.selectServer(serverB.id))
+            val second = controller.awaitState {
+                it.activeServerId == serverB.id &&
+                    !it.indexSyncing &&
+                    it.indexStats.indexedAlbumIds == setOf("al-b")
+            }
+            assertEquals(1, second.indexStats.trackCount)
+            assertEquals(setOf("al-a"), index.stats(serverA.id).indexedAlbumIds)
+            assertEquals(setOf("al-b"), index.stats(serverB.id).indexedAlbumIds)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun autoSyncStartsWhenEnabledAfterStartup() = runTest {
+        val index = ContributorIndex(InMemorySettingsStorage())
+        val albumCalls = MutableStateFlow(0)
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/rest/getAlbumList2" -> respond(
+                    jsonEnvelope(""""albumList2":{"album":[{"id":"al-enable","name":"Enable"}]}"""),
+                    HttpStatusCode.OK,
+                    jsonHeaders(),
+                )
+                "/rest/getAlbum" -> {
+                    albumCalls.update { it + 1 }
+                    respond(
+                        jsonEnvelope(
+                            """"album":{"id":"al-enable","name":"Enable","song":[{"id":"t-enable",""" +
+                                """"title":"Track","artist":"Idol","album":"Enable","duration":100}]}""",
+                        ),
+                        HttpStatusCode.OK,
+                        jsonHeaders(),
+                    )
+                }
+                else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = controller(
+            initialState = KaoriUiState(
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
+            ),
+            engine = engine,
+            contributorIndex = index,
+        )
+        try {
+            withContext(Dispatchers.Default) { delay(100L) }
+            assertEquals(0, albumCalls.value)
+            assertFalse(controller.state.value.indexSyncing)
+
+            controller.updatePlaybackPreferences { it.copy(autoSyncLibraryOnStart = true) }
+            val state = controller.awaitState {
+                !it.indexSyncing && it.indexStats.indexedAlbumIds == setOf("al-enable")
+            }
+            assertEquals(1, state.indexStats.trackCount)
+            assertEquals(1, albumCalls.value)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun manualSyncLibraryIndexStillWorksWhenAutoSyncDisabled() = runTest {
+        val index = ContributorIndex(InMemorySettingsStorage())
+        val albumCalls = MutableStateFlow(0)
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/rest/getAlbumList2" -> respond(
+                    jsonEnvelope(""""albumList2":{"album":[{"id":"al-manual","name":"Manual"}]}"""),
+                    HttpStatusCode.OK,
+                    jsonHeaders(),
+                )
+                "/rest/getAlbum" -> {
+                    albumCalls.update { it + 1 }
+                    respond(
+                        jsonEnvelope(
+                            """"album":{"id":"al-manual","name":"Manual","song":[{"id":"t-manual",""" +
+                                """"title":"Track","artist":"Idol","album":"Manual","duration":100}]}""",
+                        ),
+                        HttpStatusCode.OK,
+                        jsonHeaders(),
+                    )
+                }
+                else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = controller(
+            initialState = KaoriUiState(
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
+            ),
+            engine = engine,
+            contributorIndex = index,
+        )
+        try {
+            withContext(Dispatchers.Default) { delay(100L) }
+            assertEquals(0, albumCalls.value)
+
+            controller.syncLibraryIndex()
+            val state = controller.awaitState {
+                !it.indexSyncing && it.indexStats.indexedAlbumIds == setOf("al-manual")
+            }
+            assertEquals(1, state.indexStats.trackCount)
+            assertEquals(1, albumCalls.value)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun disablingAutoSyncCancelsRunningIndexSync() = runTest {
+        val index = ContributorIndex(InMemorySettingsStorage())
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/rest/getAlbumList2" -> respond(
+                    jsonEnvelope(""""albumList2":{"album":[{"id":"al-cancel","name":"Cancel"}]}"""),
+                    HttpStatusCode.OK,
+                    jsonHeaders(),
+                )
+                "/rest/getAlbum" -> {
+                    started.complete(Unit)
+                    gate.await()
+                    respond(
+                        jsonEnvelope(
+                            """"album":{"id":"al-cancel","name":"Cancel","song":[{"id":"t-cancel",""" +
+                                """"title":"Track","artist":"Idol","album":"Cancel","duration":100}]}""",
+                        ),
+                        HttpStatusCode.OK,
+                        jsonHeaders(),
+                    )
+                }
+                else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = controller(
+            initialState = KaoriUiState(
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+            ),
+            engine = engine,
+            contributorIndex = index,
+        )
+        try {
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { started.await() }
+            }
+            controller.updatePlaybackPreferences { it.copy(autoSyncLibraryOnStart = false) }
+            val state = controller.awaitState { !it.indexSyncing }
+            assertFalse(state.indexSyncing)
+            gate.complete(Unit)
+            withContext(Dispatchers.Default) { delay(80L) }
+            assertTrue(index.stats(testServer.id).indexedAlbumIds.isEmpty())
+            assertEquals(0, index.stats(testServer.id).trackCount)
+        } finally {
+            gate.complete(Unit)
+            controller.close()
+        }
+    }
+
+    @Test
+    fun savedAutoSyncFalseIsRespectedOnStartup() = runTest {
+        val repository = KaoriSettingsRepository(InMemorySettingsStorage())
+        assertTrue(
+            repository.save(
+                PersistedSettings(
+                    servers = listOf(testServer),
+                    activeServerId = testServer.id,
+                    autoSyncLibraryOnStart = false,
+                ),
+            ),
+        )
+        val albumCalls = MutableStateFlow(0)
+        val index = ContributorIndex(InMemorySettingsStorage())
+        val controller = KaoriAppController(
+            settingsRepository = repository,
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(
+                    MockEngine { request ->
+                        when (request.url.encodedPath) {
+                            "/rest/getAlbumList2" -> respond(
+                                jsonEnvelope(""""albumList2":{"album":[{"id":"al-saved","name":"Saved"}]}"""),
+                                HttpStatusCode.OK,
+                                jsonHeaders(),
+                            )
+                            "/rest/getAlbum" -> {
+                                albumCalls.update { it + 1 }
+                                respond(
+                                    jsonEnvelope(
+                                        """"album":{"id":"al-saved","name":"Saved","song":[{"id":"t-saved",""" +
+                                            """"title":"Track","artist":"Idol","album":"Saved","duration":100}]}""",
+                                    ),
+                                    HttpStatusCode.OK,
+                                    jsonHeaders(),
+                                )
+                            }
+                            else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+                        }
+                    },
+                ),
+                saltProvider = { "test-salt" },
+            ),
+            audioEngine = RecordingEngine(),
+            contributorIndex = index,
+        )
+        try {
+            withContext(Dispatchers.Default) { delay(120L) }
+            assertFalse(controller.state.value.indexSyncing)
+            assertEquals(0, albumCalls.value)
+            assertTrue(index.stats(testServer.id).indexedAlbumIds.isEmpty())
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun autoSyncDoesNotRetryAutomaticallyOnCredentialError() = runTest {
+        listOf(40, 44).forEach { code ->
+            val listCalls = MutableStateFlow(0)
+            val index = ContributorIndex(InMemorySettingsStorage())
+            val engine = MockEngine { request ->
+                if (request.url.encodedPath == "/rest/getAlbumList2") {
+                    if (request.url.parameters["type"] == "alphabeticalByName") {
+                        listCalls.update { it + 1 }
+                    }
+                    respond(
+                        jsonEnvelope(
+                            "",
+                            status = "failed",
+                            error = """"error":{"code":$code,"message":"denied"}""",
+                        ),
+                        HttpStatusCode.OK,
+                        jsonHeaders(),
+                    )
+                } else {
+                    respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+                }
+            }
+            val controller = controller(
+                initialState = KaoriUiState(
+                    servers = listOf(testServer),
+                    activeServerId = testServer.id,
+                ),
+                engine = engine,
+                contributorIndex = index,
+            )
+            try {
+                controller.awaitState { !it.indexSyncing }
+                withContext(Dispatchers.Default) { delay(120L) }
+                assertEquals(1, listCalls.value, "code=$code")
+                assertTrue(index.stats(testServer.id).indexedAlbumIds.isEmpty())
+            } finally {
+                controller.close()
+            }
+        }
+    }
+
+    @Test
     fun syncLibraryIndexIndexesUnindexedAlbumsAndUpdatesStats() = runTest {
         val index = ContributorIndex(InMemorySettingsStorage())
         val albumCalls = MutableStateFlow(0)
@@ -613,6 +930,7 @@ class KaoriAppControllerPlaylistTest {
             initialState = KaoriUiState(
                 servers = listOf(testServer),
                 activeServerId = testServer.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
             ),
             engine = MockEngine { request ->
                 when (request.url.encodedPath) {
@@ -664,6 +982,7 @@ class KaoriAppControllerPlaylistTest {
             initialState = KaoriUiState(
                 servers = listOf(testServer),
                 activeServerId = testServer.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
             ),
             engine = MockEngine { request ->
                 when (request.url.encodedPath) {

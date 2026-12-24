@@ -290,24 +290,8 @@ class AndroidSqliteDatabase(
         val db = helper.readableDatabase
         val baseHits = ArrayList<BaseHit>()
         db.rawQuery(
-            """
-            SELECT DISTINCT t.id, t.album_id, t.title, t.outer_artist, t.json
-            FROM tracks t
-            WHERE t.server_id = ?
-              AND (
-                  EXISTS (
-                      SELECT 1 FROM track_credits c
-                      WHERE c.server_id = t.server_id
-                        AND c.track_id = t.id
-                        AND c.person_lower LIKE ? ESCAPE '\'
-                  )
-                  OR LOWER(t.title) LIKE ? ESCAPE '\'
-                  OR LOWER(t.outer_artist) LIKE ? ESCAPE '\'
-              )
-            ORDER BY t.title COLLATE NOCASE ASC, t.id ASC
-            LIMIT $limit
-            """.trimIndent(),
-            arrayOf(serverId, pattern, pattern, pattern),
+            searchIndexedTracksSql,
+            arrayOf(serverId, pattern, pattern, serverId, pattern, limit.toString()),
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 baseHits += BaseHit(

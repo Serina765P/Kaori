@@ -7,6 +7,8 @@ import com.kaori.shared.core.data.InMemorySettingsStorage
 import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.db.InMemoryKaoriDatabase
+import com.kaori.shared.core.db.IndexedTrackRecord
+import com.kaori.shared.core.db.KaoriDatabase
 import com.kaori.shared.core.db.KaoriDatabaseMigrator
 import com.kaori.shared.core.db.SearchHistoryEntry
 import com.kaori.shared.core.db.toIndexedTrackRecord
@@ -37,10 +39,12 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -378,6 +382,429 @@ class KaoriAppControllerDatabaseTest {
     }
 
     @Test
+    fun searchShowsLocalHitsAndHydratedLibraryMatchesBeforeRemoteCompletes() = runTest {
+        val server = sampleServer("srv-search-local")
+        val db = InMemoryKaoriDatabase()
+        val localTrack = Track(
+            id = "t-local",
+            title = "Local Lantern",
+            artist = "Local Artist",
+            album = "Local Album",
+            coverArtId = "cov-local",
+            contributors = listOf(Contributor(role = "composer", name = "Kensuke Ushio")),
+        )
+        db.upsertTracks(server.id, listOf(localTrack.toIndexedTrackRecord(indexedAtMillis = 1L)))
+        db.saveCatalog(
+            serverId = server.id,
+            albums = listOf(Album(id = "al-local", name = "Local Lantern Album", artist = "Local Artist")),
+            artists = listOf(Artist(id = "ar-local", name = "Local Artist")),
+            playlists = listOf(Playlist(id = "pl-local", name = "Local Mix", owner = "Local Owner")),
+            genres = emptyList(),
+        )
+        db.recordSearchHistory(server.id, SearchHistoryEntry(query = "Local history"))
+        val firstFrame = CompletableDeferred<Unit>()
+        val remoteGate = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/rest/search3") {
+                remoteGate.await()
+                respond(
+                    content = jsonEnvelope(
+                        "",
+                        status = "failed",
+                        error = """"error":{"code":70,"message":"not found"}""",
+                    ),
+                    status = HttpStatusCode.OK,
+                    headers = jsonHeaders(),
+                )
+            } else {
+                respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = KaoriAppController(
+            preloadedSettings = PersistedSettings(
+                servers = listOf(server),
+                activeServerId = server.id,
+                audioCacheLimitBytes = 64L,
+                autoSyncLibraryOnStart = false,
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+            database = db,
+            awaitInitialFrame = { firstFrame.await() },
+        )
+        try {
+            controller.setSearchQuery("Local")
+            controller.awaitLibraryState { it.searchResult.tracks.isNotEmpty() }
+            assertTrue(controller.state.value.searchAlbumMatches.isEmpty())
+            firstFrame.complete(Unit)
+            val localState = withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state ->
+                        state.searchResult.tracks.isNotEmpty() &&
+                            state.searchAlbumMatches.isNotEmpty() &&
+                            state.searchArtistMatches.isNotEmpty() &&
+                            state.searchPlaylistMatches.isNotEmpty() &&
+                            state.searchSuggestions.any { it.text == "Local history" && it.fromHistory }
+                    }
+                }
+            }
+            assertTrue(localState.searchLoading)
+            assertEquals(listOf("t-local"), localState.searchResult.tracks.map { it.id })
+            assertTrue(localState.creditSearchMatches.isEmpty())
+            assertNotNull(localState.searchResult.tracks.single().artworkUrl)
+            assertEquals(listOf("al-local"), localState.searchAlbumMatches.map { it.id })
+            assertEquals(listOf("ar-local"), localState.searchArtistMatches.map { it.id })
+            assertEquals(listOf("pl-local"), localState.searchPlaylistMatches.map { it.id })
+            assertTrue(localState.searchSuggestions.any { it.text == "Local history" && it.fromHistory })
+
+            remoteGate.complete(Unit)
+            val finalState = withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state -> !state.searchLoading }
+                }
+            }
+            assertNotNull(finalState.searchError)
+            assertEquals(listOf("t-local"), finalState.searchResult.tracks.map { it.id })
+            assertEquals(listOf("al-local"), finalState.searchAlbumMatches.map { it.id })
+            assertEquals(listOf("ar-local"), finalState.searchArtistMatches.map { it.id })
+            assertEquals(listOf("pl-local"), finalState.searchPlaylistMatches.map { it.id })
+        } finally {
+            firstFrame.complete(Unit)
+            remoteGate.complete(Unit)
+            controller.close()
+        }
+    }
+
+    @Test
+    fun searchMergesLocalAlbumAndArtistMatchesWithRemoteIds() = runTest {
+        val server = sampleServer("srv-search-merge")
+        val db = InMemoryKaoriDatabase()
+        db.saveCatalog(
+            serverId = server.id,
+            albums = listOf(
+                Album(id = "al-1", name = "Shared Album"),
+                Album(id = "al-2", name = "Shared Other Album"),
+            ),
+            artists = listOf(
+                Artist(id = "ar-1", name = "Shared Artist"),
+                Artist(id = "ar-2", name = "Shared Other Artist"),
+            ),
+            playlists = listOf(Playlist(id = "pl-1", name = "Shared Mix")),
+            genres = emptyList(),
+        )
+        val firstFrame = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/rest/search3") {
+                respond(
+                    content = jsonEnvelope(
+                        """"searchResult3":{"album":[{"id":"al-1","name":"Shared Album"}],""" +
+                            """"artist":[{"id":"ar-1","name":"Shared Artist"}]}""",
+                    ),
+                    status = HttpStatusCode.OK,
+                    headers = jsonHeaders(),
+                )
+            } else {
+                respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = KaoriAppController(
+            preloadedSettings = PersistedSettings(
+                servers = listOf(server),
+                activeServerId = server.id,
+                audioCacheLimitBytes = 64L,
+                autoSyncLibraryOnStart = false,
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+            database = db,
+            awaitInitialFrame = { firstFrame.await() },
+        )
+        try {
+            controller.setSearchQuery("Shared")
+            controller.awaitLibraryState { !it.searchLoading && it.searchResult.albums.isNotEmpty() }
+            assertTrue(controller.state.value.searchAlbumMatches.isEmpty())
+            firstFrame.complete(Unit)
+            val state = withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { current ->
+                        current.searchAlbumMatches.isNotEmpty() &&
+                            current.searchArtistMatches.isNotEmpty() &&
+                            current.searchPlaylistMatches.isNotEmpty()
+                    }
+                }
+            }
+            assertFalse(state.searchLoading)
+            assertEquals(listOf("al-1"), state.searchResult.albums.map { it.id })
+            assertEquals(listOf("ar-1"), state.searchResult.artists.map { it.id })
+            assertEquals(listOf("al-2"), state.searchAlbumMatches.map { it.id })
+            assertEquals(listOf("ar-2"), state.searchArtistMatches.map { it.id })
+            assertEquals(listOf("pl-1"), state.searchPlaylistMatches.map { it.id })
+        } finally {
+            firstFrame.complete(Unit)
+            controller.close()
+        }
+    }
+
+    @Test
+    fun searchRapidQueryChangeKeepsLatestRemoteResult() = runTest {
+        val server = sampleServer("srv-search-rapid")
+        val slowStarted = CompletableDeferred<Unit>()
+        val slowGate = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/rest/search3") {
+                val query = request.url.parameters["query"].orEmpty()
+                if (query == "slow") {
+                    slowStarted.complete(Unit)
+                    slowGate.await()
+                    respond(
+                        content = jsonEnvelope(
+                            """"searchResult3":{"song":[{"id":"t-slow","title":"Slow","artist":"A"}]}""",
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders(),
+                    )
+                } else {
+                    respond(
+                        content = jsonEnvelope(
+                            """"searchResult3":{"song":[{"id":"t-fast","title":"Fast","artist":"A"}]}""",
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders(),
+                    )
+                }
+            } else {
+                respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                servers = listOf(server),
+                activeServerId = server.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+        )
+        try {
+            controller.setSearchQuery("slow")
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { slowStarted.await() }
+            }
+            controller.setSearchQuery("fast")
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state ->
+                        state.searchQuery == "fast" &&
+                            !state.searchLoading &&
+                            state.searchResult.tracks.map { it.id } == listOf("t-fast")
+                    }
+                }
+            }
+            slowGate.complete(Unit)
+            withContext(Dispatchers.Default) { delay(80L) }
+            assertEquals(listOf("t-fast"), controller.state.value.searchResult.tracks.map { it.id })
+            assertFalse(controller.state.value.searchLoading)
+        } finally {
+            slowGate.complete(Unit)
+            controller.close()
+        }
+    }
+
+    @Test
+    fun searchClearIgnoresLateRemoteResponse() = runTest {
+        val server = sampleServer("srv-search-clear")
+        val slowStarted = CompletableDeferred<Unit>()
+        val slowGate = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/rest/search3") {
+                slowStarted.complete(Unit)
+                slowGate.await()
+                respond(
+                    content = jsonEnvelope(
+                        """"searchResult3":{"song":[{"id":"t-late","title":"Late","artist":"A"}]}""",
+                    ),
+                    status = HttpStatusCode.OK,
+                    headers = jsonHeaders(),
+                )
+            } else {
+                respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                servers = listOf(server),
+                activeServerId = server.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+        )
+        try {
+            controller.setSearchQuery("slow")
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { slowStarted.await() }
+            }
+            controller.setSearchQuery("")
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state ->
+                        state.searchQuery.isEmpty() &&
+                            !state.searchLoading &&
+                            state.searchResult.isEmpty
+                    }
+                }
+            }
+            slowGate.complete(Unit)
+            withContext(Dispatchers.Default) { delay(80L) }
+            val finalState = controller.state.value
+            assertTrue(finalState.searchQuery.isEmpty())
+            assertTrue(finalState.searchResult.isEmpty)
+            assertFalse(finalState.searchLoading)
+        } finally {
+            slowGate.complete(Unit)
+            controller.close()
+        }
+    }
+
+    @Test
+    fun searchServerSwitchRestartsQueryAndIgnoresOldServerResponse() = runTest {
+        val serverA = sampleServer("srv-switch-a").copy(baseUrl = "https://a.example")
+        val serverB = sampleServer("srv-switch-b").copy(baseUrl = "https://b.example")
+        val slowStarted = CompletableDeferred<Unit>()
+        val slowGate = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/rest/search3") {
+                if (request.url.host == "a.example") {
+                    slowStarted.complete(Unit)
+                    slowGate.await()
+                    respond(
+                        content = jsonEnvelope(
+                            """"searchResult3":{"song":[{"id":"t-a","title":"Old","artist":"A"}]}""",
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders(),
+                    )
+                } else {
+                    respond(
+                        content = jsonEnvelope(
+                            """"searchResult3":{"song":[{"id":"t-b","title":"New","artist":"B"}]}""",
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders(),
+                    )
+                }
+            } else {
+                respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                servers = listOf(serverA, serverB),
+                activeServerId = serverA.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+        )
+        try {
+            controller.setSearchQuery("shared")
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { slowStarted.await() }
+            }
+            assertTrue(controller.selectServer(serverB.id))
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state ->
+                        state.activeServerId == serverB.id &&
+                            !state.searchLoading &&
+                            state.searchResult.tracks.map { it.id } == listOf("t-b")
+                    }
+                }
+            }
+            slowGate.complete(Unit)
+            withContext(Dispatchers.Default) { delay(80L) }
+            assertEquals(listOf("t-b"), controller.state.value.searchResult.tracks.map { it.id })
+        } finally {
+            slowGate.complete(Unit)
+            controller.close()
+        }
+    }
+
+    @Test
+    fun syncLibraryIndexMarksAlbumOnlyAfterTracksAreWrittenAndIndexesAllTracks() = runTest {
+        val server = sampleServer("srv-index-write")
+        val db = FailingUpsertDatabase()
+        val albumId = "al-many"
+        val songs = (1..45).joinToString(",") { index ->
+            """{"id":"t-$index","title":"Track $index","artist":"Idol","album":"Many","duration":100}"""
+        }
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/rest/getAlbumList2" -> respond(
+                    content = jsonEnvelope(""""albumList2":{"album":[{"id":"$albumId","name":"Many"}]}"""),
+                    status = HttpStatusCode.OK,
+                    headers = jsonHeaders(),
+                )
+                "/rest/getAlbum" -> respond(
+                    content = jsonEnvelope(""""album":{"id":"$albumId","name":"Many","song":[$songs]}"""),
+                    status = HttpStatusCode.OK,
+                    headers = jsonHeaders(),
+                )
+                else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+            }
+        }
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                servers = listOf(server),
+                activeServerId = server.id,
+                playbackPreferences = PlaybackPreferences(autoSyncLibraryOnStart = false),
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+            database = db,
+        )
+        try {
+            controller.syncLibraryIndex()
+            val failed = withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state -> !state.indexSyncing }
+                }
+            }
+            assertTrue(failed.indexStats.indexedAlbumIds.isEmpty())
+            assertEquals(0, failed.indexStats.trackCount)
+            assertTrue(db.markedAlbumIds.value.isEmpty())
+            assertEquals(0, db.indexStats(server.id).trackCount)
+
+            db.failUpserts.value = false
+            controller.syncLibraryIndex()
+            val indexed = withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { state ->
+                        !state.indexSyncing && state.indexStats.trackCount == 45
+                    }
+                }
+            }
+            assertEquals(setOf(albumId), indexed.indexStats.indexedAlbumIds)
+            assertEquals(45, db.listTracks(server.id, limit = 100).size)
+            assertEquals(listOf(albumId), db.markedAlbumIds.value)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun cachedTracksAndStarredTracksLoadCleanly() = runTest {
         val server = sampleServer("srv-extra")
         val db = InMemoryKaoriDatabase()
@@ -464,6 +891,23 @@ private class LibraryHistoryEngine : AudioPlayerEngine by NoOpAudioPlayerEngine(
     }
 }
 
+private class FailingUpsertDatabase(
+    private val delegate: InMemoryKaoriDatabase = InMemoryKaoriDatabase(),
+) : KaoriDatabase by delegate {
+    val failUpserts = MutableStateFlow(true)
+    val markedAlbumIds = MutableStateFlow<List<String>>(emptyList())
+
+    override fun upsertTracks(serverId: String, tracks: List<IndexedTrackRecord>) {
+        if (failUpserts.value) throw IllegalStateException("write failed")
+        delegate.upsertTracks(serverId, tracks)
+    }
+
+    override fun markAlbumsIndexed(serverId: String, albumIds: Collection<String>) {
+        markedAlbumIds.update { it + albumIds }
+        delegate.markAlbumsIndexed(serverId, albumIds)
+    }
+}
+
 private fun sampleServer(id: String): ServerConfig = ServerConfig(
     id = id,
     name = "Test Server",
@@ -471,6 +915,27 @@ private fun sampleServer(id: String): ServerConfig = ServerConfig(
     authMode = AuthMode.ApiKey,
     apiKey = "nds_test_key",
 )
+
+private fun jsonHeaders() = headersOf(HttpHeaders.ContentType, "application/json")
+
+private fun jsonEnvelope(
+    body: String,
+    status: String = "ok",
+    error: String = "",
+): String {
+    val fields = buildList {
+        add("\"status\":\"$status\"")
+        add("\"version\":\"1.16.1\"")
+        add("\"type\":\"navidrome\"")
+        add("\"serverVersion\":\"0.55.0\"")
+        add("\"openSubsonic\":true")
+        if (error.isNotBlank()) add(error)
+        if (body.isNotBlank()) add(body)
+    }
+    return "{\"subsonic-response\":{${fields.joinToString(",")}}}"
+}
+
+private fun okEnvelope(): String = jsonEnvelope("")
 
 private fun okEmptyClientFactory(): OpenSubsonicClientFactory {
     val engine = MockEngine {

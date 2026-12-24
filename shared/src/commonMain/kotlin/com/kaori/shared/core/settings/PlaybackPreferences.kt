@@ -71,7 +71,7 @@ data class PlaybackPreferences(
     val lyricsPlusEnabled: Boolean = false,
     val preferredLyricsSources: List<String> = DEFAULT_LYRICS_SOURCES,
     val coverCacheLimitBytes: Long = DEFAULT_COVER_CACHE_LIMIT_BYTES,
-    val autoSyncLibraryOnStart: Boolean = false,
+    val autoSyncLibraryOnStart: Boolean = true,
 ) {
     val effectiveTranscodeMaxBitRate: Int?
         get() = transcodeMaxBitRate.takeIf { it in SUPPORTED_TRANSCODE_BIT_RATES }

@@ -639,3 +639,19 @@ internal fun escapeSqlLikePattern(raw: String): String = buildString(raw.length 
 }
 
 internal const val SQL_VARIABLE_CHUNK_SIZE = 500
+
+internal val searchIndexedTracksSql = """
+    SELECT t.id, t.album_id, t.title, t.outer_artist, t.json
+    FROM tracks t
+    WHERE t.server_id = ?
+      AND (
+          LOWER(t.title) LIKE ? ESCAPE '\'
+          OR LOWER(t.outer_artist) LIKE ? ESCAPE '\'
+          OR t.id IN (
+              SELECT c.track_id FROM track_credits c
+              WHERE c.server_id = ? AND c.person_lower LIKE ? ESCAPE '\'
+          )
+      )
+    ORDER BY t.title COLLATE NOCASE ASC, t.id ASC
+    LIMIT ?
+""".trimIndent()

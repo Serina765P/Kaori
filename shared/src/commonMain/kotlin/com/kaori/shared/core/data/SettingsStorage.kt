@@ -88,7 +88,7 @@ data class PersistedSettings(
     val lyricsPlusEnabled: Boolean = false,
     val preferredLyricsSources: List<String> = listOf("Server", "Netease", "Lrclib"),
     val coverCacheLimitBytes: Long = 256L * 1024 * 1024,
-    val autoSyncLibraryOnStart: Boolean = false,
+    val autoSyncLibraryOnStart: Boolean = true,
 )
 
 class KaoriSettingsRepository(

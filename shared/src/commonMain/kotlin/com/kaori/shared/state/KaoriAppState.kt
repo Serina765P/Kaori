@@ -92,6 +92,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -105,9 +106,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
@@ -174,6 +173,11 @@ object KaoriDemoData {
     val recentlyAdded: List<Track> = listOf(tracks[0], tracks[5], tracks[3], tracks[1])
 }
 
+data class SearchSuggestion(
+    val text: String,
+    val fromHistory: Boolean,
+)
+
 data class KaoriUiState(
     val selectedTab: KaoriTab = KaoriTab.Home,
     val appearance: AppearanceSettings = AppearanceSettings(),
@@ -231,6 +235,10 @@ data class KaoriUiState(
     val settingsSection: SettingsSection? = null,
     val searchResult: SearchResult = SearchResult(),
     val creditSearchMatches: List<CreditMatch> = emptyList(),
+    val searchAlbumMatches: List<Album> = emptyList(),
+    val searchArtistMatches: List<Artist> = emptyList(),
+    val searchPlaylistMatches: List<Playlist> = emptyList(),
+    val searchSuggestions: List<SearchSuggestion> = emptyList(),
     val searchLoading: Boolean = false,
     val searchError: String? = null,
     val searchErrorIsCredential: Boolean = false,
@@ -349,6 +357,9 @@ class KaoriAppController(
     private var lastPlaybackStatus: PlaybackStatus = PlaybackStatus.Idle
     private var restoredPlaybackPending: Boolean = false
     private var indexSyncToken: Long = 0L
+    private var indexSyncAuto: Boolean = false
+    private var searchToken: Long = 0L
+    private val indexStatsMutex = Mutex()
 
     init {
         if (!asyncStartupHydration) {
@@ -499,12 +510,8 @@ class KaoriAppController(
             }
         }
         val startupState = _state.value
-        if (
-            startupState.playbackPreferences.autoSyncLibraryOnStart &&
-            startupState.hasActiveServer &&
-            activeClient != null
-        ) {
-            syncLibraryIndex()
+        if (startupState.hasActiveServer && activeClient != null) {
+            autoSyncLibraryIndexIfEnabled()
         }
     }
 
@@ -596,14 +603,29 @@ class KaoriAppController(
     }
 
     fun setSearchQuery(query: String) {
-        _state.update { it.copy(searchQuery = query) }
+        val token = ++searchToken
         searchJob?.cancel()
+        searchJob = null
+        _state.update { it.copy(searchQuery = query) }
         val client = activeClient
+        val trimmed = query.trim()
         if (client == null) {
-            _state.update {
-                it.copy(
-                    searchResult = SearchResult(tracks = demoTracksForQuery(query)),
+            _state.update { state ->
+                if (state.searchQuery != query) return@update state
+                val demo = demoTracksForQuery(query)
+                state.copy(
+                    searchResult = SearchResult(tracks = demo),
                     creditSearchMatches = emptyList(),
+                    searchAlbumMatches = emptyList(),
+                    searchArtistMatches = emptyList(),
+                    searchPlaylistMatches = emptyList(),
+                    searchSuggestions = buildSearchSuggestions(
+                        query = trimmed,
+                        history = state.searchHistory,
+                        artists = state.libraryArtists,
+                        albums = state.libraryAlbums,
+                        tracks = demo,
+                    ),
                     searchLoading = false,
                     searchError = null,
                     searchErrorIsCredential = false,
@@ -611,12 +633,16 @@ class KaoriAppController(
             }
             return
         }
-        val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            _state.update {
-                it.copy(
+            _state.update { state ->
+                if (state.searchQuery != query) return@update state
+                state.copy(
                     searchResult = SearchResult(),
                     creditSearchMatches = emptyList(),
+                    searchAlbumMatches = emptyList(),
+                    searchArtistMatches = emptyList(),
+                    searchPlaylistMatches = emptyList(),
+                    searchSuggestions = emptyList(),
                     searchLoading = false,
                     searchError = null,
                     searchErrorIsCredential = false,
@@ -624,77 +650,84 @@ class KaoriAppController(
             }
             return
         }
-        _state.update {
-            it.copy(
+        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() }
+        _state.update { state ->
+            if (state.searchQuery != query) return@update state
+            state.copy(
+                searchResult = SearchResult(),
                 creditSearchMatches = emptyList(),
+                searchAlbumMatches = emptyList(),
+                searchArtistMatches = emptyList(),
+                searchPlaylistMatches = emptyList(),
+                searchSuggestions = emptyList(),
                 searchLoading = true,
                 searchError = null,
                 searchErrorIsCredential = false,
             )
         }
         searchJob = scope.launch {
-            delay(350)
             try {
-                val result = client.search3(trimmed)
-                if (activeClient !== client || _state.value.searchQuery.trim() != trimmed) return@launch
-                val serverId = _state.value.activeServerId
-                indexTracks(serverId, result.tracks)
-                val remoteIds = result.tracks.mapTo(HashSet()) { it.id }
-                val localMatches = if (serverId.isNullOrBlank()) {
+                val local = try {
+                    loadLocalTrackMatches(serverId, trimmed, client)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                     emptyList()
-                } else {
-                    val db = database
-                    if (db != null) {
-                        runCatching { db.searchCredits(serverId, trimmed) }
-                            .getOrDefault(emptyList())
-                            .mapNotNull { hit -> hit.toCreditMatch(client) }
-                    } else {
-                        runCatching { contributorIndex?.searchByQuery(serverId, trimmed).orEmpty() }
-                            .getOrDefault(emptyList())
-                    }
                 }
-                val seenIds = HashSet<String>(remoteIds)
-                val creditMatches = localMatches
-                    .filter { it.track.id.isNotBlank() && seenIds.add(it.track.id) }
-                    .map { match ->
-                        val coverId = match.track.coverArtId?.takeIf { it.isNotBlank() }
-                        val artwork = coverId?.let { client.coverArtUrl(it, 200) }
-                        val highRes = coverId?.let { client.coverArtUrl(it, 1000) }
-                        val needsUpdate = (artwork != null && artwork != match.track.artworkUrl) ||
-                            (highRes != null && highRes != match.track.highResArtworkUrl)
-                        if (needsUpdate) {
-                            match.copy(
-                                track = match.track.copy(
-                                    artworkUrl = artwork ?: match.track.artworkUrl,
-                                    highResArtworkUrl = highRes ?: match.track.highResArtworkUrl,
-                                ),
-                            )
-                        } else {
-                            match
-                        }
-                    }
-                _state.update {
-                    it.copy(
-                        searchResult = result,
+                if (!isCurrentSearch(token, query, client, serverId)) return@launch
+                val (trackMatches, creditMatches) = local.partition { match ->
+                    match.matchedRoles.isEmpty() ||
+                        match.track.title.contains(trimmed, ignoreCase = true) ||
+                        match.track.outerArtist.contains(trimmed, ignoreCase = true)
+                }
+                val localTracks = trackMatches.map { it.track }
+                _state.update { state ->
+                    if (!isCurrentSearch(state, token, query, client, serverId)) return@update state
+                    state.copy(
+                        searchResult = SearchResult(tracks = localTracks),
                         creditSearchMatches = creditMatches,
+                        searchLoading = true,
+                        searchError = null,
+                        searchErrorIsCredential = false,
+                    ).withLocalSearchCatalogMatches()
+                }
+                delay(SEARCH_REMOTE_DEBOUNCE_MILLIS)
+                if (!isCurrentSearch(token, query, client, serverId)) return@launch
+                val result = client.search3(trimmed)
+                if (!isCurrentSearch(token, query, client, serverId)) return@launch
+                val remoteTracksById = result.tracks.associateBy { it.id }
+                val mergedTracks = (localTracks.map { remoteTracksById[it.id] ?: it } + result.tracks)
+                    .distinctBy { it.id }
+                val remoteAlbumIds = result.albums.mapTo(HashSet()) { it.id }
+                val remoteArtistIds = result.artists.mapTo(HashSet()) { it.id }
+                _state.update { state ->
+                    if (!isCurrentSearch(state, token, query, client, serverId)) return@update state
+                    val unmatchedCredits = state.creditSearchMatches.filterNot { match ->
+                        match.track.id in remoteTracksById
+                    }
+                    val albumMatches = state.searchAlbumMatches.filterNot { it.id in remoteAlbumIds }
+                    val artistMatches = state.searchArtistMatches.filterNot { it.id in remoteArtistIds }
+                    state.copy(
+                        searchResult = result.copy(tracks = mergedTracks),
+                        creditSearchMatches = unmatchedCredits,
+                        searchAlbumMatches = albumMatches,
+                        searchArtistMatches = artistMatches,
                         searchLoading = false,
                         searchError = null,
                         searchErrorIsCredential = false,
-                    )
+                    ).withSearchSuggestions(trimmed)
                 }
+                indexTracks(serverId, result.tracks)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (activeClient === client && _state.value.searchQuery.trim() == trimmed) {
-                    _state.update {
-                        it.copy(
-                            searchResult = SearchResult(),
-                            creditSearchMatches = emptyList(),
-                            searchLoading = false,
-                            searchError = e.userMessage(),
-                            searchErrorIsCredential = e.isCredentialError(),
-                        )
-                    }
+                _state.update { state ->
+                    if (!isCurrentSearch(state, token, query, client, serverId)) return@update state
+                    state.copy(
+                        searchLoading = false,
+                        searchError = e.userMessage(),
+                        searchErrorIsCredential = e.isCredentialError(),
+                    )
                 }
             }
         }
@@ -725,9 +758,13 @@ class KaoriAppController(
                     state.copy(searchHistory = state.searchHistory.withPrepended(entry))
                 }
                 scope.launch {
-                    runCatching { db.recordSearchHistory(serverId, entry) }
+                    withContext(Dispatchers.IO) {
+                        runCatching { db.recordSearchHistory(serverId, entry) }
+                    }
                     if (_state.value.activeServerId != serverId) return@launch
-                    val updated = runCatching { db.getSearchHistory(serverId) }.getOrNull() ?: return@launch
+                    val updated = withContext(Dispatchers.IO) {
+                        runCatching { db.getSearchHistory(serverId) }.getOrNull()
+                    } ?: return@launch
                     _state.update { it.copy(searchHistory = updated) }
                 }
             } else {
@@ -758,9 +795,13 @@ class KaoriAppController(
                     )
                 }
                 scope.launch {
-                    runCatching { db.deleteSearchHistory(serverId, entry) }
+                    withContext(Dispatchers.IO) {
+                        runCatching { db.deleteSearchHistory(serverId, entry) }
+                    }
                     if (_state.value.activeServerId != serverId) return@launch
-                    val updated = runCatching { db.getSearchHistory(serverId) }.getOrNull() ?: return@launch
+                    val updated = withContext(Dispatchers.IO) {
+                        runCatching { db.getSearchHistory(serverId) }.getOrNull()
+                    } ?: return@launch
                     _state.update { it.copy(searchHistory = updated) }
                 }
             } else {
@@ -785,7 +826,11 @@ class KaoriAppController(
         _state.update { it.copy(searchHistory = emptyList()) }
         if (db != null && serverId != null) {
             if (asyncStartupHydration) {
-                scope.launch { runCatching { db.clearSearchHistory(serverId) } }
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching { db.clearSearchHistory(serverId) }
+                    }
+                }
             } else {
                 runCatching { db.clearSearchHistory(serverId) }
             }
@@ -1345,7 +1390,7 @@ class KaoriAppController(
                         saveCatalogSection(client, LibrarySection.Playlists, _state.value.libraryPlaylists)
                     }
                 }
-                refreshIndexStats()
+                refreshIndexStatsSuspend()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1698,63 +1743,117 @@ class KaoriAppController(
     }
 
     fun syncLibraryIndex() {
+        startLibraryIndexSync(auto = false)
+    }
+
+    private fun autoSyncLibraryIndexIfEnabled() {
+        if (!_state.value.playbackPreferences.autoSyncLibraryOnStart) return
+        startLibraryIndexSync(auto = true)
+    }
+
+    private fun startLibraryIndexSync(auto: Boolean, clearFirst: Boolean = false) {
         val client = activeClient ?: return
         val db = database
         val index = contributorIndex
         if (db == null && index == null) return
         val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
-        if (indexSyncJob?.isActive == true) return
+        if (indexSyncJob?.isActive == true) {
+            if (!auto) indexSyncAuto = false
+            return
+        }
         val token = ++indexSyncToken
+        indexSyncAuto = auto
         _state.update { it.copy(indexSyncing = true, indexSyncProgress = null) }
         indexSyncJob = scope.launch {
             val dbBufferLock = Any()
             val pendingTrackRecords = ArrayList<IndexedTrackRecord>()
             val pendingAlbumIds = ArrayList<String>()
+            val flushMutex = Mutex()
+            val stateLock = Any()
+            var processed = 0
+            var buffered = 0
+            var lastProgressAt = currentEpochMillis()
 
-            fun flushDbBuffer() {
+            suspend fun flushDbBuffer() {
                 if (db == null) return
-                val (tracksToWrite, albumsToMark) = synchronizedBlock(dbBufferLock) {
-                    val tracks = pendingTrackRecords.toList()
-                    val albums = pendingAlbumIds.toList()
-                    pendingTrackRecords.clear()
-                    pendingAlbumIds.clear()
-                    tracks to albums
-                }
-                if (tracksToWrite.isNotEmpty()) {
-                    runCatching { db.upsertTracks(serverId, tracksToWrite) }
-                }
-                if (albumsToMark.isNotEmpty()) {
-                    runCatching { db.markAlbumsIndexed(serverId, albumsToMark) }
+                flushMutex.withLock {
+                    val (tracksToWrite, albumsToMark) = synchronizedBlock(dbBufferLock) {
+                        val tracks = pendingTrackRecords.toList()
+                        val albums = pendingAlbumIds.toList()
+                        pendingTrackRecords.clear()
+                        pendingAlbumIds.clear()
+                        tracks to albums
+                    }
+                    if (tracksToWrite.isEmpty() && albumsToMark.isEmpty()) return@withLock
+                    val tracksWritten = if (tracksToWrite.isEmpty()) {
+                        true
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            runCatching { db.upsertTracks(serverId, tracksToWrite) }.isSuccess
+                        }
+                    }
+                    if (tracksWritten && albumsToMark.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { db.markAlbumsIndexed(serverId, albumsToMark) }
+                        }
+                    }
                 }
             }
 
-            refreshIndexStats()
+            suspend fun flushIndex() {
+                if (db != null) {
+                    flushDbBuffer()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { index?.flush() }
+                    }
+                }
+            }
+
             try {
+                if (auto) awaitInitialFrame()
+                if (activeClient !== client) return@launch
+                if (clearFirst) {
+                    if (db != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { db.clearIndexedAlbums(serverId) }
+                        }
+                    } else {
+                        runCatching { index?.clearIndexedAlbumIds(serverId) }
+                    }
+                }
+                refreshIndexStatsSuspend()
                 val albums = client.getAllAlbums()
                 if (activeClient !== client) return@launch
-                val indexedIds = runCatching {
-                    if (db != null) {
-                        db.indexStats(serverId).indexedAlbumIds
-                    } else {
-                        index?.stats(serverId)?.indexedAlbumIds.orEmpty()
-                    }
-                }.getOrDefault(emptySet())
+                val indexedIds = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (db != null) {
+                            db.indexStats(serverId).indexedAlbumIds
+                        } else {
+                            index?.stats(serverId)?.indexedAlbumIds.orEmpty()
+                        }
+                    }.getOrDefault(emptySet())
+                }
                 val pending = albums.filter { it.id !in indexedIds }
                 if (pending.isEmpty()) {
-                    refreshIndexStats()
+                    refreshIndexStatsSuspend()
                     return@launch
                 }
                 _state.update { it.copy(indexSyncProgress = "0 / ${pending.size}") }
-                val progressLock = Mutex()
-                val semaphore = Semaphore(INDEX_SYNC_CONCURRENCY)
-                var processed = 0
-                var buffered = 0
+                lastProgressAt = currentEpochMillis()
+                val queueLock = Any()
+                var nextAlbumIndex = 0
+                fun nextAlbum(): Album? = synchronizedBlock(queueLock) {
+                    if (nextAlbumIndex < pending.size) pending[nextAlbumIndex++] else null
+                }
                 coroutineScope {
-                    pending.forEach { album ->
+                    val workerCount = minOf(INDEX_SYNC_CONCURRENCY, pending.size)
+                    repeat(workerCount) {
                         launch {
-                            semaphore.withPermit {
-                                if (activeClient !== client) throw CancellationException("client changed")
+                            while (true) {
                                 currentCoroutineContext().ensureActive()
+                                val album = nextAlbum() ?: break
+                                if (activeClient !== client) throw CancellationException("client changed")
                                 val detail = try {
                                     client.getAlbum(album.id)
                                 } catch (e: CancellationException) {
@@ -1764,68 +1863,85 @@ class KaoriAppController(
                                     null
                                 }
                                 currentCoroutineContext().ensureActive()
-                                if (activeClient !== client) return@withPermit
+                                if (activeClient !== client) return@launch
                                 var flushNow = false
-                                var completed = 0
-                                progressLock.withLock {
-                                    if (detail != null) {
-                                        if (db != null) {
-                                            val now = currentEpochMillis()
-                                            synchronizedBlock(dbBufferLock) {
-                                                detail.tracks.forEach { track ->
-                                                    pendingTrackRecords += track.toIndexedTrackRecord(indexedAtMillis = now)
-                                                }
-                                                pendingAlbumIds += album.id
-                                            }
-                                        } else if (index != null) {
-                                            index.upsertTracks(serverId, detail.tracks, persist = false)
-                                            index.markAlbumIndexed(serverId, album.id, persist = false)
+                                var progressToEmit: Int? = null
+                                if (detail != null) {
+                                    if (db != null) {
+                                        val now = currentEpochMillis()
+                                        val records = detail.tracks.map { track ->
+                                            track.toIndexedTrackRecord(indexedAtMillis = now)
                                         }
+                                        synchronizedBlock(dbBufferLock) {
+                                            pendingTrackRecords += records
+                                            pendingAlbumIds += album.id
+                                        }
+                                    } else if (index != null) {
+                                        val indexed = runCatching {
+                                            index.upsertTracks(serverId, detail.tracks, persist = false)
+                                        }.isSuccess
+                                        if (indexed) {
+                                            runCatching {
+                                                index.markAlbumIndexed(serverId, album.id, persist = false)
+                                            }
+                                        }
+                                    }
+                                }
+                                synchronizedBlock(stateLock) {
+                                    processed++
+                                    if (detail != null && db != null) {
                                         buffered++
                                         if (buffered >= INDEX_SYNC_FLUSH_BATCH) {
                                             buffered = 0
                                             flushNow = true
                                         }
                                     }
-                                    processed++
-                                    completed = processed
+                                    val now = currentEpochMillis()
+                                    if (processed == pending.size ||
+                                        now - lastProgressAt >= INDEX_SYNC_PROGRESS_INTERVAL_MILLIS
+                                    ) {
+                                        lastProgressAt = now
+                                        progressToEmit = processed
+                                    }
                                 }
                                 if (flushNow) {
-                                    if (db != null) flushDbBuffer() else index?.flush()
+                                    if (db != null) flushDbBuffer() else flushIndex()
                                 }
+                                val completed = progressToEmit
                                 if (
-                                    completed % INDEX_SYNC_PROGRESS_STEP == 0 ||
-                                    completed == pending.size
+                                    completed != null &&
+                                    indexSyncToken == token &&
+                                    activeClient === client
                                 ) {
-                                    val stats = readIndexStats(serverId)
-                                    val progress = "$completed / ${pending.size}"
                                     _state.update { state ->
-                                        state.copy(
-                                            indexStats = stats ?: state.indexStats,
-                                            indexSyncProgress = progress,
-                                        )
+                                        state.copy(indexSyncProgress = "$completed / ${pending.size}")
                                     }
                                 }
                             }
                         }
                     }
                 }
-                if (db != null) flushDbBuffer() else index?.flush()
+                flushIndex()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
             } finally {
-                if (db != null) {
-                    runCatching { flushDbBuffer() }
-                } else {
-                    runCatching { index?.flush() }
-                }
-                if (indexSyncToken == token) {
-                    indexSyncJob = null
-                    if (activeClient === client) {
-                        _state.update { it.copy(indexSyncing = false, indexSyncProgress = null) }
-                        refreshIndexStats()
-                        refreshCachedTracks()
+                withContext(NonCancellable) {
+                    if (indexSyncToken == token) {
+                        runCatching { flushIndex() }
+                        if (indexSyncToken == token) {
+                            if (activeClient === client) {
+                                refreshIndexStatsSuspend()
+                            }
+                            if (indexSyncToken == token) {
+                                indexSyncJob = null
+                                indexSyncAuto = false
+                                if (activeClient === client) {
+                                    _state.update { it.copy(indexSyncing = false, indexSyncProgress = null) }
+                                    refreshCachedTracks()
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1833,11 +1949,18 @@ class KaoriAppController(
     }
 
     fun cancelIndexSync() {
+        cancelIndexSyncInternal(refreshStats = true)
+    }
+
+    private fun cancelIndexSyncInternal(refreshStats: Boolean) {
         indexSyncToken++
+        indexSyncAuto = false
         indexSyncJob?.cancel()
         indexSyncJob = null
         _state.update { it.copy(indexSyncing = false, indexSyncProgress = null) }
-        refreshIndexStats()
+        if (refreshStats) {
+            scope.launch { refreshIndexStatsSuspend() }
+        }
     }
 
     fun rebuildLibraryIndex() {
@@ -1845,14 +1968,8 @@ class KaoriAppController(
         val db = database
         val index = contributorIndex
         if (db == null && index == null) return
-        cancelIndexSync()
-        if (db != null) {
-            runCatching { db.clearIndexedAlbums(serverId) }
-        } else if (index != null) {
-            runCatching { index.clearIndexedAlbumIds(serverId) }
-        }
-        refreshIndexStats()
-        syncLibraryIndex()
+        cancelIndexSyncInternal(refreshStats = false)
+        startLibraryIndexSync(auto = false, clearFirst = true)
     }
 
     fun toggleAlbumStar(album: Album) {
@@ -1932,7 +2049,10 @@ class KaoriAppController(
             )
         }
         persistSettings()
-        if (activate) bindActiveClient(normalized.id, refresh = true)
+        if (activate) {
+            bindActiveClient(normalized.id, refresh = true)
+            autoSyncLibraryIndexIfEnabled()
+        }
         return true
     }
 
@@ -1942,6 +2062,7 @@ class KaoriAppController(
         _state.update { it.copy(activeServerId = id) }
         persistSettings()
         bindActiveClient(id, refresh = true)
+        autoSyncLibraryIndexIfEnabled()
         return true
     }
 
@@ -1963,6 +2084,7 @@ class KaoriAppController(
             val active = _state.value.activeServerId
             if (active != null) {
                 bindActiveClient(active, refresh = true)
+                autoSyncLibraryIndexIfEnabled()
             } else {
                 bindActiveClient(null, refresh = false)
             }
@@ -2404,6 +2526,14 @@ class KaoriAppController(
         )
         _state.update { it.copy(playbackPreferences = updated) }
         persistSettings()
+        val autoSyncChanged = previous.autoSyncLibraryOnStart != updated.autoSyncLibraryOnStart
+        if (autoSyncChanged) {
+            if (updated.autoSyncLibraryOnStart) {
+                autoSyncLibraryIndexIfEnabled()
+            } else if (indexSyncAuto) {
+                cancelIndexSync()
+            }
+        }
         if (previous.audioCacheLimitBytes != updated.audioCacheLimitBytes) {
             audioCacheManager?.setLimitBytes(updated.audioCacheLimitBytes)
         }
@@ -3814,7 +3944,7 @@ class KaoriAppController(
                 loadedLibrarySections = state.loadedLibrarySections + section,
                 loadingLibrarySections = state.loadingLibrarySections - section,
                 libraryLoadErrors = state.libraryLoadErrors - section,
-            )
+            ).withLocalSearchCatalogMatches()
         }
     }
 
@@ -3981,6 +4111,10 @@ class KaoriAppController(
                 settingsSection = null,
                 searchResult = SearchResult(),
                 creditSearchMatches = emptyList(),
+                searchAlbumMatches = emptyList(),
+                searchArtistMatches = emptyList(),
+                searchPlaylistMatches = emptyList(),
+                searchSuggestions = emptyList(),
                 searchLoading = false,
                 searchError = null,
                 searchErrorIsCredential = false,
@@ -4105,7 +4239,7 @@ class KaoriAppController(
                                 } else {
                                     state.libraryGenres
                                 },
-                            )
+                            ).withLocalSearchCatalogMatches()
                         }
                     }
 
@@ -4124,7 +4258,7 @@ class KaoriAppController(
                                 searchHistory = history,
                                 recentPlayedTracks = recentPlayed,
                                 lastPlayedLibrarySources = lastPlayedSources + state.lastPlayedLibrarySources,
-                            )
+                            ).withSearchSuggestions(state.searchQuery.trim())
                         }
                     }
 
@@ -4177,6 +4311,7 @@ class KaoriAppController(
         artistJob = null
         playlistJob?.cancel()
         playlistJob = null
+        searchToken++
         searchJob?.cancel()
         searchJob = null
         starredJob?.cancel()
@@ -4184,6 +4319,7 @@ class KaoriAppController(
         cachedTracksJob?.cancel()
         cachedTracksJob = null
         indexSyncToken++
+        indexSyncAuto = false
         indexSyncJob?.cancel()
         indexSyncJob = null
         testConnectionJob?.cancel()
@@ -4361,6 +4497,9 @@ class KaoriAppController(
                 ),
                 libraryAlbums = state.libraryAlbums.withStarred(),
                 searchResult = state.searchResult.copy(albums = state.searchResult.albums.withStarred()),
+                searchAlbumMatches = state.searchAlbumMatches.map {
+                    if (it.id == albumId) it.copy(starred = starred) else it
+                },
                 albumDetail = state.albumDetail?.let { if (it.id == albumId) it.copy(starred = starred) else it },
             )
         }
@@ -4495,6 +4634,37 @@ class KaoriAppController(
         }
     }
 
+    private suspend fun refreshIndexStatsSuspend() {
+        indexStatsMutex.withLock {
+            refreshIndexStatsSuspendLocked()
+        }
+    }
+
+    private suspend fun refreshIndexStatsSuspendLocked() {
+        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
+        val stats = readIndexStatsSuspend(serverId) ?: return
+        if (_state.value.activeServerId != serverId) return
+        _state.update { it.copy(indexStats = stats) }
+    }
+
+    private suspend fun readIndexStatsSuspend(serverId: String): ContributorIndexStats? {
+        val db = database
+        if (db != null) {
+            return withContext(Dispatchers.IO) {
+                runCatching {
+                    val stats = db.indexStats(serverId)
+                    ContributorIndexStats(
+                        trackCount = stats.trackCount,
+                        personCount = stats.personCount,
+                        indexedAlbumIds = stats.indexedAlbumIds,
+                    )
+                }.getOrNull()
+            }
+        }
+        val index = contributorIndex ?: return null
+        return runCatching { index.stats(serverId) }.getOrNull()
+    }
+
     private fun recordPlayHistory(track: Track) {
         val db = database ?: return
         val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
@@ -4605,6 +4775,178 @@ class KaoriAppController(
         }
     }
 
+    private fun isCurrentSearch(
+        token: Long,
+        query: String,
+        client: OpenSubsonicClient,
+        serverId: String?,
+    ): Boolean = searchToken == token &&
+        activeClient === client &&
+        _state.value.activeServerId == serverId &&
+        _state.value.searchQuery == query
+
+    private fun isCurrentSearch(
+        state: KaoriUiState,
+        token: Long,
+        query: String,
+        client: OpenSubsonicClient,
+        serverId: String?,
+    ): Boolean = searchToken == token &&
+        activeClient === client &&
+        state.activeServerId == serverId &&
+        state.searchQuery == query
+
+    private suspend fun loadLocalTrackMatches(
+        serverId: String?,
+        query: String,
+        client: OpenSubsonicClient,
+    ): List<CreditMatch> {
+        val resolvedServerId = serverId ?: return emptyList()
+        val db = database
+        val rawCredits = if (db != null) {
+            withContext(Dispatchers.IO) {
+                db.searchCredits(resolvedServerId, query, limit = SEARCH_LOCAL_TRACK_LIMIT)
+            }.mapNotNull { hit -> hit.toCreditMatch(client) }
+        } else {
+            contributorIndex?.searchByQuery(resolvedServerId, query).orEmpty()
+        }
+        val seenIds = HashSet<String>()
+        return rawCredits.asSequence()
+            .map { match -> match.withClientArtwork(client) }
+            .filter { match -> match.track.id.isNotBlank() && seenIds.add(match.track.id) }
+            .take(SEARCH_LOCAL_TRACK_LIMIT)
+            .toList()
+    }
+
+    private fun KaoriUiState.withLocalSearchCatalogMatches(): KaoriUiState {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) return this
+        val remoteAlbumIds = searchResult.albums.mapTo(HashSet()) { it.id }
+        val remoteArtistIds = searchResult.artists.mapTo(HashSet()) { it.id }
+        return copy(
+            searchAlbumMatches = matchSearchAlbums(libraryAlbums, query, SEARCH_LOCAL_ENTITY_LIMIT)
+                .filterNot { it.id in remoteAlbumIds },
+            searchArtistMatches = matchSearchArtists(libraryArtists, query, SEARCH_LOCAL_ENTITY_LIMIT)
+                .filterNot { it.id in remoteArtistIds },
+            searchPlaylistMatches = matchSearchPlaylists(libraryPlaylists, query, SEARCH_LOCAL_ENTITY_LIMIT),
+        ).withSearchSuggestions(query)
+    }
+
+    private fun KaoriUiState.withSearchSuggestions(query: String): KaoriUiState {
+        if (query.isEmpty()) return this
+        return copy(
+            searchSuggestions = buildSearchSuggestions(
+                query = query,
+                history = searchHistory,
+                artists = searchArtistMatches + searchResult.artists,
+                albums = searchAlbumMatches + searchResult.albums,
+                tracks = searchResult.tracks + creditSearchMatches.map { it.track },
+            ),
+        )
+    }
+
+    private fun CreditMatch.withClientArtwork(client: OpenSubsonicClient): CreditMatch {
+        val coverId = track.coverArtId?.takeIf { it.isNotBlank() } ?: return this
+        val artworkUrl = client.coverArtUrl(coverId, 200) ?: track.artworkUrl
+        val highResArtworkUrl = client.coverArtUrl(coverId, 1000) ?: track.highResArtworkUrl
+        if (artworkUrl == track.artworkUrl && highResArtworkUrl == track.highResArtworkUrl) return this
+        return copy(
+            track = track.copy(
+                artworkUrl = artworkUrl,
+                highResArtworkUrl = highResArtworkUrl,
+            ),
+        )
+    }
+
+    private fun matchSearchAlbums(albums: List<Album>, query: String, limit: Int): List<Album> {
+        val needle = query.trim()
+        if (needle.isEmpty() || limit <= 0) return emptyList()
+        val matches = ArrayList<Album>(minOf(limit, albums.size))
+        for (album in albums) {
+            if (matches.size >= limit) break
+            val matched = album.name.contains(needle, ignoreCase = true) ||
+                album.artist.contains(needle, ignoreCase = true) ||
+                album.displayArtist?.contains(needle, ignoreCase = true) == true ||
+                album.artists.any { it.name.contains(needle, ignoreCase = true) }
+            if (matched) matches += album
+        }
+        return matches
+    }
+
+    private fun matchSearchArtists(artists: List<Artist>, query: String, limit: Int): List<Artist> {
+        val needle = query.trim()
+        if (needle.isEmpty() || limit <= 0) return emptyList()
+        val matches = ArrayList<Artist>(minOf(limit, artists.size))
+        for (artist in artists) {
+            if (matches.size >= limit) break
+            if (artist.name.contains(needle, ignoreCase = true)) {
+                matches += artist
+            }
+        }
+        return matches
+    }
+
+    private fun matchSearchPlaylists(playlists: List<Playlist>, query: String, limit: Int): List<Playlist> {
+        val needle = query.trim()
+        if (needle.isEmpty() || limit <= 0) return emptyList()
+        val matches = ArrayList<Playlist>(minOf(limit, playlists.size))
+        for (playlist in playlists) {
+            if (matches.size >= limit) break
+            val matched = playlist.name.contains(needle, ignoreCase = true) ||
+                playlist.owner?.contains(needle, ignoreCase = true) == true
+            if (matched) matches += playlist
+        }
+        return matches
+    }
+
+    private fun buildSearchSuggestions(
+        query: String,
+        history: List<SearchHistoryEntry>,
+        artists: List<Artist>,
+        albums: List<Album>,
+        tracks: List<Track>,
+    ): List<SearchSuggestion> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val result = ArrayList<SearchSuggestion>(6)
+
+        fun add(raw: String, fromHistory: Boolean) {
+            if (result.size >= 6) return
+            val text = raw.trim()
+            if (text.isEmpty()) return
+            if (seen.add(text.lowercase())) {
+                result += SearchSuggestion(text = text, fromHistory = fromHistory)
+            }
+        }
+
+        for (entry in history) {
+            if (result.size >= 6) break
+            if (entry.query.contains(trimmed, ignoreCase = true)) {
+                add(entry.query, fromHistory = true)
+            }
+        }
+        for (artist in artists) {
+            if (result.size >= 6) break
+            if (artist.name.contains(trimmed, ignoreCase = true)) {
+                add(artist.name, fromHistory = false)
+            }
+        }
+        for (album in albums) {
+            if (result.size >= 6) break
+            if (album.name.contains(trimmed, ignoreCase = true)) {
+                add(album.name, fromHistory = false)
+            }
+        }
+        for (track in tracks) {
+            if (result.size >= 6) break
+            if (track.title.contains(trimmed, ignoreCase = true)) {
+                add(track.title, fromHistory = false)
+            }
+        }
+        return result
+    }
+
     private fun persistSettings() {
         val repository = settingsRepository ?: return
         synchronizedBlock(settingsPersistenceLock) {
@@ -4622,32 +4964,35 @@ class KaoriAppController(
         }
     }
 
-    private fun indexTracks(serverId: String?, tracks: List<Track>, albumId: String? = null) {
+    private suspend fun indexTracks(serverId: String?, tracks: List<Track>, albumId: String? = null) {
         val resolvedServerId = serverId?.takeIf { it.isNotBlank() } ?: return
         if (tracks.isEmpty()) return
-        val db = database
-        if (db != null) {
-            val now = currentEpochMillis()
-            runCatching {
-                db.upsertTracks(
-                    resolvedServerId,
-                    tracks.map { it.toIndexedTrackRecord(indexedAtMillis = now) },
-                )
-                if (!albumId.isNullOrBlank()) {
-                    db.markAlbumsIndexed(resolvedServerId, listOf(albumId))
+        indexStatsMutex.withLock {
+            val db = database
+            if (db != null) {
+                val now = currentEpochMillis()
+                val records = tracks.map { it.toIndexedTrackRecord(indexedAtMillis = now) }
+                val upserted = withContext(Dispatchers.IO) {
+                    runCatching { db.upsertTracks(resolvedServerId, records) }.isSuccess
+                }
+                if (upserted && !albumId.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { db.markAlbumsIndexed(resolvedServerId, listOf(albumId)) }
+                    }
+                }
+            } else {
+                val index = contributorIndex
+                if (index != null) {
+                    withContext(Dispatchers.IO) {
+                        val upserted = runCatching { index.upsertTracks(resolvedServerId, tracks) }.isSuccess
+                        if (upserted && !albumId.isNullOrBlank()) {
+                            runCatching { index.markAlbumIndexed(resolvedServerId, albumId) }
+                        }
+                    }
                 }
             }
-            refreshIndexStats()
-            return
+            refreshIndexStatsSuspendLocked()
         }
-        val index = contributorIndex ?: return
-        runCatching {
-            index.upsertTracks(resolvedServerId, tracks)
-            if (!albumId.isNullOrBlank()) {
-                index.markAlbumIndexed(resolvedServerId, albumId)
-            }
-        }
-        refreshIndexStats()
     }
 
     private fun generateServerId(): String =
@@ -4663,7 +5008,10 @@ class KaoriAppController(
     private companion object {
         const val INDEX_SYNC_CONCURRENCY = 6
         const val INDEX_SYNC_FLUSH_BATCH = 25
-        const val INDEX_SYNC_PROGRESS_STEP = 5
+        const val INDEX_SYNC_PROGRESS_INTERVAL_MILLIS = 750L
+        const val SEARCH_REMOTE_DEBOUNCE_MILLIS = 350L
+        const val SEARCH_LOCAL_TRACK_LIMIT = 80
+        const val SEARCH_LOCAL_ENTITY_LIMIT = 20
         const val META_LIBRARY_SORT = "library_sort"
         const val RECENT_PLAYED_LIMIT = 40
         const val RECENT_PLAYED_FETCH_LIMIT = 80

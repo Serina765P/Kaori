@@ -192,6 +192,24 @@ class DesktopSqliteDatabaseTest {
     }
 
     @Test
+    fun searchCreditsRespectsLimitWhileCompleteIndexStaysStored() = withTempDatabase { _, db ->
+        val tracks = (1..120).map { index ->
+            Track(
+                id = "t-$index",
+                title = "Song $index",
+                artist = "Artist",
+                album = "Album",
+            ).toIndexedTrackRecord(indexedAtMillis = 1_000L)
+        }
+        db.upsertTracks("srv-1", tracks)
+
+        assertEquals(10, db.searchCredits("srv-1", "song", limit = 10).size)
+        assertEquals(120, db.indexStats("srv-1").trackCount)
+        assertEquals(120, db.listTracks("srv-1", limit = 500).size)
+        assertEquals(listOf("t-120"), db.searchCredits("srv-1", "song 120", limit = 10).map { it.trackId })
+    }
+
+    @Test
     fun searchHistoryPrunesToFiftyAndPlayHistoryOrdersAndSanitizes() = withTempDatabase { dbFile, db ->
         repeat(65) { index ->
             db.recordSearchHistory(

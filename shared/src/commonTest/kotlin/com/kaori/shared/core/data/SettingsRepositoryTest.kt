@@ -157,7 +157,7 @@ class SettingsRepositoryTest {
         assertFalse(legacyLoaded.lyricsPlusEnabled)
         assertEquals(listOf("Server", "Netease", "Lrclib"), legacyLoaded.preferredLyricsSources)
         assertEquals(256L * 1024 * 1024, legacyLoaded.coverCacheLimitBytes)
-        assertFalse(legacyLoaded.autoSyncLibraryOnStart)
+        assertTrue(legacyLoaded.autoSyncLibraryOnStart)
         assertEquals(0.8f, legacyLoaded.appearance.toAppearance().glassBottomBarWidthFraction)
 
         val storage = InMemorySettingsStorage()
@@ -217,6 +217,24 @@ class SettingsRepositoryTest {
         val gainSettings = restored.toReplayGainSettings()
         assertEquals(12.0, gainSettings.preAmpDb)
         assertEquals(-6.0, gainSettings.fallbackPreAmpDb)
+    }
+
+    @Test
+    fun autoSyncDefaultsToEnabledButExplicitFalseIsRespected() {
+        val storage = InMemorySettingsStorage()
+        val repository = KaoriSettingsRepository(storage)
+
+        assertTrue(repository.load().autoSyncLibraryOnStart)
+        assertTrue(PlaybackPreferences().autoSyncLibraryOnStart)
+
+        val legacy = """{"servers":[],"activeServerId":null}"""
+        assertTrue(
+            KaoriSettingsRepository(InMemorySettingsStorage(legacy)).load().autoSyncLibraryOnStart,
+        )
+
+        assertTrue(repository.save(PersistedSettings(autoSyncLibraryOnStart = false)))
+        assertFalse(repository.load().autoSyncLibraryOnStart)
+        assertFalse(repository.load().toPlaybackPreferences().autoSyncLibraryOnStart)
     }
 
     @Test

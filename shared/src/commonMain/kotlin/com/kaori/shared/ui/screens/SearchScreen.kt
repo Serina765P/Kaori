@@ -60,6 +60,7 @@ import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
+import com.kaori.shared.state.SearchSuggestion
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
@@ -80,11 +81,6 @@ private enum class SearchCategoryFilter(val label: String) {
     Credits("演职员"),
 }
 
-private data class SearchSuggestion(
-    val text: String,
-    val fromHistory: Boolean,
-)
-
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SearchScreen(
@@ -100,20 +96,24 @@ fun SearchScreen(
     val trimmed = query.trim()
     val result = state.searchResult
     val creditMatches = state.creditSearchMatches
-    val matchedPlaylists = remember(state.libraryPlaylists, trimmed) {
-        if (trimmed.isEmpty()) {
-            emptyList()
-        } else {
-            state.libraryPlaylists.filter {
-                it.name.contains(trimmed, ignoreCase = true) ||
-                    it.owner?.contains(trimmed, ignoreCase = true) == true
-            }
-        }
+    val localAlbums = state.searchAlbumMatches
+    val localArtists = state.searchArtistMatches
+    val matchedPlaylists = state.searchPlaylistMatches
+    val suggestions = state.searchSuggestions
+    val albums = remember(result.albums, localAlbums) {
+        mergeSearchResults(localAlbums, result.albums) { it.id }
+    }
+    val artists = remember(result.artists, localArtists) {
+        mergeSearchResults(localArtists, result.artists) { it.id }
     }
     val allPlayableTracks = remember(result.tracks, creditMatches) {
-        result.tracks + creditMatches.map { it.track }
+        mergeSearchResults(creditMatches.map { it.track }, result.tracks) { it.id }
     }
-    val hasResults = !result.isEmpty || creditMatches.isNotEmpty() || matchedPlaylists.isNotEmpty()
+    val hasLocalResults = creditMatches.isNotEmpty() ||
+        localAlbums.isNotEmpty() ||
+        localArtists.isNotEmpty() ||
+        matchedPlaylists.isNotEmpty()
+    val hasResults = !result.isEmpty || hasLocalResults
     val genres = if (state.hasActiveServer) state.libraryGenres.map { it.name } else emptyList()
 
     var submitted by remember { mutableStateOf(false) }
@@ -139,29 +139,8 @@ fun SearchScreen(
         state.starredTracks,
         state.cachedTracks,
         state.homeFeed,
-        result,
     ) {
         buildCoverUrlLookup(state)
-    }
-
-    val suggestions = remember(
-        trimmed,
-        state.searchHistory,
-        state.libraryArtists,
-        state.libraryAlbums,
-        result.tracks,
-    ) {
-        if (trimmed.isEmpty()) {
-            emptyList()
-        } else {
-            buildSearchSuggestions(
-                query = trimmed,
-                history = state.searchHistory,
-                artists = state.libraryArtists,
-                albums = state.libraryAlbums,
-                tracks = result.tracks,
-            )
-        }
     }
 
     Column(
@@ -362,7 +341,7 @@ fun SearchScreen(
                             )
                         }
 
-                        val instantTracks = (result.tracks + creditMatches.map { it.track }).take(6)
+                        val instantTracks = allPlayableTracks.take(6)
                         if (instantTracks.isNotEmpty()) {
                             item(key = "instantSpacer") { Spacer(Modifier.height(6.dp)) }
                             itemsIndexed(
@@ -392,7 +371,7 @@ fun SearchScreen(
                                     onMore = { controller.openTrackActions(track) },
                                 )
                             }
-                        } else if (state.searchLoading) {
+                        } else if (state.searchLoading && !hasLocalResults) {
                             item(key = "typingLoading") {
                                 Row(
                                     modifier = Modifier
@@ -465,7 +444,7 @@ fun SearchScreen(
                         }
 
                         when {
-                            state.searchLoading -> {
+                            !hasResults && state.searchLoading -> {
                                 item(key = "loading") {
                                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                         LoadingCard("正在搜索…")
@@ -473,7 +452,7 @@ fun SearchScreen(
                                 }
                             }
 
-                            state.searchError != null -> {
+                            !hasResults && state.searchError != null -> {
                                 item(key = "error") {
                                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                         val credentialError = state.searchErrorIsCredential
@@ -540,10 +519,10 @@ fun SearchScreen(
                                     }
                                 }
 
-                                if (showArtists && result.artists.isNotEmpty()) {
+                                if (showArtists && artists.isNotEmpty()) {
                                     renderedAny = true
                                     itemsIndexed(
-                                        items = result.artists,
+                                        items = artists,
                                         key = { index, artist -> "res-artist-${artist.id}-$index" },
                                     ) { _, artist ->
                                         SearchFlatArtistRow(
@@ -562,10 +541,10 @@ fun SearchScreen(
                                     }
                                 }
 
-                                if (showAlbums && result.albums.isNotEmpty()) {
+                                if (showAlbums && albums.isNotEmpty()) {
                                     renderedAny = true
                                     itemsIndexed(
-                                        items = result.albums,
+                                        items = albums,
                                         key = { index, album -> "res-album-${album.id}-$index" },
                                     ) { _, album ->
                                         SearchFlatAlbumRow(
@@ -1151,13 +1130,10 @@ private fun buildCoverUrlLookup(state: KaoriUiState): CoverUrlLookup {
     state.homeFeed.recentlyAdded.forEach(::recordAlbum)
     state.homeFeed.frequentlyPlayed.forEach(::recordAlbum)
     state.homeFeed.random.forEach(::recordAlbum)
-    state.searchResult.albums.forEach(::recordAlbum)
     state.libraryArtists.forEach(::recordArtist)
-    state.searchResult.artists.forEach(::recordArtist)
     state.recentPlayedTracks.forEach(::recordTrack)
     state.starredTracks.forEach(::recordTrack)
     state.cachedTracks.forEach(::recordTrack)
-    state.searchResult.tracks.forEach(::recordTrack)
     state.libraryPlaylists.forEach { pl ->
         val url = pl.artworkUrl?.takeIf { it.isNotBlank() } ?: return@forEach
         pl.coverArtId?.takeIf { it.isNotBlank() }?.let { byCoverId[it] = url }
@@ -1172,43 +1148,20 @@ private fun buildCoverUrlLookup(state: KaoriUiState): CoverUrlLookup {
     )
 }
 
-private fun buildSearchSuggestions(
-    query: String,
-    history: List<SearchHistoryEntry>,
-    artists: List<Artist>,
-    albums: List<Album>,
-    tracks: List<Track>,
-): List<SearchSuggestion> {
-    val seen = HashSet<String>()
-    val result = ArrayList<SearchSuggestion>(6)
-
-    fun add(raw: String, fromHistory: Boolean) {
-        val text = raw.trim()
-        if (text.isEmpty() || result.size >= 6) return
-        if (seen.add(text.lowercase())) {
-            result += SearchSuggestion(text = text, fromHistory = fromHistory)
+private fun <T> mergeSearchResults(
+    local: List<T>,
+    remote: List<T>,
+    id: (T) -> String,
+): List<T> {
+    if (local.isEmpty()) return remote
+    if (remote.isEmpty()) return local
+    val seen = HashSet<String>(local.size + remote.size)
+    val merged = ArrayList<T>(local.size + remote.size)
+    (local + remote).forEach { item ->
+        val key = id(item)
+        if (key.isBlank() || seen.add(key)) {
+            merged += item
         }
     }
-
-    history.forEach { entry ->
-        if (entry.query.contains(query, ignoreCase = true)) {
-            add(entry.query, fromHistory = true)
-        }
-    }
-    artists.forEach { artist ->
-        if (artist.name.contains(query, ignoreCase = true)) {
-            add(artist.name, fromHistory = false)
-        }
-    }
-    albums.forEach { album ->
-        if (album.name.contains(query, ignoreCase = true)) {
-            add(album.name, fromHistory = false)
-        }
-    }
-    tracks.forEach { track ->
-        if (track.title.contains(query, ignoreCase = true)) {
-            add(track.title, fromHistory = false)
-        }
-    }
-    return result
+    return merged
 }

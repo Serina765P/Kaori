@@ -150,6 +150,26 @@ class KaoriDatabaseTest {
     }
 
     @Test
+    fun searchCreditsLimitsUiHitsWithoutTruncatingCompleteIndex() {
+        val db = InMemoryKaoriDatabase()
+        val tracks = (1..120).map { index ->
+            Track(
+                id = "t-$index",
+                title = "Song $index",
+                artist = "Artist",
+                album = "Album",
+            ).toIndexedTrackRecord(indexedAtMillis = index.toLong())
+        }
+        db.upsertTracks("srv-1", tracks)
+
+        val hits = db.searchCredits("srv-1", "song", limit = 10)
+        assertEquals(10, hits.size)
+        assertEquals(120, db.indexStats("srv-1").trackCount)
+        assertEquals(120, db.listTracks("srv-1", limit = 500).size)
+        assertEquals(listOf("t-120"), db.searchCredits("srv-1", "song 120", limit = 10).map { it.trackId })
+    }
+
+    @Test
     fun searchHistoryUpsertsPrunesBeyondFiftyAndDeletes() {
         val db = InMemoryKaoriDatabase()
         repeat(60) { index ->
