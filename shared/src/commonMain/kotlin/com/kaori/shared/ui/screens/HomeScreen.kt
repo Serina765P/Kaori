@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -51,6 +55,7 @@ import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.components.comfortableLineHeight
+import com.kaori.shared.ui.components.kaoriVerticalScrollbar
 
 private data class QuickAccessItem(
     val key: String,
@@ -68,6 +73,9 @@ fun HomeScreen(
     val feed = state.homeFeed
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
+    val listState = rememberLazyListState()
+    val pullState = rememberPullToRefreshState()
+    val isRefreshing = state.homeLoading && !feed.isEmpty
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
     val quickItems = remember(state.hasActiveServer, feed.recentlyAdded, state.libraryPlaylists) {
         if (!state.hasActiveServer) {
@@ -82,13 +90,18 @@ fun HomeScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val homeList: @Composable () -> Unit = {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .collapsingTopBarOffset { topBarState.heightOffset }
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .kaoriVerticalScrollbar(
+                    state = listState,
+                    topPadding = MainTopBarExpandedHeight,
+                    bottomPadding = 24.dp + contentBottomPadding,
+                ),
             contentPadding = PaddingValues(
                 top = MainTopBarExpandedHeight,
                 bottom = 24.dp + contentBottomPadding,
@@ -210,6 +223,42 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (state.hasActiveServer) {
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = controller::refreshHome,
+                state = pullState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .collapsingTopBarOffset { topBarState.heightOffset },
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullState,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = MainTopBarExpandedHeight),
+                        containerColor = AppSurfaces.modalContainerColor,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                },
+            ) {
+                homeList()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .collapsingTopBarOffset { topBarState.heightOffset },
+            ) {
+                homeList()
             }
         }
         MainCollapsingTopBar(

@@ -20,8 +20,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +31,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +56,7 @@ import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.state.LibrarySection
+import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
@@ -64,6 +70,7 @@ import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.components.comfortableLineHeight
+import com.kaori.shared.ui.components.kaoriVerticalScrollbar
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +83,19 @@ fun LibraryScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
+    val pullState = rememberPullToRefreshState()
+    val playlistListState = rememberLazyListState()
+    val albumListState = rememberLazyListState()
+    val albumsGridState = rememberLazyGridState()
+    val artistsGridState = rememberLazyGridState()
+    val genresGridState = rememberLazyGridState()
+    val sectionHasCachedData = when (section) {
+        LibrarySection.Albums -> state.libraryAlbums.isNotEmpty()
+        LibrarySection.Artists -> state.libraryArtists.isNotEmpty()
+        LibrarySection.Playlists -> state.libraryPlaylists.isNotEmpty()
+        LibrarySection.Genres -> state.libraryGenres.isNotEmpty()
+    }
+    val isRefreshing = section in state.loadingLibrarySections && sectionHasCachedData
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var albumListView by remember { mutableStateOf(false) }
 
@@ -105,214 +125,254 @@ fun LibraryScreen(
                     )
                 }
             }
-        } else if (section == LibrarySection.Playlists || (section == LibrarySection.Albums && albumListView)) {
-            LazyColumn(
+        } else {
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { controller.refreshLibrarySection(state.librarySection) },
+                state = pullState,
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
-                    .collapsingTopBarOffset { topBarState.heightOffset }
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = MainTopBarExpandedHeight,
-                    bottom = 24.dp + contentBottomPadding,
-                ),
-            ) {
-                item(key = "header") {
-                    LibraryHeader(
-                        state = state,
-                        controller = controller,
-                        albumListView = albumListView,
-                        onToggleAlbumView = { albumListView = !albumListView },
-                        onCreatePlaylist = { showCreatePlaylist = true },
-                        modifier = Modifier.padding(bottom = 6.dp),
+                    .collapsingTopBarOffset { topBarState.heightOffset },
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullState,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = MainTopBarExpandedHeight),
+                        containerColor = AppSurfaces.modalContainerColor,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                }
-                val loading = section in state.loadingLibrarySections
-                val error = state.libraryError
-                if (section == LibrarySection.Playlists) {
-                    val empty = state.libraryPlaylists.isEmpty()
-                    when {
-                        loading && empty -> {
-                            item(key = "loading") { LoadingCard("正在载入…") }
+                },
+            ) {
+                if (section == LibrarySection.Playlists || (section == LibrarySection.Albums && albumListView)) {
+                    val activeListState = if (section == LibrarySection.Playlists) playlistListState else albumListState
+                    LazyColumn(
+                        state = activeListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                            .kaoriVerticalScrollbar(
+                                state = activeListState,
+                                topPadding = MainTopBarExpandedHeight,
+                                bottomPadding = 24.dp + contentBottomPadding,
+                            ),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = MainTopBarExpandedHeight,
+                            bottom = 24.dp + contentBottomPadding,
+                        ),
+                    ) {
+                        item(key = "header") {
+                            LibraryHeader(
+                                state = state,
+                                controller = controller,
+                                albumListView = albumListView,
+                                onToggleAlbumView = { albumListView = !albumListView },
+                                onCreatePlaylist = { showCreatePlaylist = true },
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
                         }
-                        else -> {
-                            if (error != null) {
-                                item(key = "error") {
-                                    LibraryErrorCard(
-                                        state = state,
-                                        section = section,
-                                        controller = controller,
-                                    )
+                        val loading = section in state.loadingLibrarySections
+                        val error = state.libraryError
+                        if (section == LibrarySection.Playlists) {
+                            val empty = state.libraryPlaylists.isEmpty()
+                            when {
+                                loading && empty -> {
+                                    item(key = "loading") { LoadingCard("正在载入…") }
                                 }
-                            }
-                            if (empty) {
-                                if (error == null) {
-                                    item(key = "empty") {
-                                        MessageCard(title = emptyTitle(section), body = "")
+                                else -> {
+                                    if (error != null) {
+                                        item(key = "error") {
+                                            LibraryErrorCard(
+                                                state = state,
+                                                section = section,
+                                                controller = controller,
+                                            )
+                                        }
+                                    }
+                                    if (empty) {
+                                        if (error == null) {
+                                            item(key = "empty") {
+                                                MessageCard(title = emptyTitle(section), body = "")
+                                            }
+                                        }
+                                    } else {
+                                        itemsIndexed(
+                                            items = state.libraryPlaylists,
+                                            key = { index, playlist -> "${playlist.id}-$index" },
+                                        ) { index, playlist ->
+                                            PlaylistRow(
+                                                playlist = playlist,
+                                                showDivider = index < state.libraryPlaylists.lastIndex,
+                                                onClick = { controller.openPlaylist(playlist.id) },
+                                            )
+                                        }
                                     }
                                 }
-                            } else {
-                                itemsIndexed(
-                                    items = state.libraryPlaylists,
-                                    key = { index, playlist -> "${playlist.id}-$index" },
-                                ) { index, playlist ->
-                                    PlaylistRow(
-                                        playlist = playlist,
-                                        showDivider = index < state.libraryPlaylists.lastIndex,
-                                        onClick = { controller.openPlaylist(playlist.id) },
-                                    )
+                            }
+                        } else {
+                            val empty = state.libraryAlbums.isEmpty()
+                            when {
+                                loading && empty -> {
+                                    item(key = "loading") { LoadingCard("正在载入…") }
+                                }
+                                else -> {
+                                    if (error != null) {
+                                        item(key = "error") {
+                                            LibraryErrorCard(
+                                                state = state,
+                                                section = section,
+                                                controller = controller,
+                                            )
+                                        }
+                                    }
+                                    if (empty) {
+                                        if (error == null) {
+                                            item(key = "empty") {
+                                                MessageCard(title = emptyTitle(section), body = "")
+                                            }
+                                        }
+                                    } else {
+                                        itemsIndexed(
+                                            items = state.libraryAlbums,
+                                            key = { index, album -> "${album.id}-$index" },
+                                        ) { index, album ->
+                                            AlbumRow(
+                                                album = album,
+                                                showDivider = index < state.libraryAlbums.lastIndex,
+                                                onClick = { controller.openAlbum(album.id) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
-                    val empty = state.libraryAlbums.isEmpty()
-                    when {
-                        loading && empty -> {
-                            item(key = "loading") { LoadingCard("正在载入…") }
-                        }
-                        else -> {
-                            if (error != null) {
-                                item(key = "error") {
-                                    LibraryErrorCard(
-                                        state = state,
-                                        section = section,
-                                        controller = controller,
-                                    )
-                                }
-                            }
-                            if (empty) {
-                                if (error == null) {
-                                    item(key = "empty") {
-                                        MessageCard(title = emptyTitle(section), body = "")
-                                    }
-                                }
-                            } else {
-                                itemsIndexed(
-                                    items = state.libraryAlbums,
-                                    key = { index, album -> "${album.id}-$index" },
-                                ) { index, album ->
-                                    AlbumRow(
-                                        album = album,
-                                        showDivider = index < state.libraryAlbums.lastIndex,
-                                        onClick = { controller.openAlbum(album.id) },
-                                    )
-                                }
-                            }
-                        }
+                    val activeGridState = when (section) {
+                        LibrarySection.Albums -> albumsGridState
+                        LibrarySection.Artists -> artistsGridState
+                        LibrarySection.Genres -> genresGridState
+                        LibrarySection.Playlists -> albumsGridState
                     }
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = gridColumns,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .collapsingTopBarOffset { topBarState.heightOffset }
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = MainTopBarExpandedHeight,
-                    bottom = 24.dp + contentBottomPadding,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(
-                    key = "header",
-                    span = { GridItemSpan(maxLineSpan) },
-                ) {
-                    LibraryHeader(
-                        state = state,
-                        controller = controller,
-                        albumListView = albumListView,
-                        onToggleAlbumView = { albumListView = !albumListView },
-                        onCreatePlaylist = { showCreatePlaylist = true },
-                    )
-                }
-                val loading = section in state.loadingLibrarySections
-                val error = state.libraryError
-                val empty = when (section) {
-                    LibrarySection.Albums -> state.libraryAlbums.isEmpty()
-                    LibrarySection.Artists -> state.libraryArtists.isEmpty()
-                    LibrarySection.Genres -> state.libraryGenres.isEmpty()
-                    LibrarySection.Playlists -> state.libraryPlaylists.isEmpty()
-                }
-                when {
-                    loading && empty -> {
+                    LazyVerticalGrid(
+                        state = activeGridState,
+                        columns = gridColumns,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                            .kaoriVerticalScrollbar(
+                                state = activeGridState,
+                                topPadding = MainTopBarExpandedHeight,
+                                bottomPadding = 24.dp + contentBottomPadding,
+                            ),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = MainTopBarExpandedHeight,
+                            bottom = 24.dp + contentBottomPadding,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         item(
-                            key = "loading",
+                            key = "header",
                             span = { GridItemSpan(maxLineSpan) },
                         ) {
-                            LoadingCard("正在载入…")
+                            LibraryHeader(
+                                state = state,
+                                controller = controller,
+                                albumListView = albumListView,
+                                onToggleAlbumView = { albumListView = !albumListView },
+                                onCreatePlaylist = { showCreatePlaylist = true },
+                            )
                         }
-                    }
-                    else -> {
-                        if (error != null) {
-                            item(
-                                key = "error",
-                                span = { GridItemSpan(maxLineSpan) },
-                            ) {
-                                LibraryErrorCard(
-                                    state = state,
-                                    section = section,
-                                    controller = controller,
-                                )
-                            }
+                        val loading = section in state.loadingLibrarySections
+                        val error = state.libraryError
+                        val empty = when (section) {
+                            LibrarySection.Albums -> state.libraryAlbums.isEmpty()
+                            LibrarySection.Artists -> state.libraryArtists.isEmpty()
+                            LibrarySection.Genres -> state.libraryGenres.isEmpty()
+                            LibrarySection.Playlists -> state.libraryPlaylists.isEmpty()
                         }
-                        if (empty) {
-                            if (error == null) {
+                        when {
+                            loading && empty -> {
                                 item(
-                                    key = "empty",
+                                    key = "loading",
                                     span = { GridItemSpan(maxLineSpan) },
                                 ) {
-                                    MessageCard(title = emptyTitle(section), body = "")
+                                    LoadingCard("正在载入…")
                                 }
                             }
-                        } else {
-                            when (section) {
-                                LibrarySection.Albums -> {
-                                    gridItems(
-                                        items = state.libraryAlbums,
-                                        key = { it.id },
-                                    ) { album ->
-                                        AlbumCard(
-                                            album = album,
-                                            onClick = { controller.openAlbum(album.id) },
-                                            modifier = Modifier.fillMaxWidth(),
+                            else -> {
+                                if (error != null) {
+                                    item(
+                                        key = "error",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        LibraryErrorCard(
+                                            state = state,
+                                            section = section,
+                                            controller = controller,
                                         )
                                     }
                                 }
-                                LibrarySection.Artists -> {
-                                    gridItems(
-                                        items = state.libraryArtists,
-                                        key = { it.id },
-                                    ) { artist ->
-                                        ArtistCard(
-                                            artist = artist,
-                                            onClick = { controller.openArtist(artist.name, artist.id) },
-                                        )
+                                if (empty) {
+                                    if (error == null) {
+                                        item(
+                                            key = "empty",
+                                            span = { GridItemSpan(maxLineSpan) },
+                                        ) {
+                                            MessageCard(title = emptyTitle(section), body = "")
+                                        }
+                                    }
+                                } else {
+                                    when (section) {
+                                        LibrarySection.Albums -> {
+                                            gridItems(
+                                                items = state.libraryAlbums,
+                                                key = { it.id },
+                                            ) { album ->
+                                                AlbumCard(
+                                                    album = album,
+                                                    onClick = { controller.openAlbum(album.id) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                        }
+                                        LibrarySection.Artists -> {
+                                            gridItems(
+                                                items = state.libraryArtists,
+                                                key = { it.id },
+                                            ) { artist ->
+                                                ArtistCard(
+                                                    artist = artist,
+                                                    onClick = { controller.openArtist(artist.name, artist.id) },
+                                                )
+                                            }
+                                        }
+                                        LibrarySection.Genres -> {
+                                            gridItems(
+                                                items = state.libraryGenres,
+                                                key = { it.name },
+                                            ) { genre ->
+                                                GenreCard(
+                                                    genre = genre,
+                                                    onClick = {
+                                                        controller.selectTab(KaoriTab.Search)
+                                                        controller.setSearchQuery(genre.name)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                        LibrarySection.Playlists -> Unit
                                     }
                                 }
-                                LibrarySection.Genres -> {
-                                    gridItems(
-                                        items = state.libraryGenres,
-                                        key = { it.name },
-                                    ) { genre ->
-                                        GenreCard(
-                                            genre = genre,
-                                            onClick = {
-                                                controller.selectTab(KaoriTab.Search)
-                                                controller.setSearchQuery(genre.name)
-                                            },
-                                        )
-                                    }
-                                }
-                                LibrarySection.Playlists -> Unit
                             }
                         }
                     }

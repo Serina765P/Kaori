@@ -63,6 +63,7 @@ kotlin {
         getByName("desktopMain") {
             dependencies {
                 implementation(libs.ktor.client.cio)
+                implementation(libs.jna.platform)
                 val mediampMpv = libs.mediamp.mpv.asProvider().get()
                 implementation("${mediampMpv.group}:${mediampMpv.name}:${mediampMpv.version}") {
                     exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended")

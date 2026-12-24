@@ -84,6 +84,7 @@ import com.kaori.shared.ui.components.LoadingCard
 import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.comfortableLineHeight
 import com.kaori.shared.ui.components.hoverFeedback
+import com.kaori.shared.ui.components.kaoriVerticalScrollbar
 import com.kaori.shared.ui.icons.KaoriIcons
 
 private val AlbumContentMaxWidth = 760.dp
@@ -285,7 +286,12 @@ fun AlbumDetailScreen(
                 modifier = Modifier
                     .widthIn(max = AlbumContentMaxWidth)
                     .fillMaxSize()
-                    .clipToBounds(),
+                    .clipToBounds()
+                    .kaoriVerticalScrollbar(
+                        state = listState,
+                        topPadding = topInset + AlbumHeaderHeight,
+                        bottomPadding = 28.dp + contentBottomPadding,
+                    ),
                 contentPadding = PaddingValues(
                     top = 0.dp,
                     bottom = 28.dp + contentBottomPadding,

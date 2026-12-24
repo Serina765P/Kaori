@@ -13,8 +13,7 @@ import com.kaori.shared.core.cache.AudioCacheManager
 import com.kaori.shared.core.cache.DEFAULT_COVER_DISK_CACHE_BYTES
 import com.kaori.shared.core.cache.buildKaoriImageLoader
 import com.kaori.shared.core.cache.createPlatformAudioCacheFileSystem
-import com.kaori.shared.core.data.KaoriSettingsRepository
-import com.kaori.shared.core.data.createPlatformSettingsStorage
+import com.kaori.shared.core.data.createPlatformSettingsRepository
 import com.kaori.shared.core.data.createScrobbleQueueStorage
 import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.index.LibraryCatalogStore
@@ -36,7 +35,7 @@ fun KaoriApp(
     initialState: KaoriUiState = KaoriUiState(),
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
 ) {
-    val settingsRepository = remember { KaoriSettingsRepository(createPlatformSettingsStorage()) }
+    val settingsRepository = remember { createPlatformSettingsRepository() }
     val initialCoverCacheLimitBytes = remember(settingsRepository) {
         settingsRepository.load().coverCacheLimitBytes.takeIf { it > 0L } ?: DEFAULT_COVER_DISK_CACHE_BYTES
     }

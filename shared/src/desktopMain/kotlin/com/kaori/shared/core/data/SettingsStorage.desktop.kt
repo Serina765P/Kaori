@@ -3,6 +3,7 @@ package com.kaori.shared.core.data
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
 
 actual fun createPlatformSettingsStorage(): KaoriSettingsStorage = DesktopSettingsStorage(defaultSettingsFile())
 
@@ -17,6 +18,18 @@ private fun defaultSettingsFile(): File = File(kaoriDataDir(), "settings.json")
 
 private fun defaultScrobbleQueueFile(): File = File(kaoriDataDir(), "scrobble_queue.json")
 
+internal fun restrictFilePermissionsToOwner(file: File) {
+    runCatching {
+        Files.setPosixFilePermissions(
+            file.toPath(),
+            setOf(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+            ),
+        )
+    }
+}
+
 internal class DesktopSettingsStorage(
     private val file: File,
 ) : KaoriSettingsStorage {
@@ -30,6 +43,7 @@ internal class DesktopSettingsStorage(
         if (!parent.exists()) parent.mkdirs()
         val tempFile = File(parent, "${file.name}.tmp")
         tempFile.writeText(value, Charsets.UTF_8)
+        restrictFilePermissionsToOwner(tempFile)
         try {
             Files.move(
                 tempFile.toPath(),
@@ -44,5 +58,6 @@ internal class DesktopSettingsStorage(
                 StandardCopyOption.REPLACE_EXISTING,
             )
         }
+        restrictFilePermissionsToOwner(file)
     }
 }

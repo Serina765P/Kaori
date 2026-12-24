@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -56,6 +57,7 @@ import com.kaori.shared.ui.components.MessageCard
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.SubpageScaffold
 import com.kaori.shared.ui.components.TrackRow
+import com.kaori.shared.ui.components.kaoriVerticalScrollbar
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @Composable
@@ -67,6 +69,7 @@ fun PlaylistDetailScreen(
     val playlist = state.playlistDetail
     val error = state.playlistDetailError
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
+    val listState = rememberLazyListState()
     val title = playlist?.name?.takeIf { it.isNotBlank() } ?: "歌单"
     var showRename by remember(playlist?.id) { mutableStateOf(false) }
     var showDelete by remember(playlist?.id) { mutableStateOf(false) }
@@ -100,10 +103,16 @@ fun PlaylistDetailScreen(
         },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .kaoriVerticalScrollbar(
+                    state = listState,
+                    topPadding = 8.dp,
+                    bottomPadding = 24.dp + contentBottomPadding,
+                ),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp rounded eighth-note centered in the 66dp adaptive safe zone -->
+    <group
+        android:pivotX="46.2"
+        android:pivotY="67.5"
+        android:rotation="-18">
+        <path
+            android:fillColor="#1A233A"
+            android:pathData="M46.2,59.3A11.4,8.2 0,1 1,46.2 75.7A11.4,8.2 0,1 1,46.2 59.3Z" />
+    </group>
+    <!-- Rounded vertical stem -->
+    <path
+        android:fillColor="#1A233A"
+        android:pathData="M53.0,31.2A3.6,3.6 0,0 1,56.6 34.8L56.6,66.2A3.6,3.6 0,0 1,49.4 66.2L49.4,34.8A3.6,3.6 0,0 1,53.0 31.2Z" />
+    <!-- Smooth rounded petal flag flush with the stem top cap -->
+    <path
+        android:fillColor="#1A233A"
+        android:pathData="M53.0,31.2C58.2,31.2 64.6,33.7 69.4,38.4C72.5,41.4 73.7,44.8 72.4,47.2C71.3,49.3 68.4,49.0 66.4,47.1C63.5,44.3 59.8,42.0 54.4,40.8L49.4,38.5L49.4,34.8A3.6,3.6 0,0 1,53.0 31.2Z" />
+</vector>

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,7 @@ import com.kaori.shared.ui.components.SubpageScaffold
 import com.kaori.shared.ui.components.TrackRow
 import com.kaori.shared.ui.components.comfortableLineHeight
 import com.kaori.shared.ui.components.creditRoleLabels
+import com.kaori.shared.ui.components.kaoriVerticalScrollbar
 import com.kaori.shared.ui.icons.KaoriIcons
 
 @Composable
@@ -64,6 +66,7 @@ fun ArtistDetailScreen(
     val works = state.artistCreditWorks
     val error = state.artistDetailError
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
+    val listState = rememberLazyListState()
     val source = PlaybackSource(
         type = PlaybackSourceType.Artist,
         id = state.artistDetailId?.takeIf { it.isNotBlank() } ?: name,
@@ -81,9 +84,15 @@ fun ArtistDetailScreen(
         ) {
             val columns = if (maxWidth >= 600.dp) 4 else 2
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clipToBounds(),
+                    .clipToBounds()
+                    .kaoriVerticalScrollbar(
+                        state = listState,
+                        topPadding = 8.dp,
+                        bottomPadding = 24.dp + contentBottomPadding,
+                    ),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,

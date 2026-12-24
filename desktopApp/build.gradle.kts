@@ -32,6 +32,9 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Kaori"
             packageVersion = "0.1.0"
+            windows {
+                iconFile.set(project.file("src/main/resources/kaori_icon.ico"))
+            }
         }
     }
 }
