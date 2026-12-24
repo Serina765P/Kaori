@@ -90,6 +90,8 @@ import com.kaori.shared.state.LibrarySection
 import com.kaori.shared.state.SettingsSection
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
+import com.kaori.shared.theme.LocalKaoriResolvedTheme
+import com.kaori.shared.theme.generated.KaoriPaletteId
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.ui.components.AddToPlaylistSheet
 import com.kaori.shared.ui.components.ArtistPickerSheet
@@ -118,7 +120,9 @@ import com.kaori.shared.ui.components.fadeForwardsContentTransform
 import com.kaori.shared.ui.components.mainBottomBarBottomInset
 import com.kaori.shared.ui.components.shouldShowArtistPicker
 import com.kaori.shared.ui.components.trackArtistCandidates
+import com.kaori.shared.ui.icons.KaoriBrandLogo
 import com.kaori.shared.ui.icons.KaoriIcons
+import com.kaori.shared.ui.icons.KaoriLogoSakuraPink
 import com.kaori.shared.ui.icons.icon
 import com.kaori.shared.ui.platform.KaoriBackHandler
 import com.kaori.shared.ui.platform.KaoriPredictiveBackHandler
@@ -1351,6 +1355,12 @@ private fun WideScaffold(
 @Composable
 private fun BrandMark() {
     val scheme = MaterialTheme.colorScheme
+    val paletteId = LocalKaoriResolvedTheme.current.palette.id
+    val petalColor = if (paletteId == KaoriPaletteId.Sakura || paletteId == KaoriPaletteId.Orchid) {
+        AppAccents.onFill.copy(alpha = 0.65f)
+    } else {
+        KaoriLogoSakuraPink
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
@@ -1359,11 +1369,11 @@ private fun BrandMark() {
                 .background(AppAccents.fill, RoundedCornerShape(15.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = KaoriIcons.MusicNote,
+            KaoriBrandLogo(
+                modifier = Modifier.size(30.dp),
+                primaryColor = AppAccents.onFill,
+                petalColor = petalColor,
                 contentDescription = "Kaori",
-                tint = AppAccents.onFill,
-                modifier = Modifier.size(24.dp),
             )
         }
         Spacer(Modifier.height(6.dp))
