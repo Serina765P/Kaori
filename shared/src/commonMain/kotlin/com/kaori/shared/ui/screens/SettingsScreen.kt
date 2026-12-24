@@ -832,6 +832,7 @@ private fun AppearanceSettingsSection(
                 Text(
                     text = "内置配色",
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
                 )
             }
@@ -938,6 +939,7 @@ private fun ChoiceSettingRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )

@@ -18,6 +18,9 @@ kotlin {
         }
         buildToolsVersion = "37.0.0"
         minSdk = 29
+        androidResources {
+            enable = true
+        }
         withHostTest {}
         compilerOptions {
             jvmTarget = JvmTarget.JVM_17
@@ -40,6 +43,7 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.ui.graphics)
             implementation(libs.compose.material3)
+            implementation(libs.compose.components.resources)
             implementation(libs.kyant.backdrop)
             implementation(libs.kyant.shapes)
             implementation(libs.kotlinx.coroutines.core)
@@ -75,4 +79,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "com.kaori.shared.resources"
 }

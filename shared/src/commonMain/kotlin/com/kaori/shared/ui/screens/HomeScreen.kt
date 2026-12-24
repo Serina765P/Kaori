@@ -13,14 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,27 +36,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Playlist
-import com.kaori.shared.core.model.Track
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
-import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.LocalKaoriContentBottomPadding
 import com.kaori.shared.ui.components.AccentChip
 import com.kaori.shared.ui.components.AlbumCard
 import com.kaori.shared.ui.components.ArtworkCover
-import com.kaori.shared.ui.components.ArtworkTile
-import com.kaori.shared.ui.components.KaoriCard
 import com.kaori.shared.ui.components.LoadingCard
 import com.kaori.shared.ui.components.MainCollapsingTopBar
 import com.kaori.shared.ui.components.MainTopBarExpandedHeight
 import com.kaori.shared.ui.components.MessageCard
-import com.kaori.shared.ui.components.PrimaryButton
 import com.kaori.shared.ui.components.SectionHeader
 import com.kaori.shared.ui.components.collapsingTopBarOffset
 import com.kaori.shared.ui.components.comfortableLineHeight
-import com.kaori.shared.ui.icons.KaoriIcons
 
 private data class QuickAccessItem(
     val key: String,
@@ -73,7 +65,6 @@ fun HomeScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
 ) {
-    val current = state.currentTrack
     val feed = state.homeFeed
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val topBarState = scrollBehavior.state
@@ -109,17 +100,6 @@ fun HomeScreen(
             if (quickItems.isNotEmpty()) {
                 item(key = "quick-access") {
                     QuickAccessGrid(items = quickItems)
-                }
-            }
-
-            if (current != null) {
-                item(key = "continue") {
-                    ContinueListeningCard(
-                        state = state,
-                        current = current,
-                        onPlayToggle = controller::togglePlayback,
-                        onQueueToggle = controller::toggleQueue,
-                    )
                 }
             }
 
@@ -286,7 +266,7 @@ private fun QuickAccessTile(
 ) {
     val scheme = MaterialTheme.colorScheme
     val borderColor = AppSurfaces.surfaceBorderColor
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(8.dp)
     Surface(
         modifier = modifier
             .height(56.dp)
@@ -299,7 +279,7 @@ private fun QuickAccessTile(
         border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+            modifier = Modifier.fillMaxSize().padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ArtworkCover(
@@ -308,7 +288,7 @@ private fun QuickAccessTile(
                 size = 56.dp,
                 cornerRadius = 0.dp,
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.labelLarge.comfortableLineHeight(17.sp),
@@ -318,76 +298,6 @@ private fun QuickAccessTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-        }
-    }
-}
-
-@Composable
-private fun ContinueListeningCard(
-    state: KaoriUiState,
-    current: Track,
-    onPlayToggle: () -> Unit,
-    onQueueToggle: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    KaoriCard(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ArtworkTile(
-                track = current,
-                size = 76.dp,
-                cornerRadius = 16.dp,
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "继续聆听",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = current.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Text(
-                    text = current.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PrimaryButton(
-                        text = if (state.isPlaying) "暂停" else "播放",
-                        onClick = onPlayToggle,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (state.isPlaying) KaoriIcons.Pause else KaoriIcons.Play,
-                                contentDescription = null,
-                                tint = AppAccents.onFill,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                    )
-                    AccentChip(
-                        label = "队列",
-                        selected = state.queueOpen,
-                        onClick = onQueueToggle,
-                    )
-                }
-            }
         }
     }
 }

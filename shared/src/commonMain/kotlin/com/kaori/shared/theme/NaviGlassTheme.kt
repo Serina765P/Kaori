@@ -53,9 +53,12 @@ fun NaviGlassTheme(
         appearance = appearance,
     )
 
+    val typography = rememberKaoriTypography()
+
     CompositionLocalProvider(LocalKaoriResolvedTheme provides info) {
         MaterialExpressiveTheme(
             colorScheme = scheme,
+            typography = typography,
             motionScheme = MotionScheme.expressive(),
             content = content,
         )

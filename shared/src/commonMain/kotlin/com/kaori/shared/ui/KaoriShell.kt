@@ -424,7 +424,6 @@ private fun NarrowScaffold(
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
-            .padding(horizontal = 16.dp)
             .padding(top = 8.dp),
     ) {
         CompositionLocalProvider(LocalKaoriContentBottomPadding provides contentBottomPadding) {
@@ -495,7 +494,7 @@ private fun WideScaffold(
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
                 )
-                .padding(start = 8.dp, end = 22.dp, top = 14.dp),
+                .padding(top = 14.dp),
         ) {
             CompositionLocalProvider(LocalKaoriContentBottomPadding provides contentBottomPadding) {
                 ScreenContent(
