@@ -30,6 +30,7 @@ compose.desktop {
         mainClass = "com.kaori.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            modules("java.net.http", "java.sql")
             packageName = "Kaori"
             packageVersion = "0.1.0"
             windows {
