@@ -25,6 +25,16 @@ import com.kaori.shared.core.lyrics.RubySegment
 import kotlin.math.max
 
 /**
+ * Pixel bounds of a single visual wrapped row laid out by [RubyText].
+ */
+data class RubyLineBound(
+    val top: Float,
+    val bottom: Float,
+    val left: Float,
+    val right: Float,
+)
+
+/**
  * Renders pre-annotated Japanese furigana segments with wrapping and bottom-aligned base text.
  * Callers should invoke [com.kaori.shared.core.lyrics.annotateJapaneseFurigana] off the main thread.
  */
@@ -36,6 +46,7 @@ fun RubyText(
     style: TextStyle = LocalTextStyle.current,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     rowSpacing: Dp = 4.dp,
+    onLineBoundsChanged: ((List<RubyLineBound>) -> Unit)? = null,
 ) {
     if (segments.isEmpty()) return
 
@@ -55,6 +66,19 @@ fun RubyText(
             modifier = modifier,
             color = baseColor,
             style = mergedStyle.copy(textAlign = textAlign),
+            onTextLayout = onLineBoundsChanged?.let { callback ->
+                { result ->
+                    val bounds = List(result.lineCount) { lineIndex ->
+                        RubyLineBound(
+                            top = result.getLineTop(lineIndex),
+                            bottom = result.getLineBottom(lineIndex),
+                            left = result.getLineLeft(lineIndex),
+                            right = result.getLineRight(lineIndex),
+                        )
+                    }
+                    callback(bounds)
+                }
+            },
         )
         return
     }
@@ -160,17 +184,30 @@ fun RubyText(
         val layoutHeight = totalHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
 
         layout(layoutWidth, layoutHeight) {
+            val bounds = if (onLineBoundsChanged != null) ArrayList<RubyLineBound>(rows.size) else null
             var y = 0
             rows.forEachIndexed { rowIndex, row ->
                 val rowWidth = rowWidths[rowIndex]
                 val rowHeight = rowHeights[rowIndex]
-                var x = horizontalAlignment.align(rowWidth, layoutWidth, layoutDirection)
+                val rowStartX = horizontalAlignment.align(rowWidth, layoutWidth, layoutDirection)
+                var x = rowStartX
                 row.forEach { placeable ->
                     val childY = y + (rowHeight - placeable.height)
                     placeable.place(x, childY)
                     x += placeable.width
                 }
+                bounds?.add(
+                    RubyLineBound(
+                        top = y.toFloat(),
+                        bottom = (y + rowHeight).toFloat(),
+                        left = rowStartX.toFloat(),
+                        right = (rowStartX + rowWidth).toFloat(),
+                    ),
+                )
                 y += rowHeight + rowSpacingPx
+            }
+            if (bounds != null) {
+                onLineBoundsChanged?.invoke(bounds)
             }
         }
     }

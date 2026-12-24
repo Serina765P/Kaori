@@ -782,6 +782,9 @@ private fun KaraokeRubyLine(
     modifier: Modifier = Modifier,
 ) {
     val totalChars = remember(words) { words.sumOf { it.text.length.coerceAtLeast(1) }.coerceAtLeast(1) }
+    var lineBounds by remember(segments, style, horizontalAlignment) {
+        mutableStateOf<List<RubyLineBound>>(emptyList())
+    }
 
     Box(modifier = modifier) {
         RubyText(
@@ -789,6 +792,11 @@ private fun KaraokeRubyLine(
             color = restColor,
             style = style,
             horizontalAlignment = horizontalAlignment,
+            onLineBoundsChanged = { updated ->
+                if (updated != lineBounds) {
+                    lineBounds = updated
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
         )
         RubyText(
@@ -800,7 +808,7 @@ private fun KaraokeRubyLine(
                 .fillMaxWidth()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
-                    if (size.width <= 1f || size.height <= 1f) return@drawWithContent
+                    if (size.width <= 1f || size.height <= 1f || lineBounds.isEmpty()) return@drawWithContent
                     val effectivePos = positionState.value + effectiveOffsetMillis
                     val fraction = computeWeightedLineProgress(words, totalChars, effectivePos)
                     if (fraction <= 0f) return@drawWithContent
@@ -808,25 +816,75 @@ private fun KaraokeRubyLine(
                     drawContent()
 
                     if (fraction < 1f) {
-                        val fadeRatio = (wordFadeWidthPx / size.width).coerceIn(0.02f, 0.25f)
-                        val solidEnd = (fraction - fadeRatio * 0.35f).coerceIn(0f, 1f)
-                        val fadeEnd = (fraction + fadeRatio * 0.65f).coerceIn(solidEnd, 1f)
-                        val stops = arrayOf(
-                            0f to Color.Black,
-                            solidEnd to Color.Black,
-                            fadeEnd to Color.Transparent,
-                            1f to Color.Transparent,
-                        )
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colorStops = stops,
-                                startX = 0f,
-                                endX = size.width,
-                            ),
-                            topLeft = Offset.Zero,
-                            size = size,
-                            blendMode = BlendMode.DstIn,
-                        )
+                        val totalRowWidth = lineBounds
+                            .sumOf { (it.right - it.left).coerceAtLeast(0f).toDouble() }
+                            .toFloat()
+                        if (totalRowWidth <= 1f) return@drawWithContent
+
+                        val targetWidth = fraction * totalRowWidth
+                        var cumulativeWidth = 0f
+                        lineBounds.forEachIndexed { rowIdx, bound ->
+                            val rowWidth = (bound.right - bound.left).coerceAtLeast(0f)
+                            val rowStart = cumulativeWidth
+                            val rowEnd = cumulativeWidth + rowWidth
+                            cumulativeWidth = rowEnd
+
+                            val bandTop = if (rowIdx == 0) {
+                                0f
+                            } else {
+                                (lineBounds[rowIdx - 1].bottom + bound.top) * 0.5f
+                            }
+                            val bandBottom = if (rowIdx == lineBounds.lastIndex) {
+                                size.height
+                            } else {
+                                (bound.bottom + lineBounds[rowIdx + 1].top) * 0.5f
+                            }
+                            if (bandBottom <= bandTop || rowWidth <= 0f) return@forEachIndexed
+
+                            val bandSize = Size(size.width, bandBottom - bandTop)
+                            when {
+                                targetWidth >= rowEnd -> {
+                                    drawRect(
+                                        color = Color.Black,
+                                        topLeft = Offset(0f, bandTop),
+                                        size = bandSize,
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                targetWidth <= rowStart -> {
+                                    drawRect(
+                                        color = Color.Transparent,
+                                        topLeft = Offset(0f, bandTop),
+                                        size = bandSize,
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                else -> {
+                                    val rowFraction = ((targetWidth - rowStart) / rowWidth).coerceIn(0f, 1f)
+                                    val sweepEdgeX = bound.left + rowWidth * rowFraction
+                                    val solidStop = ((sweepEdgeX - wordFadeWidthPx * 0.3f - bound.left) / rowWidth)
+                                        .coerceIn(0f, 1f)
+                                    val fadeStop = ((sweepEdgeX + wordFadeWidthPx * 0.7f - bound.left) / rowWidth)
+                                        .coerceIn(solidStop, 1f)
+                                    val stops = arrayOf(
+                                        0f to Color.Black,
+                                        solidStop to Color.Black,
+                                        fadeStop to Color.Transparent,
+                                        1f to Color.Transparent,
+                                    )
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colorStops = stops,
+                                            startX = bound.left,
+                                            endX = bound.right,
+                                        ),
+                                        topLeft = Offset(0f, bandTop),
+                                        size = bandSize,
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
         )
@@ -1021,24 +1079,66 @@ private fun LyricsToolbarRow(
             }
         }
     }
+    val scrollState = rememberScrollState()
+    val fadeWidthPx = with(LocalDensity.current) { 18.dp.toPx() }
     Row(
-        modifier = modifier
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        sources.forEach { source ->
-            val selected = activeSource == source && loadingSource == null
-            val isLoadingThis = loadingSource == source
-            ToolbarPillChip(
-                label = source.shortLabel,
-                selected = selected,
-                loading = isLoadingThis,
-                onClick = { onSelectSource(source) },
-            )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val w = size.width
+                    if (w <= 1f) return@drawWithContent
+                    val fadeLeft = scrollState.canScrollBackward
+                    val fadeRight = scrollState.canScrollForward
+                    if (fadeLeft || fadeRight) {
+                        val fadeRatio = (fadeWidthPx / w).coerceIn(0f, 0.25f)
+                        val stops = buildList {
+                            if (fadeLeft) {
+                                add(0f to Color.Transparent)
+                                add(fadeRatio to Color.Black)
+                            } else {
+                                add(0f to Color.Black)
+                            }
+                            if (fadeRight) {
+                                add((1f - fadeRatio) to Color.Black)
+                                add(1f to Color.Transparent)
+                            } else {
+                                add(1f to Color.Black)
+                            }
+                        }.toTypedArray()
+                        drawRect(
+                            brush = Brush.horizontalGradient(colorStops = stops),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                }
+                .horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            sources.forEach { source ->
+                val selected = activeSource == source && loadingSource == null
+                val isLoadingThis = loadingSource == source
+                ToolbarPillChip(
+                    label = source.shortLabel,
+                    selected = selected,
+                    loading = isLoadingThis,
+                    onClick = { onSelectSource(source) },
+                )
+            }
         }
-        Spacer(Modifier.width(2.dp))
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(16.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)),
+        )
         ToolbarPillChip(
             label = "注音",
             selected = furiganaEnabled,
@@ -1071,9 +1171,9 @@ private fun ToolbarPillChip(
             .clip(CircleShape)
             .background(container, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (loading) {
             LoadingIndicator(

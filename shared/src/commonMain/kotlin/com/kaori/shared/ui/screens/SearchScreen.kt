@@ -744,9 +744,12 @@ private fun SearchHistoryRow(
         SearchHistoryEntry.TYPE_PERSON -> "演职员"
         else -> ""
     }
-    val subtitle = listOf(typeLabel, entry.subtitle.trim())
-        .filter { it.isNotEmpty() }
-        .joinToString(" · ")
+    val rawSubtitle = entry.subtitle.trim()
+    val subtitle = when {
+        rawSubtitle.isEmpty() || rawSubtitle.equals(typeLabel, ignoreCase = true) -> typeLabel
+        typeLabel.isEmpty() -> rawSubtitle
+        else -> "$typeLabel · $rawSubtitle"
+    }
 
     Row(
         modifier = Modifier
