@@ -1,4 +1,6 @@
-# Kaori
+# <img src="desktopApp/src/main/resources/kaori_icon.png" alt="" width="44" valign="middle"> Kaori
+
+![Kaori 头图，长春花色玻璃与唱片](docs/assets/kaori-banner.svg)
 
 跨平台 Navidrome / OpenSubsonic 音乐客户端，基于 Kotlin Multiplatform（KMP）与 Compose Multiplatform（CMP）构建，面向 **Android（minSdk 29+）** 与 **Desktop JVM（Windows / macOS / Linux）**。
 

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 420" width="1440" height="420">
+  <title>Kaori</title>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#18284c"/>
+      <stop offset=".56" stop-color="#314881"/>
+      <stop offset="1" stop-color="#7189c3"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".7" cy=".06" r=".66">
+      <stop stop-color="#c9d8ff" stop-opacity=".76"/>
+      <stop offset="1" stop-color="#acbefc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="vinyl" x2=".88" y2="1">
+      <stop stop-color="#526ba7"/>
+      <stop offset=".4" stop-color="#15233e"/>
+      <stop offset=".66" stop-color="#24385e"/>
+      <stop offset="1" stop-color="#131d35"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".92" y2="1">
+      <stop stop-color="#edf3ff" stop-opacity=".6"/>
+      <stop offset=".6" stop-color="#d9e4ff" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#f2b6ce" stop-opacity=".58"/>
+    </linearGradient>
+    <linearGradient id="label" x2=".8" y2="1">
+      <stop stop-color="#f3c6d6"/>
+      <stop offset="1" stop-color="#b9c9fa"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1440" height="420" rx="28"/></clipPath>
+    <filter id="shadow" x="-40%" y="-60%" width="180%" height="240%">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0H1440V420H0Z" fill="url(#background)"/>
+    <path d="M0 0H1440V420H0Z" fill="url(#light)"/>
+    <path d="M-80 367C228 526 553 236 767 190S1193 255 1512 19" fill="none" stroke="#c2d2ff" stroke-opacity=".19"/>
+    <path d="M-80 388C236 543 549 271 772 202S1184 284 1512 42" fill="none" stroke="#c2d2ff" stroke-opacity=".1"/>
+    <ellipse cx="1023" cy="322" rx="263" ry="59" fill="#10172d" opacity=".48" filter="url(#shadow)"/>
+    <g transform="translate(1012 203) rotate(-17) scale(1 .69)">
+      <circle r="204" cy="8" fill="#111b34"/>
+      <circle r="203" fill="url(#vinyl)" stroke="#8da0d5" stroke-width="1.5"/>
+      <g fill="none" stroke="#afc4f6" stroke-opacity=".25">
+        <circle r="191"/><circle r="183"/><circle r="175"/><circle r="163"/>
+        <circle r="155"/><circle r="147"/><circle r="136"/><circle r="128"/>
+        <circle r="120"/><circle r="108"/><circle r="100"/><circle r="92"/>
+      </g>
+      <path d="M-197 0A197 197 0 0 1 -8 -197L-2 -75A75 75 0 0 0 -75 0Z" fill="#cad7ff" opacity=".08"/>
+      <circle r="66" fill="url(#label)"/>
+      <circle r="56" fill="none" stroke="#545a86" stroke-opacity=".35"/>
+      <circle r="7" fill="#24375d"/>
+    </g>
+    <path d="M840 319C879 367 1009 390 1138 336C1239 294 1299 212 1280 155C1329 219 1254 326 1144 373C1015 428 870 389 840 319Z" fill="url(#glass)" stroke="#e2eaff" stroke-opacity=".68"/>
+    <path d="M733 202C718 136 815 64 943 43C1044 26 1144 42 1205 73C1126 49 1034 50 948 66C830 88 747 144 733 202Z" fill="url(#glass)" stroke="#e2eaff" stroke-opacity=".5"/>
+    <text x="123" y="247" fill="#f2f5ff" font-family="Georgia, serif" font-size="116" letter-spacing="1">Kaori</text>
+    <path d="M131 275H233" stroke="#f2b6ce" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>
