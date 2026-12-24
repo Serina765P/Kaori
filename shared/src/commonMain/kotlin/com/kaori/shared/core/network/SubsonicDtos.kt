@@ -46,6 +46,8 @@ data class SubsonicResponseDto(
     val playlist: PlaylistDto? = null,
     @SerialName("searchResult3")
     val searchResult3: SearchResult3Dto? = null,
+    @SerialName("starred2")
+    val starred2: Starred2Dto? = null,
     @SerialName("lyricsList")
     val lyricsList: LyricsListDto? = null,
     val lyrics: LegacyLyricsDto? = null,
@@ -220,6 +222,16 @@ data class TopSongsDto(
 
 @Serializable
 data class SearchResult3Dto(
+    @SerialName("artist")
+    val artists: List<ArtistDto> = emptyList(),
+    @SerialName("album")
+    val albums: List<AlbumDto> = emptyList(),
+    @SerialName("song")
+    val songs: List<ChildDto> = emptyList(),
+)
+
+@Serializable
+data class Starred2Dto(
     @SerialName("artist")
     val artists: List<ArtistDto> = emptyList(),
     @SerialName("album")

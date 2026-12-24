@@ -154,6 +154,25 @@ class AudioCacheManager(
 
     fun directoryPath(): String = fileSystem.directoryPath()
 
+    fun cachedKeys(): Set<String> = synchronizedBlock(lock) {
+        if (fileSystem.isPlatformStorage) {
+            val raw = fileSystem.readIndexText()?.takeIf { it.isNotBlank() }
+                ?: return@synchronizedBlock if (loaded) entries.keys.toSet() else emptySet()
+            val decoded = runCatching {
+                KaoriJson.decodeFromString<AudioCacheIndex>(raw)
+            }.getOrNull() ?: return@synchronizedBlock if (loaded) entries.keys.toSet() else emptySet()
+            return@synchronizedBlock buildSet {
+                decoded.entries.forEach { entry ->
+                    if (entry.key.isNotBlank() && fileSystem.exists(fileName(entry.key))) {
+                        add(entry.key)
+                    }
+                }
+            }
+        }
+        ensureLoadedLocked()
+        entries.keys.toSet()
+    }
+
     fun stats(): CacheDirectoryStats = synchronizedBlock(lock) {
         ensureLoadedLocked()
         refreshFromDiskLocked()

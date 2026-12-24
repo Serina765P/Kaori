@@ -39,6 +39,12 @@ data class ServerPingInfo(
     val openSubsonic: Boolean,
 )
 
+data class StarredResult(
+    val tracks: List<Track> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val artists: List<Artist> = emptyList(),
+)
+
 data class ServerConnectionInfo(
     val apiVersion: String,
     val serverType: String,
@@ -285,6 +291,16 @@ class OpenSubsonicClient(
         artistIds: List<String> = emptyList(),
     ) {
         modifyStar("unstar", songIds, albumIds, artistIds)
+    }
+
+    suspend fun getStarred2(): StarredResult {
+        val payload = execute("getStarred2")
+        val starred = payload.starred2
+        return StarredResult(
+            tracks = starred?.songs.orEmpty().map { it.toDomain(coverUrlBuilder) },
+            albums = starred?.albums.orEmpty().map { it.toDomain(coverUrlBuilder) },
+            artists = starred?.artists.orEmpty().map { it.toDomain(coverUrlBuilder) },
+        )
     }
 
     suspend fun getLyricsBySongId(

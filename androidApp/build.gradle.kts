@@ -40,6 +40,11 @@ android {
                 "META-INF/*.version",
                 "META-INF/**/LICENSE.txt",
             )
+            excludes += listOf(
+                "META-INF/CONTRIBUTORS.md",
+                "META-INF/LICENSE.md",
+                "META-INF/NOTICE.md",
+            )
         }
     }
 

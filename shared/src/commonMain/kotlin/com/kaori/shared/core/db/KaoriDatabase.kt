@@ -115,6 +115,8 @@ interface KaoriDatabase {
 
     fun findByPerson(serverId: String, name: String, role: String? = null): List<CreditHitRecord>
 
+    fun listTracks(serverId: String, limit: Int = 2000): List<IndexedTrackRecord> = emptyList()
+
     fun indexStats(serverId: String): DbIndexStats
 
     fun clearTracks(serverId: String)

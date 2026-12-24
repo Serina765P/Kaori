@@ -16,6 +16,7 @@ import com.kaori.shared.core.cache.buildKaoriImageLoader
 import com.kaori.shared.core.cache.createPlatformAudioCacheFileSystem
 import com.kaori.shared.core.data.createPlatformSettingsRepository
 import com.kaori.shared.core.data.createScrobbleQueueStorage
+import com.kaori.shared.core.db.createPlatformKaoriDatabase
 import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.index.LibraryCatalogStore
 import com.kaori.shared.core.index.createContributorIndexStorage
@@ -49,6 +50,7 @@ fun KaoriApp(
     }
     val contributorIndex = remember { ContributorIndex(createContributorIndexStorage()) }
     val libraryCatalogStore = remember { LibraryCatalogStore(createLibraryCatalogStorage()) }
+    val database = remember { createPlatformKaoriDatabase() }
     val playbackSessionStore = remember { PlaybackSessionStore(createPlaybackSessionStorage()) }
     val audioEngine = remember { createPlatformAudioPlayerEngine() }
     val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage(), loadOnInit = false) }
@@ -69,6 +71,7 @@ fun KaoriApp(
         contributorIndex,
         audioCacheManager,
         libraryCatalogStore,
+        database,
         playbackSessionStore,
         lrclibClient,
     ) {
@@ -83,10 +86,14 @@ fun KaoriApp(
             playbackSessionStore = playbackSessionStore,
             lrclibClient = lrclibClient,
             preloadedSettings = preloadedSettings,
+            database = database,
         )
     }
     DisposableEffect(controller) {
         onDispose { controller.close() }
+    }
+    DisposableEffect(database) {
+        onDispose { database?.close() }
     }
     val state by controller.state.collectAsState()
     val platformContext = LocalPlatformContext.current

@@ -396,6 +396,38 @@ class DesktopSqliteDatabase(
         }
     }
 
+    override fun listTracks(serverId: String, limit: Int): List<IndexedTrackRecord> {
+        if (serverId.isBlank() || limit <= 0) return emptyList()
+        return withConnection { conn ->
+            val results = ArrayList<IndexedTrackRecord>()
+            conn.prepareStatement(
+                """
+                SELECT id, album_id, title, outer_artist, json, indexed_at
+                FROM tracks
+                WHERE server_id = ?
+                ORDER BY indexed_at DESC, id ASC
+                LIMIT ?
+                """.trimIndent(),
+            ).use { stmt ->
+                stmt.setString(1, serverId)
+                stmt.setInt(2, limit)
+                stmt.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        results += IndexedTrackRecord(
+                            id = rs.getString(1),
+                            albumId = rs.getString(2),
+                            title = rs.getString(3),
+                            outerArtist = rs.getString(4),
+                            json = rs.getString(5),
+                            indexedAtMillis = rs.getLong(6),
+                        )
+                    }
+                }
+            }
+            results
+        }
+    }
+
     override fun indexStats(serverId: String): DbIndexStats {
         if (serverId.isBlank()) return DbIndexStats()
         return withConnection { conn ->

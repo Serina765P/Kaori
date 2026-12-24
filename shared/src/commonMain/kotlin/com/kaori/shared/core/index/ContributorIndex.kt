@@ -52,6 +52,11 @@ data class ContributorIndexStats(
     val indexedAlbumIds: Set<String> = emptySet(),
 )
 
+data class ContributorServerSnapshot(
+    val tracks: List<Track> = emptyList(),
+    val indexedAlbumIds: Set<String> = emptySet(),
+)
+
 @Serializable
 private data class ContributorIndexSnapshot(
     val version: Int = 1,
@@ -193,6 +198,21 @@ class ContributorIndex(
                         matchedRoles = rolesByTrack[track.id]?.toSet() ?: emptySet(),
                     )
                 }
+        }
+    }
+
+    fun exportSnapshot(
+        serverId: String,
+        includeCoverUrls: Boolean = true,
+    ): ContributorServerSnapshot {
+        if (serverId.isBlank()) return ContributorServerSnapshot()
+        return synchronizedBlock(lock) {
+            ensureLoadedLocked()
+            val state = serverStates[serverId] ?: return@synchronizedBlock ContributorServerSnapshot()
+            ContributorServerSnapshot(
+                tracks = state.tracks.values.map { it.toTrack(includeCoverUrls = includeCoverUrls) },
+                indexedAlbumIds = state.indexedAlbumIds.toSet(),
+            )
         }
     }
 
@@ -352,7 +372,7 @@ class ContributorIndex(
         }
     }
 
-    private fun IndexedTrack.toTrack(): Track {
+    private fun IndexedTrack.toTrack(includeCoverUrls: Boolean = true): Track {
         val coverId = coverArtId?.takeIf { it.isNotBlank() }
         return Track(
             id = id,
@@ -366,8 +386,8 @@ class ContributorIndex(
             trackNumber = trackNumber,
             discNumber = discNumber,
             coverArtId = coverArtId,
-            artworkUrl = coverId?.let { coverUrlProvider(it, 200) },
-            highResArtworkUrl = coverId?.let { highResCoverUrlProvider(it, 1000) },
+            artworkUrl = if (includeCoverUrls) coverId?.let { coverUrlProvider(it, 200) } else null,
+            highResArtworkUrl = if (includeCoverUrls) coverId?.let { highResCoverUrlProvider(it, 1000) } else null,
             suffix = suffix,
             bitRate = bitRate,
             sampleRate = sampleRate,

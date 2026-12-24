@@ -20,6 +20,7 @@ media3 = "1.11.2"
 mediamp = "0.5.3"
 jna = "5.19.1"
 sqliteJdbc = "3.55.0.0"
+kuromoji = "0.9.0"
 
 [libraries]
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
@@ -55,6 +56,7 @@ mediamp-mpv = { module = "org.openani.mediamp:mediamp-mpv", version.ref = "media
 mediamp-mpv-runtime-windows-x64 = { module = "org.openani.mediamp:mediamp-mpv-runtime-windows-x64", version.ref = "mediamp" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
+kuromoji = { module = "com.atilika.kuromoji:kuromoji-ipadic", version.ref = "kuromoji" }
 
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 

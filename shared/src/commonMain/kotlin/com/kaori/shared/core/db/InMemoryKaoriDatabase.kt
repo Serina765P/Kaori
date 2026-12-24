@@ -223,6 +223,25 @@ class InMemoryKaoriDatabase : KaoriDatabase {
         }
     }
 
+    override fun listTracks(serverId: String, limit: Int): List<IndexedTrackRecord> {
+        if (serverId.isBlank() || limit <= 0) return emptyList()
+        return synchronizedBlock(lock) {
+            tracksByServer[serverId]
+                ?.values
+                ?.take(limit)
+                ?.map { track ->
+                    IndexedTrackRecord(
+                        id = track.id,
+                        albumId = track.albumId,
+                        title = track.title,
+                        outerArtist = track.outerArtist,
+                        json = track.json,
+                    )
+                }
+                .orEmpty()
+        }
+    }
+
     override fun indexStats(serverId: String): DbIndexStats {
         if (serverId.isBlank()) return DbIndexStats()
         return synchronizedBlock(lock) {

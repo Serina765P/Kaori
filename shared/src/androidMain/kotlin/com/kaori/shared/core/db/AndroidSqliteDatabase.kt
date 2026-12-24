@@ -373,6 +373,33 @@ class AndroidSqliteDatabase(
         )
     }
 
+    override fun listTracks(serverId: String, limit: Int): List<IndexedTrackRecord> {
+        if (serverId.isBlank() || limit <= 0) return emptyList()
+        val results = ArrayList<IndexedTrackRecord>()
+        helper.readableDatabase.rawQuery(
+            """
+            SELECT id, album_id, title, outer_artist, json, indexed_at
+            FROM tracks
+            WHERE server_id = ?
+            ORDER BY indexed_at DESC, id ASC
+            LIMIT $limit
+            """.trimIndent(),
+            arrayOf(serverId),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                results += IndexedTrackRecord(
+                    id = cursor.getString(0),
+                    albumId = cursor.getNullableString(1),
+                    title = cursor.getString(2),
+                    outerArtist = cursor.getString(3),
+                    json = cursor.getString(4),
+                    indexedAtMillis = cursor.getLong(5),
+                )
+            }
+        }
+        return results
+    }
+
     override fun indexStats(serverId: String): DbIndexStats {
         if (serverId.isBlank()) return DbIndexStats()
         val db = helper.readableDatabase
