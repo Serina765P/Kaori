@@ -14,6 +14,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,9 +63,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.selected
@@ -69,6 +81,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.lyrics.LyricsSourceKind
@@ -144,6 +157,9 @@ fun NowPlayingScreen(
     backProgress: Float = 0f,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    dragDismissEnabled: Boolean = false,
+    onDismissDrag: (Float) -> Float = { 0f },
+    onDismissDragEnd: (Float) -> Boolean = { false },
 ) {
     val track = state.currentTrack ?: return
     val scheme = MaterialTheme.colorScheme
@@ -277,6 +293,18 @@ fun NowPlayingScreen(
     }
 
     val clampedBack = backProgress.coerceIn(0f, 1f)
+    val dismissDragState = rememberDraggableState { onDismissDrag(it) }
+    val headerDragModifier = Modifier.draggable(
+        state = dismissDragState,
+        orientation = Orientation.Vertical,
+        enabled = dragDismissEnabled,
+        onDragStopped = { velocity -> if (dragDismissEnabled) onDismissDragEnd(velocity) },
+    )
+    val bodyDragModifier = playerBodyDismissDrag(
+        enabled = dragDismissEnabled && !state.nowPlayingLyricsOpen,
+        onDrag = onDismissDrag,
+        onDragEnd = onDismissDragEnd,
+    )
     BoxWithConstraints(
         modifier = modifier
             .then(containerSharedModifier)
@@ -313,6 +341,7 @@ fun NowPlayingScreen(
             NowPlayingTopBar(
                 playbackSource = state.playbackSource,
                 track = track,
+                modifier = headerDragModifier,
                 onDismiss = {
                     if (!wide && state.nowPlayingLyricsOpen) {
                         controller.setNowPlayingLyricsOpen(false)
@@ -393,9 +422,63 @@ fun NowPlayingScreen(
                     artistSharedModifier = artistSharedModifier,
                     playSharedModifier = playSharedModifier,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    headerDragModifier = headerDragModifier,
+                    bodyDragModifier = bodyDragModifier,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun playerBodyDismissDrag(
+    enabled: Boolean,
+    onDrag: (Float) -> Float,
+    onDragEnd: (Float) -> Boolean,
+): Modifier {
+    val draggingEnabled by rememberUpdatedState(enabled)
+    val drag by rememberUpdatedState(onDrag)
+    val stop by rememberUpdatedState(onDragEnd)
+    val touchActive = remember { mutableStateOf(false) }
+    val connection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                return if (draggingEnabled && touchActive.value && source == NestedScrollSource.UserInput && available.y < 0f) {
+                    Offset(0f, drag(available.y))
+                } else {
+                    Offset.Zero
+                }
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                return if (draggingEnabled && touchActive.value && source == NestedScrollSource.UserInput && available.y > 0f) {
+                    Offset(0f, drag(available.y))
+                } else {
+                    Offset.Zero
+                }
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                return if (draggingEnabled && stop(available.y)) Velocity(0f, available.y) else Velocity.Zero
+            }
+        }
+    }
+    return if (enabled) {
+        Modifier.pointerInput(connection) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touchActive.value = down.type == PointerType.Touch
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    touchActive.value = false
+                }
+            }
+        }.nestedScroll(connection)
+    } else {
+        Modifier
     }
 }
 
@@ -407,6 +490,7 @@ private fun NowPlayingTopBar(
     onSourceClick: () -> Unit,
     onMoreClick: () -> Unit,
     lyricsOptions: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sourceLabel = resolveSourceHeaderLabel(playbackSource, track)
@@ -414,7 +498,7 @@ private fun NowPlayingTopBar(
     val sourceClickable = playbackSource != null || !track.albumId.isNullOrBlank()
 
     Row(
-        modifier = Modifier.fillMaxWidth().height(50.dp),
+        modifier = modifier.fillMaxWidth().height(50.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RoundIconAction(
@@ -740,6 +824,8 @@ private fun CompactNowPlayingBody(
     artistSharedModifier: Modifier = Modifier,
     playSharedModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
+    headerDragModifier: Modifier = Modifier,
+    bodyDragModifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motionScheme = MaterialTheme.motionScheme
@@ -766,7 +852,7 @@ private fun CompactNowPlayingBody(
         if (showLyrics) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
-                    modifier = Modifier
+                    modifier = headerDragModifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -854,7 +940,7 @@ private fun CompactNowPlayingBody(
             val topContributors = remember(track) { buildTopContributors(track) }
             val primaryArtist = remember(track) { trackArtistCandidates(track).firstOrNull() }
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = bodyDragModifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
