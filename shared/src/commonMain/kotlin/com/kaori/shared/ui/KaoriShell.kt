@@ -495,6 +495,7 @@ fun KaoriShell(
                                 onTabSelected = controller::selectTab,
                                 backdrop = primaryBackdrop,
                                 glassEnabled = glassBottomBar,
+                                widthFraction = state.appearance.effectiveGlassBottomBarWidthFraction,
                             )
                         }
 
@@ -795,6 +796,8 @@ fun KaoriShell(
                 onSelectTrack = { index -> controller.playTrack(index) },
                 onToggleShuffle = controller::toggleShuffle,
                 onCycleRepeatMode = controller::cycleRepeatMode,
+                sleepTimerRemainingSeconds = state.sleepTimerRemainingSeconds,
+                onSelectSleepTimer = controller::setSleepTimer,
                 animatedVisibilityScope = this,
             )
         }

@@ -7,6 +7,7 @@ import com.kaori.shared.core.model.Contributor
 import com.kaori.shared.core.model.ReplayGainInfo
 import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.core.network.LrclibClient
 import com.kaori.shared.core.network.OpenSubsonicClientFactory
 import com.kaori.shared.core.playback.AudioPlayerEngine
 import com.kaori.shared.core.playback.PlaybackRequest
@@ -28,10 +29,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -319,6 +322,139 @@ class KaoriAppControllerNowPlayingTest {
     }
 
     @Test
+    fun lrclibFallbackOnlyRunsForMissingServerLyricsWhenEnabled() = runTest {
+        val calls = MutableStateFlow(0)
+        val lrclibClient = LrclibClient(
+            httpClient = HttpClient(
+                MockEngine { _ ->
+                    calls.update { it + 1 }
+                    respond(
+                        content = """
+                            {
+                              "id": 1,
+                              "trackName": "Track lyrics-track",
+                              "artistName": "天海春香",
+                              "syncedLyrics": "[00:01.00]Lrclib line"
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                },
+            ),
+        )
+        val missingController = lyricsController(lyricsServerEngine(70), lrclibClient)
+        try {
+            missingController.playTrack(0)
+            missingController.awaitState { it.currentLyrics != null && !it.lyricsLoading }
+            val lyrics = missingController.state.value.currentLyrics
+            assertNotNull(lyrics)
+            assertTrue(lyrics.synced)
+            assertEquals(listOf("Lrclib line"), lyrics.lines.map { it.text })
+            assertEquals(1, calls.value)
+        } finally {
+            missingController.close()
+        }
+
+        val credentialCalls = MutableStateFlow(0)
+        val credentialLrclib = LrclibClient(
+            httpClient = HttpClient(
+                MockEngine { _ ->
+                    credentialCalls.update { it + 1 }
+                    respond(
+                        content = """{"id":2,"trackName":"Track lyrics-track","artistName":"天海春香","plainLyrics":"bad"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                },
+            ),
+        )
+        val credentialController = lyricsController(lyricsServerEngine(40), credentialLrclib)
+        try {
+            credentialController.playTrack(0)
+            credentialController.awaitState { !it.lyricsLoading && it.currentTrack?.id == "lyrics-track" }
+            withContext(Dispatchers.Default) { delay(80L) }
+            assertNull(credentialController.state.value.currentLyrics)
+            assertEquals(0, credentialCalls.value)
+        } finally {
+            credentialController.close()
+        }
+
+        val disabledCalls = MutableStateFlow(0)
+        val disabledLrclib = LrclibClient(
+            httpClient = HttpClient(
+                MockEngine { _ ->
+                    disabledCalls.update { it + 1 }
+                    respond(
+                        content = """{"id":3,"trackName":"Track lyrics-track","artistName":"天海春香","plainLyrics":"disabled"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                },
+            ),
+        )
+        val disabledController = lyricsController(
+            serverEngine = lyricsServerEngine(70),
+            lrclibClient = disabledLrclib,
+            preferences = PlaybackPreferences(lrclibFallbackEnabled = false),
+        )
+        try {
+            disabledController.playTrack(0)
+            disabledController.awaitState { !it.lyricsLoading && it.currentTrack?.id == "lyrics-track" }
+            withContext(Dispatchers.Default) { delay(80L) }
+            assertNull(disabledController.state.value.currentLyrics)
+            assertEquals(0, disabledCalls.value)
+        } finally {
+            disabledController.close()
+        }
+    }
+
+    @Test
+    fun replayGainPreampAndFallbackPreampAffectAtomicallyLoadedVolume() = runTest {
+        val engine = RecordingAudioEngine()
+        val gainTrack = sampleTrack(id = "preamp-gain", albumId = "alb-gain").copy(
+            replayGain = ReplayGainInfo(trackGain = -6.0, trackPeak = 1.0),
+        )
+        val fallbackTrack = sampleTrack(id = "preamp-fallback", albumId = "alb-gain")
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                queue = listOf(gainTrack, fallbackTrack),
+                currentTrackIndex = 0,
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+                userVolume = 1f,
+                playbackPreferences = PlaybackPreferences(
+                    replayGainMode = ReplayGainMode.Track,
+                    replayGainPreAmpDb = 3.0,
+                    replayGainFallbackPreAmpDb = -6.0,
+                    replayGainPreventClipping = false,
+                ),
+            ),
+            clientFactory = mockClientFactory(),
+            audioEngine = engine,
+        )
+        try {
+            controller.playTrack(0)
+            val gainVolume = engine.loadedVolumes.last()
+            val expectedGain = 10.0.pow(-3.0 / 20.0).toFloat()
+            assertTrue(
+                abs(gainVolume - expectedGain) < 0.002f,
+                "Expected preamp-adjusted ~$expectedGain, got $gainVolume",
+            )
+
+            controller.playTrack(1)
+            val fallbackVolume = engine.loadedVolumes.last()
+            val expectedFallback = 10.0.pow(-6.0 / 20.0).toFloat()
+            assertTrue(
+                abs(fallbackVolume - expectedFallback) < 0.002f,
+                "Expected fallback preamp ~$expectedFallback, got $fallbackVolume",
+            )
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun initComputesDefaultAudioCacheLimitWhenZero() {
         val storage = InMemorySettingsStorage()
         val repo = KaoriSettingsRepository(storage)
@@ -451,6 +587,52 @@ private fun mockClientFactory(
         httpClient = HttpClient(engine),
         saltProvider = { "test-salt" },
     )
+}
+
+private fun lyricsController(
+    serverEngine: MockEngine,
+    lrclibClient: LrclibClient? = null,
+    preferences: PlaybackPreferences = PlaybackPreferences(),
+): KaoriAppController {
+    val track = sampleTrack(id = "lyrics-track", albumId = "alb-lyrics")
+    return KaoriAppController(
+        initialState = KaoriUiState(
+            queue = listOf(track),
+            currentTrackIndex = 0,
+            servers = listOf(testServer),
+            activeServerId = testServer.id,
+            playbackPreferences = preferences,
+        ),
+        clientFactory = OpenSubsonicClientFactory(
+            httpClient = HttpClient(serverEngine),
+            saltProvider = { "test-salt" },
+        ),
+        audioEngine = RecordingAudioEngine(),
+        lrclibClient = lrclibClient,
+    )
+}
+
+private fun lyricsServerEngine(errorCode: Int): MockEngine = MockEngine { request ->
+    when (request.url.encodedPath) {
+        "/rest/getLyricsBySongId" -> respond(
+            content = """{"subsonic-response":{"status":"failed","version":"1.16.1","type":"navidrome","serverVersion":"0.64.2","openSubsonic":true,"error":{"code":$errorCode,"message":"denied"}}}""",
+            status = HttpStatusCode.OK,
+            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+        )
+        "/rest/stream" -> respond(
+            content = "",
+            status = HttpStatusCode.OK,
+            headers = headersOf(
+                HttpHeaders.ContentType to listOf("audio/mpeg"),
+                HttpHeaders.AcceptRanges to listOf("bytes"),
+            ),
+        )
+        else -> respond(
+            content = okEnvelope(),
+            status = HttpStatusCode.OK,
+            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+        )
+    }
 }
 
 private fun okEnvelope(): String =

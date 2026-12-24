@@ -20,6 +20,7 @@ class KaoriAppControllerTest {
         controller.setAmoledPureBlack(true)
         controller.setGlassBottomBarEnabled(false)
         controller.setGlassPanelsEnabled(false)
+        controller.setGlassBottomBarWidthFraction(0.65f)
 
         val appearance = controller.state.value.appearance
         assertEquals(ThemeMode.Dark, appearance.themeMode)
@@ -28,6 +29,33 @@ class KaoriAppControllerTest {
         assertTrue(appearance.amoledPureBlack)
         assertFalse(appearance.glassBottomBarEnabled)
         assertFalse(appearance.glassPanelsEnabled)
+        assertEquals(0.65f, appearance.effectiveGlassBottomBarWidthFraction)
+
+        controller.setGlassBottomBarWidthFraction(2f)
+        assertEquals(1f, controller.state.value.appearance.effectiveGlassBottomBarWidthFraction)
+        controller.setGlassBottomBarWidthFraction(0f)
+        assertEquals(0.6f, controller.state.value.appearance.effectiveGlassBottomBarWidthFraction)
+        controller.close()
+    }
+
+    @Test
+    fun sleepTimerSetsRemainingSecondsAndClearsWhenDisabled() {
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(queue = emptyList(), currentTrackIndex = -1),
+        )
+        try {
+            assertNull(controller.state.value.sleepTimerRemainingSeconds)
+            controller.setSleepTimer(30)
+            assertEquals(1_800, controller.state.value.sleepTimerRemainingSeconds)
+            controller.setSleepTimer(null)
+            assertNull(controller.state.value.sleepTimerRemainingSeconds)
+            controller.setSleepTimer(15)
+            assertEquals(900, controller.state.value.sleepTimerRemainingSeconds)
+            controller.setSleepTimer(0)
+            assertNull(controller.state.value.sleepTimerRemainingSeconds)
+        } finally {
+            controller.close()
+        }
     }
 
     @Test

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,6 +154,7 @@ internal fun BottomSheetOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QueueOverlaySheet(
     tracks: List<Track>,
@@ -162,6 +168,8 @@ fun QueueOverlaySheet(
     onSelectTrack: (Int) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
+    sleepTimerRemainingSeconds: Int? = null,
+    onSelectSleepTimer: (Int?) -> Unit = {},
     modifier: Modifier = Modifier,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
@@ -172,6 +180,7 @@ fun QueueOverlaySheet(
     val listState = rememberLazyListState()
     val activeIdx = currentTrackIndex.takeIf { it in tracks.indices }
         ?: tracks.indexOfFirst { it.id == currentTrack.id }.coerceAtLeast(0)
+    var timerPickerOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeIdx, tracks.size) {
         if (tracks.isNotEmpty() && activeIdx > 0) {
@@ -204,6 +213,14 @@ fun QueueOverlaySheet(
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (sleepTimerRemainingSeconds != null) {
+                    Text(
+                        text = "睡眠定时 · ${formatSleepTimerCountdown(sleepTimerRemainingSeconds)}",
+                        style = MaterialTheme.typography.bodySmall.comfortableLineHeight(18.sp),
+                        color = scheme.primary,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
@@ -327,8 +344,56 @@ fun QueueOverlaySheet(
                 onClick = onCycleRepeatMode,
                 modifier = Modifier.weight(1f),
             )
+            QueueModeButton(
+                label = "定时",
+                icon = KaoriIcons.History,
+                active = sleepTimerRemainingSeconds != null,
+                onClick = { timerPickerOpen = !timerPickerOpen },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (timerPickerOpen) {
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SleepTimerPresetMinutes.forEach { minutes ->
+                    val selected = when {
+                        minutes == null -> sleepTimerRemainingSeconds == null
+                        sleepTimerRemainingSeconds == null -> false
+                        else -> activeSleepTimerPreset(sleepTimerRemainingSeconds) == minutes
+                    }
+                    AccentChip(
+                        label = sleepTimerOptionLabel(minutes),
+                        selected = selected,
+                        onClick = {
+                            onSelectSleepTimer(minutes)
+                            timerPickerOpen = false
+                        },
+                    )
+                }
+            }
         }
     }
+}
+
+private val SleepTimerPresetMinutes: List<Int?> = listOf(null, 15, 30, 45, 60)
+
+private fun sleepTimerOptionLabel(minutes: Int?): String =
+    if (minutes == null) "关闭" else "$minutes 分钟"
+
+private fun activeSleepTimerPreset(remainingSeconds: Int): Int? =
+    SleepTimerPresetMinutes
+        .filterNotNull()
+        .firstOrNull { remainingSeconds <= it * 60 }
+
+private fun formatSleepTimerCountdown(totalSeconds: Int): String {
+    val safe = totalSeconds.coerceAtLeast(0)
+    return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
 }
 
 @Composable

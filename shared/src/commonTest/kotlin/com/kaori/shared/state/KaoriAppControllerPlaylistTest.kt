@@ -1,6 +1,8 @@
 package com.kaori.shared.state
 
 import com.kaori.shared.core.data.InMemorySettingsStorage
+import com.kaori.shared.core.data.KaoriSettingsRepository
+import com.kaori.shared.core.data.PersistedSettings
 import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.model.AuthMode
 import com.kaori.shared.core.model.Contributor
@@ -19,6 +21,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -321,6 +324,8 @@ class KaoriAppControllerPlaylistTest {
                 """"id":"t-1","title":"Track t-1","artist":"Artist","album":"Album","duration":210},""" +
                 """{"id":"t-2","title":"Track t-2","artist":"Artist","album":"Album","duration":210}]}"""
         val updateCalls = MutableStateFlow(0)
+        val updateRequested = CompletableDeferred<Unit>()
+        val allowFailure = CompletableDeferred<Unit>()
         val controller = controller(
             initialState = KaoriUiState(
                 servers = listOf(testServer),
@@ -342,6 +347,8 @@ class KaoriAppControllerPlaylistTest {
                     )
                     "/rest/updatePlaylist" -> {
                         updateCalls.update { it + 1 }
+                        updateRequested.complete(Unit)
+                        allowFailure.await()
                         respond(
                             jsonEnvelope("", status = "failed", error = """"error":{"code":40,"message":"denied"}"""),
                             HttpStatusCode.OK,
@@ -364,8 +371,12 @@ class KaoriAppControllerPlaylistTest {
             val playlist = loadedState.playlistDetail ?: error("playlist missing")
 
             controller.removeTrackFromPlaylist(playlist, 0)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000L) { updateRequested.await() }
+            }
             assertEquals(listOf("t-2"), controller.state.value.playlistDetail?.tracks?.map { it.id })
 
+            allowFailure.complete(Unit)
             val state = controller.awaitState { it.playlistDetailError != null }
             assertEquals(1, updateCalls.value)
             assertTrue(state.playlistDetailErrorIsCredential)
@@ -373,6 +384,7 @@ class KaoriAppControllerPlaylistTest {
             assertEquals(2, state.playlistDetail?.songCount)
             assertEquals(2, state.libraryPlaylists.single().songCount)
         } finally {
+            allowFailure.complete(Unit)
             controller.close()
         }
     }
@@ -488,6 +500,101 @@ class KaoriAppControllerPlaylistTest {
             controller.playTrack(0)
             val secondUrl = audioEngine.loads[1].request.streamUrl
             assertTrue(secondUrl.contains("maxBitRate=256"))
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun transcodeFormatIsSentOnlyWithPositiveBitRate() = runTest {
+        val audioEngine = RecordingEngine()
+        val controller = controller(
+            initialState = KaoriUiState(
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+                queue = listOf(track("t-stream")),
+                currentTrackIndex = 0,
+                playbackPreferences = PlaybackPreferences(
+                    transcodeMaxBitRate = 256,
+                    transcodeFormat = "opus",
+                ),
+            ),
+            engine = MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/rest/stream" -> respond(
+                        content = "",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("audio/ogg"),
+                            HttpHeaders.AcceptRanges to listOf("bytes"),
+                        ),
+                    )
+                    else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+                }
+            },
+            audioEngine = audioEngine,
+        )
+        try {
+            controller.playTrack(0)
+            val firstUrl = audioEngine.loads.single().request.streamUrl
+            assertTrue(firstUrl.contains("maxBitRate=256"))
+            assertTrue(firstUrl.contains("format=opus"))
+
+            controller.updatePlaybackPreferences { it.copy(transcodeMaxBitRate = 0) }
+            controller.playTrack(0)
+            val secondUrl = audioEngine.loads[1].request.streamUrl
+            assertFalse(secondUrl.contains("maxBitRate"))
+            assertFalse(secondUrl.contains("format="))
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun autoSyncLibraryOnStartIndexesOnStartupWhenEnabled() = runTest {
+        val repository = KaoriSettingsRepository(InMemorySettingsStorage())
+        assertTrue(
+            repository.save(
+                PersistedSettings(
+                    servers = listOf(testServer),
+                    activeServerId = testServer.id,
+                    autoSyncLibraryOnStart = true,
+                ),
+            ),
+        )
+        val index = ContributorIndex(InMemorySettingsStorage())
+        val controller = KaoriAppController(
+            settingsRepository = repository,
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(
+                    MockEngine { request ->
+                        when (request.url.encodedPath) {
+                            "/rest/getAlbumList2" -> respond(
+                                jsonEnvelope(""""albumList2":{"album":[{"id":"al-auto","name":"Auto"}]}"""),
+                                HttpStatusCode.OK,
+                                jsonHeaders(),
+                            )
+                            "/rest/getAlbum" -> respond(
+                                jsonEnvelope(
+                                    """"album":{"id":"al-auto","name":"Auto","song":[{"id":"t-auto",""" +
+                                        """"title":"Auto Track","artist":"Idol","album":"Auto","duration":100}]}""",
+                                ),
+                                HttpStatusCode.OK,
+                                jsonHeaders(),
+                            )
+                            else -> respond(okEnvelope(), HttpStatusCode.OK, jsonHeaders())
+                        }
+                    },
+                ),
+                saltProvider = { "test-salt" },
+            ),
+            audioEngine = RecordingEngine(),
+            contributorIndex = index,
+        )
+        try {
+            val state = controller.awaitState { !it.indexSyncing && it.indexStats.trackCount == 1 }
+            assertEquals(setOf("al-auto"), state.indexStats.indexedAlbumIds)
+            assertEquals(1, index.stats(testServer.id).trackCount)
         } finally {
             controller.close()
         }

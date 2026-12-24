@@ -167,6 +167,38 @@ class KaoriAppControllerPersistenceTest {
     }
 
     @Test
+    fun bindingServerCachesDetectedCapabilities() = runTest {
+        val controller = KaoriAppController(
+            settingsRepository = KaoriSettingsRepository(InMemorySettingsStorage()),
+            clientFactory = emptyClientFactory(),
+        )
+        try {
+            assertNull(controller.state.value.serverCapabilities)
+            assertTrue(
+                controller.saveServer(
+                    ServerConfig(
+                        name = "Home",
+                        baseUrl = "http://192.168.1.10:4533",
+                        authMode = AuthMode.ApiKey,
+                        apiKey = "nds_test",
+                    ),
+                ),
+            )
+
+            val capabilities = withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    controller.state.first { it.serverCapabilities != null }.serverCapabilities
+                }
+            }
+            assertNotNull(capabilities)
+            assertEquals("navidrome", capabilities.serverType)
+            assertEquals("0.55.0", capabilities.serverVersion)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun homeErrorCredentialFlagDistinguishes40And44From70() = runTest {
         val cases = listOf(40 to true, 44 to true, 70 to false)
         cases.forEach { (code, expected) ->

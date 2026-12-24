@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,6 +75,8 @@ import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.RepeatMode
+import com.kaori.shared.core.settings.LyricsAlignment
+import com.kaori.shared.core.settings.LyricsFontScale
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.theme.AppAccents
@@ -109,6 +112,19 @@ internal fun resolveActiveLyricIndex(lyrics: Lyrics, positionMillis: Long): Int 
         }
     }
     return active
+}
+
+private fun TextStyle.scaledLyricsStyle(scale: Float): TextStyle {
+    if (scale == 1f) return this
+    return copy(
+        fontSize = (fontSize.value * scale).sp,
+        lineHeight = (lineHeight.value * scale).sp,
+    )
+}
+
+private fun LyricsAlignment.toTextAlign(): TextAlign = when (this) {
+    LyricsAlignment.Start -> TextAlign.Start
+    LyricsAlignment.Center -> TextAlign.Center
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -529,11 +545,16 @@ private fun WideNowPlayingBody(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
+                val lyricsPrefs = state.playbackPreferences
                 SyncedLyricsPanel(
                     lyrics = state.currentLyrics,
                     loading = state.lyricsLoading,
                     positionMillis = state.playback.positionMillis,
                     onSeekTo = controller::seekTo,
+                    showTranslation = lyricsPrefs.showLyricsTranslation,
+                    fontScale = lyricsPrefs.resolvedLyricsFontScale,
+                    alignment = lyricsPrefs.resolvedLyricsAlignment,
+                    manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -622,11 +643,16 @@ private fun CompactNowPlayingBody(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                val lyricsPrefs = state.playbackPreferences
                 SyncedLyricsPanel(
                     lyrics = state.currentLyrics,
                     loading = state.lyricsLoading,
                     positionMillis = state.playback.positionMillis,
                     onSeekTo = controller::seekTo,
+                    showTranslation = lyricsPrefs.showLyricsTranslation,
+                    fontScale = lyricsPrefs.resolvedLyricsFontScale,
+                    alignment = lyricsPrefs.resolvedLyricsAlignment,
+                    manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
@@ -728,11 +754,16 @@ private fun CompactNowPlayingBody(
                 }
 
                 item(key = "lyrics-preview") {
+                    val lyricsPrefs = state.playbackPreferences
                     LyricsPreviewCard(
                         lyrics = state.currentLyrics,
                         loading = state.lyricsLoading,
                         positionMillis = state.playback.positionMillis,
                         containerColor = lyricsCardColor,
+                        showTranslation = lyricsPrefs.showLyricsTranslation,
+                        fontScale = lyricsPrefs.resolvedLyricsFontScale,
+                        alignment = lyricsPrefs.resolvedLyricsAlignment,
+                        manualOffsetMillis = lyricsPrefs.effectiveLyricsOffsetMillis,
                         onExpand = { controller.setNowPlayingLyricsOpen(true) },
                     )
                 }
@@ -967,18 +998,25 @@ private fun LyricsPreviewCard(
     loading: Boolean,
     positionMillis: Long,
     containerColor: Color,
+    showTranslation: Boolean,
+    fontScale: LyricsFontScale,
+    alignment: LyricsAlignment,
+    manualOffsetMillis: Long,
     onExpand: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val borderColor = AppSurfaces.surfaceBorderColor
     val groups = remember(lyrics) { lyrics?.displayGroups().orEmpty() }
-    val activeIdx = remember(groups, positionMillis, lyrics?.offsetMillis) {
+    val effectiveOffsetMillis = (lyrics?.offsetMillis ?: 0L) + manualOffsetMillis
+    val activeIdx = remember(groups, positionMillis, lyrics?.offsetMillis, manualOffsetMillis) {
         if (lyrics?.synced == true) {
-            groups.activeGroupIndexAt(positionMillis, lyrics.offsetMillis)
+            groups.activeGroupIndexAt(positionMillis, effectiveOffsetMillis)
         } else {
             -1
         }
     }
+    val scale = fontScale.fontScale
+    val textAlign = alignment.toTextAlign()
 
     Surface(
         modifier = Modifier
@@ -1050,34 +1088,42 @@ private fun LyricsPreviewCard(
                                         MaterialTheme.typography.titleLarge
                                     } else {
                                         MaterialTheme.typography.titleMedium
-                                    }).comfortableLineHeight(if (highlighted) 30.sp else 24.sp),
+                                    }).scaledLyricsStyle(scale)
+                                        .comfortableLineHeight(((if (highlighted) 30f else 24f) * scale).sp),
                                     fontWeight = FontWeight.Bold,
                                     color = if (highlighted) {
                                         scheme.onSurface
                                     } else {
                                         scheme.onSurface.copy(alpha = 0.56f)
                                     },
+                                    textAlign = textAlign,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                                group.secondaryText?.let { secondary ->
-                                    Text(
-                                        text = secondary,
-                                        style = (if (highlighted) {
-                                            MaterialTheme.typography.bodyLarge
-                                        } else {
-                                            MaterialTheme.typography.bodyMedium
-                                        }).comfortableLineHeight(22.sp),
-                                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (highlighted) {
-                                            scheme.primary
-                                        } else {
-                                            scheme.onSurface.copy(alpha = 0.45f)
-                                        },
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
+                                if (showTranslation) {
+                                    group.secondaryText?.let { secondary ->
+                                        Text(
+                                            text = secondary,
+                                            style = (if (highlighted) {
+                                                MaterialTheme.typography.bodyLarge
+                                            } else {
+                                                MaterialTheme.typography.bodyMedium
+                                            }).scaledLyricsStyle(scale).comfortableLineHeight((22f * scale).sp),
+                                            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (highlighted) {
+                                                scheme.primary
+                                            } else {
+                                                scheme.onSurface.copy(alpha = 0.45f)
+                                            },
+                                            textAlign = textAlign,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 2.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1445,6 +1491,10 @@ private fun SyncedLyricsPanel(
     loading: Boolean,
     positionMillis: Long,
     onSeekTo: (Long) -> Unit,
+    showTranslation: Boolean,
+    fontScale: LyricsFontScale,
+    alignment: LyricsAlignment,
+    manualOffsetMillis: Long,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1475,9 +1525,12 @@ private fun SyncedLyricsPanel(
 
     val groups = remember(lyrics) { lyrics.displayGroups() }
     val listState = rememberLazyListState()
-    val activeIndex = groups.activeGroupIndexAt(positionMillis, lyrics.offsetMillis)
+    val effectiveOffsetMillis = lyrics.offsetMillis + manualOffsetMillis
+    val activeIndex = groups.activeGroupIndexAt(positionMillis, effectiveOffsetMillis)
+    val scale = fontScale.fontScale
+    val textAlign = alignment.toTextAlign()
 
-    LaunchedEffect(activeIndex, lyrics) {
+    LaunchedEffect(activeIndex, lyrics, effectiveOffsetMillis) {
         if (lyrics.synced && activeIndex >= 0) {
             val target = (activeIndex - 2).coerceAtLeast(0)
             listState.animateScrollToItem(target)
@@ -1526,29 +1579,39 @@ private fun SyncedLyricsPanel(
                             MaterialTheme.typography.titleLarge
                         } else {
                             MaterialTheme.typography.titleMedium
-                        }).comfortableLineHeight(),
+                        }).scaledLyricsStyle(scale).comfortableLineHeight(),
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         color = primaryColor,
+                        textAlign = textAlign,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    group.secondaryText?.let { secondary ->
-                        Text(
-                            text = secondary,
-                            style = (if (active) {
-                                MaterialTheme.typography.titleMedium
-                            } else {
-                                MaterialTheme.typography.bodyMedium
-                            }).comfortableLineHeight(),
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = secondaryColor,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
+                    if (showTranslation) {
+                        group.secondaryText?.let { secondary ->
+                            Text(
+                                text = secondary,
+                                style = (if (active) {
+                                    MaterialTheme.typography.titleMedium
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                }).scaledLyricsStyle(scale).comfortableLineHeight(),
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = secondaryColor,
+                                textAlign = textAlign,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 3.dp),
+                            )
+                        }
                     }
                 }
             } else {
                 Text(
                     text = group.primaryText,
-                    style = MaterialTheme.typography.bodyLarge.comfortableLineHeight(),
+                    style = MaterialTheme.typography.bodyLarge
+                        .scaledLyricsStyle(scale)
+                        .comfortableLineHeight(),
                     color = scheme.onSurface,
+                    textAlign = textAlign,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 2.dp),

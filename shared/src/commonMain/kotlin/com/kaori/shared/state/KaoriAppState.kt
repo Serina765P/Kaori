@@ -26,6 +26,7 @@ import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.network.AlbumListType
 import com.kaori.shared.core.network.ConnectionTestResult
+import com.kaori.shared.core.network.LrclibClient
 import com.kaori.shared.core.network.OpenSubsonicClient
 import com.kaori.shared.core.network.OpenSubsonicClientFactory
 import com.kaori.shared.core.network.ServerConnectionInfo
@@ -61,6 +62,7 @@ import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.decodeCoverPixelsForPalette
 import com.kaori.shared.theme.extractSeedColor
 import com.kaori.shared.theme.generated.KaoriPaletteId
+import com.kaori.shared.theme.resolvedGlassBottomBarWidthFraction
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
@@ -104,8 +106,10 @@ enum class LibrarySection(val label: String) {
 enum class SettingsSection(val title: String) {
     Server("服务器"),
     Playback("播放与音质"),
+    Lyrics("歌词"),
     Cache("缓存与索引"),
     Appearance("外观"),
+    About("关于"),
 }
 
 sealed interface ConnectionTestState {
@@ -195,6 +199,9 @@ data class KaoriUiState(
     val userVolume: Float = 1f,
     val playbackPreferences: PlaybackPreferences = PlaybackPreferences(),
     val playbackSource: PlaybackSource? = null,
+    val sleepTimerRemainingSeconds: Int? = null,
+    val scrobblePendingCount: Int = 0,
+    val serverCapabilities: ServerConnectionInfo? = null,
 ) {
     val activeServer: ServerConfig?
         get() = servers.firstOrNull { it.id == activeServerId }
@@ -227,6 +234,7 @@ class KaoriAppController(
     private val audioCacheManager: AudioCacheManager? = null,
     private val libraryCatalogStore: LibraryCatalogStore? = null,
     private val playbackSessionStore: PlaybackSessionStore? = null,
+    private val lrclibClient: LrclibClient? = null,
 ) {
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<KaoriUiState> = _state.asStateFlow()
@@ -247,6 +255,8 @@ class KaoriAppController(
     private var probeJob: Job? = null
     private var lyricsJob: Job? = null
     private var artworkJob: Job? = null
+    private var serverCapabilitiesJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var playSessionId: String = ""
     private var currentLoadedTrackId: String? = null
     private var scrobbledSessionId: String? = null
@@ -262,6 +272,12 @@ class KaoriAppController(
     private var indexSyncToken: Long = 0L
 
     init {
+        scrobbleQueue?.let { queue ->
+            val pendingCount = queue.pending.size
+            if (pendingCount > 0) {
+                _state.update { it.copy(scrobblePendingCount = pendingCount) }
+            }
+        }
         KaoriMediaSessionActions.register(
             owner = this,
             onSkipNext = { nextTrack() },
@@ -328,6 +344,14 @@ class KaoriAppController(
         if (initialCacheLimit > 0L) {
             audioCacheManager?.setLimitBytes(initialCacheLimit)
         }
+        val startupState = _state.value
+        if (
+            startupState.playbackPreferences.autoSyncLibraryOnStart &&
+            startupState.hasActiveServer &&
+            activeClient != null
+        ) {
+            syncLibraryIndex()
+        }
     }
 
     fun selectTab(tab: KaoriTab) {
@@ -354,6 +378,10 @@ class KaoriAppController(
         lyricsJob = null
         artworkJob?.cancel()
         artworkJob = null
+        serverCapabilitiesJob?.cancel()
+        serverCapabilitiesJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
         engineJob?.cancel()
         engineJob = null
         reconnectJob?.cancel()
@@ -391,6 +419,17 @@ class KaoriAppController(
 
     fun setGlassPanelsEnabled(enabled: Boolean) {
         _state.update { it.copy(appearance = it.appearance.copy(glassPanelsEnabled = enabled)) }
+        persistSettings()
+    }
+
+    fun setGlassBottomBarWidthFraction(fraction: Float) {
+        _state.update {
+            it.copy(
+                appearance = it.appearance.copy(
+                    glassBottomBarWidthFraction = resolvedGlassBottomBarWidthFraction(fraction),
+                ),
+            )
+        }
         persistSettings()
     }
 
@@ -1359,11 +1398,16 @@ class KaoriAppController(
         testConnectionJob = scope.launch {
             val result = clientFactory.create(candidate).testConnection()
             _state.update { state ->
+                val success = result as? ConnectionTestResult.Success
+                val detectedCapabilities = success
+                    ?.takeIf { candidate.id.isNotBlank() && candidate.id == state.activeServerId }
+                    ?.info
                 state.copy(
                     connectionTest = when (result) {
                         is ConnectionTestResult.Success -> ConnectionTestState.Success(result.info)
                         is ConnectionTestResult.Failure -> ConnectionTestState.Failure(result.message, result.code)
                     },
+                    serverCapabilities = detectedCapabilities ?: state.serverCapabilities,
                 )
             }
         }
@@ -1570,7 +1614,16 @@ class KaoriAppController(
 
     fun updatePlaybackPreferences(transform: (PlaybackPreferences) -> PlaybackPreferences) {
         val previous = _state.value.playbackPreferences
-        val updated = transform(previous)
+        val transformed = transform(previous)
+        val updated = transformed.copy(
+            replayGainPreAmpDb = transformed.effectiveReplayGainPreAmpDb,
+            replayGainFallbackPreAmpDb = transformed.effectiveReplayGainFallbackPreAmpDb,
+            transcodeFormat = transformed.effectiveTranscodeFormat.orEmpty(),
+            lyricsFontScale = transformed.resolvedLyricsFontScale.persistedValue,
+            lyricsAlignment = transformed.resolvedLyricsAlignment.persistedValue,
+            lyricsOffsetMillis = transformed.effectiveLyricsOffsetMillis,
+            coverCacheLimitBytes = transformed.effectiveCoverCacheLimitBytes,
+        )
         _state.update { it.copy(playbackPreferences = updated) }
         persistSettings()
         if (previous.audioCacheLimitBytes != updated.audioCacheLimitBytes) {
@@ -1585,11 +1638,35 @@ class KaoriAppController(
                 _state.value.currentTrack?.let { launchArtworkColorExtraction(it) }
             }
         }
+        if (!previous.scrobbleEnabled && updated.scrobbleEnabled) {
+            val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() }
+            if (serverId != null) {
+                launchScrobbleFlush(activeClient, serverId)
+            }
+        }
+        if (!previous.lrclibFallbackEnabled && updated.lrclibFallbackEnabled) {
+            val client = activeClient
+            val track = _state.value.currentTrack
+            if (
+                client != null &&
+                track != null &&
+                !isDemoTrack(track) &&
+                _state.value.currentLyrics == null
+            ) {
+                lyricsCache.remove(track.id)
+                launchLyricsFetch(client, track)
+            }
+        }
         val activeTrack = _state.value.currentTrack
         if (activeTrack != null) {
             applyEffectiveVolume(activeTrack, lastTrackSameAlbumTransition)
         }
     }
+
+    private data class LyricsResolution(
+        val lyrics: Lyrics?,
+        val cacheable: Boolean,
+    )
 
     suspend fun audioCacheSizeBytes(): Long = withContext(Dispatchers.Default) {
         val manager = audioCacheManager
@@ -1849,6 +1926,51 @@ class KaoriAppController(
         _state.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
     }
 
+    fun setSleepTimer(minutes: Int?) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes == null || minutes <= 0) {
+            _state.update { it.copy(sleepTimerRemainingSeconds = null) }
+            return
+        }
+        val totalSeconds = (minutes * 60).coerceAtLeast(1)
+        _state.update { it.copy(sleepTimerRemainingSeconds = totalSeconds) }
+        sleepTimerJob = scope.launch {
+            var remaining = totalSeconds
+            while (remaining > 0) {
+                delay(1_000L)
+                remaining -= 1
+                if (remaining <= 0) {
+                    _state.update { it.copy(sleepTimerRemainingSeconds = null) }
+                    pausePlaybackForSleepTimer()
+                    return@launch
+                }
+                _state.update { it.copy(sleepTimerRemainingSeconds = remaining) }
+            }
+        }
+    }
+
+    private fun pausePlaybackForSleepTimer() {
+        val current = _state.value
+        val track = current.currentTrack
+        if (!current.isPlaying && current.playback.status != PlaybackStatus.Playing) return
+        if (track != null && hasRealPlayback(track)) {
+            audioEngine.pause()
+            persistPlaybackSession(positionMillis = current.playback.positionMillis)
+        } else {
+            _state.update { it.copy(isPlaying = false) }
+        }
+    }
+
+    fun flushScrobbleQueue() {
+        val client = activeClient ?: return
+        val serverId = _state.value.activeServerId?.takeIf { it.isNotBlank() } ?: return
+        if (scrobbleQueue == null) return
+        scope.launch {
+            flushScrobbles(client, serverId, requireEnabled = false)
+        }
+    }
+
     fun clearPlaybackError() {
         _state.update { it.copy(playbackError = null) }
     }
@@ -1978,8 +2100,10 @@ class KaoriAppController(
         probeJob?.cancel()
         probeJob = scope.launch {
             try {
-                val maxBitRate = _state.value.playbackPreferences.effectiveTranscodeMaxBitRate
-                val info = client.probeStream(track.id, maxBitRate = maxBitRate)
+                val prefs = _state.value.playbackPreferences
+                val maxBitRate = prefs.effectiveTranscodeMaxBitRate
+                val format = if (maxBitRate != null) prefs.effectiveTranscodeFormat else null
+                val info = client.probeStream(track.id, maxBitRate = maxBitRate, format = format)
                 if (activeClient === client) {
                     streamAcceptRangesCache[track.id] = info.acceptRanges
                 }
@@ -2016,6 +2140,7 @@ class KaoriAppController(
     private fun maybeEnqueueScrobble(track: Track, snapshot: PlaybackSnapshot) {
         val queue = scrobbleQueue ?: return
         val current = _state.value
+        if (!current.playbackPreferences.scrobbleEnabled) return
         val serverId = current.activeServerId ?: return
         if (playSessionId.isEmpty() || scrobbledSessionId == playSessionId) return
         val duration = effectiveDurationMillis(track, snapshot)
@@ -2027,20 +2152,35 @@ class KaoriAppController(
             playSessionId = playSessionId,
             playedAtMillis = currentEpochMillis(),
         )
+        refreshScrobblePendingCount()
         launchScrobbleFlush(activeClient, serverId)
+    }
+
+    private fun refreshScrobblePendingCount() {
+        val count = scrobbleQueue?.pending?.size ?: 0
+        _state.update { if (it.scrobblePendingCount == count) it else it.copy(scrobblePendingCount = count) }
     }
 
     private fun launchScrobbleFlush(client: OpenSubsonicClient?, serverId: String) {
         if (client == null || scrobbleQueue == null) return
+        if (serverId.isBlank()) return
+        if (!_state.value.playbackPreferences.scrobbleEnabled) return
         scope.launch {
-            flushScrobbles(client, serverId)
+            flushScrobbles(client, serverId, requireEnabled = true)
         }
     }
 
-    private suspend fun flushScrobbles(client: OpenSubsonicClient, serverId: String) {
+    private suspend fun flushScrobbles(
+        client: OpenSubsonicClient,
+        serverId: String,
+        requireEnabled: Boolean = true,
+    ) {
         val queue = scrobbleQueue ?: return
         try {
             queue.flush(serverId) { pending ->
+                if (requireEnabled && !_state.value.playbackPreferences.scrobbleEnabled) {
+                    throw IllegalStateException("scrobble disabled")
+                }
                 if (activeClient !== client) throw CancellationException("client changed")
                 client.scrobble(
                     id = pending.trackId,
@@ -2051,6 +2191,8 @@ class KaoriAppController(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+        } finally {
+            refreshScrobblePendingCount()
         }
     }
 
@@ -2106,15 +2248,18 @@ class KaoriAppController(
         trackId: String,
         timeOffsetSeconds: Int?,
     ): String {
-        val maxBitRate = _state.value.playbackPreferences.effectiveTranscodeMaxBitRate
+        val prefs = _state.value.playbackPreferences
+        val maxBitRate = prefs.effectiveTranscodeMaxBitRate
+        val format = if (maxBitRate != null) prefs.effectiveTranscodeFormat else null
         return if (timeOffsetSeconds != null) {
             client.streamUrl(
                 id = trackId,
                 timeOffsetSeconds = timeOffsetSeconds,
                 maxBitRate = maxBitRate,
+                format = format,
             )
         } else {
-            client.streamUrl(id = trackId, maxBitRate = maxBitRate)
+            client.streamUrl(id = trackId, maxBitRate = maxBitRate, format = format)
         }
     }
 
@@ -2184,43 +2329,72 @@ class KaoriAppController(
         }
         _state.update { it.copy(currentLyrics = null, lyricsLoading = true) }
         lyricsJob = scope.launch {
-            try {
-                val lyrics = client.getLyricsBySongId(
-                    songId = track.id,
-                    artist = track.outerArtist,
-                    title = track.title,
-                )
-                if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
-                lyricsCache[track.id] = lyrics
-                _state.update { it.copy(currentLyrics = lyrics, lyricsLoading = false) }
+            val resolution = try {
+                resolveTrackLyrics(client, track)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: SubsonicApiException) {
+            } catch (e: SubsonicException) {
                 if (e.isCredentialError) {
                     if (activeClient === client && _state.value.currentTrack?.id == track.id) {
                         _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
                     }
                     return@launch
                 }
-                if (e.code == SubsonicErrorCodes.NOT_FOUND) {
-                    lyricsCache[track.id] = null
-                }
-                if (activeClient === client && _state.value.currentTrack?.id == track.id) {
-                    _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
-                }
-            } catch (e: SubsonicHttpException) {
-                if (e.statusCode == 404) {
-                    lyricsCache[track.id] = null
-                }
-                if (activeClient === client && _state.value.currentTrack?.id == track.id) {
-                    _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
-                }
+                LyricsResolution(lyrics = null, cacheable = false)
             } catch (_: Exception) {
-                if (activeClient === client && _state.value.currentTrack?.id == track.id) {
-                    _state.update { it.copy(currentLyrics = null, lyricsLoading = false) }
-                }
+                LyricsResolution(lyrics = null, cacheable = false)
             }
+            if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
+            if (resolution.cacheable) {
+                lyricsCache[track.id] = resolution.lyrics
+            }
+            _state.update { it.copy(currentLyrics = resolution.lyrics, lyricsLoading = false) }
         }
+    }
+
+    private suspend fun resolveTrackLyrics(
+        client: OpenSubsonicClient,
+        track: Track,
+    ): LyricsResolution {
+        val serverLyrics = try {
+            client.getLyricsBySongId(
+                songId = track.id,
+                artist = track.outerArtist,
+                title = track.title,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SubsonicApiException) {
+            if (e.isCredentialError) throw e
+            return if (e.code == SubsonicErrorCodes.NOT_FOUND) {
+                LyricsResolution(lyrics = fallbackLyrics(track), cacheable = true)
+            } else {
+                LyricsResolution(lyrics = null, cacheable = false)
+            }
+        } catch (e: SubsonicHttpException) {
+            return when (e.statusCode) {
+                401, 403 -> LyricsResolution(lyrics = null, cacheable = false)
+                404 -> LyricsResolution(lyrics = fallbackLyrics(track), cacheable = true)
+                else -> LyricsResolution(lyrics = null, cacheable = false)
+            }
+        } catch (_: Exception) {
+            return LyricsResolution(lyrics = null, cacheable = false)
+        }
+        if (serverLyrics != null && serverLyrics.lines.isNotEmpty()) {
+            return LyricsResolution(lyrics = serverLyrics, cacheable = true)
+        }
+        return LyricsResolution(lyrics = fallbackLyrics(track), cacheable = true)
+    }
+
+    private suspend fun fallbackLyrics(track: Track): Lyrics? {
+        if (!_state.value.playbackPreferences.lrclibFallbackEnabled) return null
+        val lrclib = lrclibClient ?: return null
+        return lrclib.fetchLyrics(
+            artist = track.outerArtist,
+            title = track.title,
+            album = track.album.takeIf { it.isNotBlank() },
+            durationSeconds = track.durationSeconds,
+        )
     }
 
     suspend fun resolveArtworkSeedColor(
@@ -2560,11 +2734,24 @@ class KaoriAppController(
                 currentLyrics = null,
                 lyricsLoading = false,
                 artworkSeedArgb = null,
+                serverCapabilities = null,
             )
         }
         if (config != null && boundClient != null) {
             refreshIndexStats()
             launchScrobbleFlush(boundClient, config.id)
+            serverCapabilitiesJob = scope.launch {
+                val result = try {
+                    boundClient.testConnection()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (activeClient === boundClient && result is ConnectionTestResult.Success) {
+                    _state.update { it.copy(serverCapabilities = result.info) }
+                }
+            }
         }
         if (config != null && refresh) {
             refreshHome()
@@ -2595,6 +2782,8 @@ class KaoriAppController(
         indexSyncJob = null
         testConnectionJob?.cancel()
         testConnectionJob = null
+        serverCapabilitiesJob?.cancel()
+        serverCapabilitiesJob = null
     }
 
     private fun loadStoredSession(serverId: String): PlaybackSession? {

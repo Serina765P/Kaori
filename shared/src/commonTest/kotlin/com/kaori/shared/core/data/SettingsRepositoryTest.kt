@@ -5,6 +5,7 @@ import com.kaori.shared.core.model.ServerConfig
 import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.core.settings.PlaybackPreferences
 import com.kaori.shared.core.settings.toPlaybackPreferences
+import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPaletteId
 import kotlin.test.Test
@@ -125,6 +126,85 @@ class SettingsRepositoryTest {
         assertTrue(preferences.artworkDynamicColorEnabled)
         assertEquals(null, preferences.effectiveTranscodeMaxBitRate)
         assertTrue(preferences.toReplayGainSettings().preventClipping)
+    }
+
+    @Test
+    fun wave4bSettingsRoundTripAndLegacyJsonFallBackToDefaults() {
+        val legacyJson = """
+            {
+              "appearance": {
+                "themeMode": "System",
+                "paletteId": "Periwinkle",
+                "dynamicColorEnabled": false,
+                "amoledPureBlack": false,
+                "glassBottomBarEnabled": true,
+                "glassPanelsEnabled": true
+              },
+              "servers": [],
+              "activeServerId": null
+            }
+        """.trimIndent()
+        val legacyLoaded = KaoriSettingsRepository(InMemorySettingsStorage(legacyJson)).load()
+        assertEquals(0.0, legacyLoaded.replayGainFallbackPreAmpDb)
+        assertEquals("", legacyLoaded.transcodeFormat)
+        assertTrue(legacyLoaded.scrobbleEnabled)
+        assertTrue(legacyLoaded.showLyricsTranslation)
+        assertEquals("Standard", legacyLoaded.lyricsFontScale)
+        assertEquals("Start", legacyLoaded.lyricsAlignment)
+        assertEquals(0L, legacyLoaded.lyricsOffsetMillis)
+        assertTrue(legacyLoaded.lrclibFallbackEnabled)
+        assertEquals(256L * 1024 * 1024, legacyLoaded.coverCacheLimitBytes)
+        assertFalse(legacyLoaded.autoSyncLibraryOnStart)
+        assertEquals(0.8f, legacyLoaded.appearance.toAppearance().glassBottomBarWidthFraction)
+
+        val storage = InMemorySettingsStorage()
+        val repository = KaoriSettingsRepository(storage)
+        val preferences = PlaybackPreferences(
+            replayGainMode = ReplayGainMode.Track,
+            replayGainPreAmpDb = 20.0,
+            replayGainFallbackPreAmpDb = -9.0,
+            transcodeMaxBitRate = 256,
+            transcodeFormat = "OPUS",
+            scrobbleEnabled = false,
+            showLyricsTranslation = false,
+            lyricsFontScale = "Large",
+            lyricsAlignment = "Center",
+            lyricsOffsetMillis = 3_500L,
+            lrclibFallbackEnabled = false,
+            coverCacheLimitBytes = 512L * 1024 * 1024,
+            autoSyncLibraryOnStart = true,
+        )
+        val persisted = preferences.applyTo(
+            PersistedSettings(
+                appearance = AppearanceSettings(glassBottomBarWidthFraction = 1.5f).toPersisted(),
+            ),
+        )
+        assertTrue(repository.save(persisted))
+        val loaded = repository.load()
+
+        assertEquals(12.0, loaded.replayGainPreAmpDb)
+        assertEquals(-6.0, loaded.replayGainFallbackPreAmpDb)
+        assertEquals("opus", loaded.transcodeFormat)
+        assertFalse(loaded.scrobbleEnabled)
+        assertFalse(loaded.showLyricsTranslation)
+        assertEquals("Large", loaded.lyricsFontScale)
+        assertEquals("Center", loaded.lyricsAlignment)
+        assertEquals(2_000L, loaded.lyricsOffsetMillis)
+        assertFalse(loaded.lrclibFallbackEnabled)
+        assertEquals(512L * 1024 * 1024, loaded.coverCacheLimitBytes)
+        assertTrue(loaded.autoSyncLibraryOnStart)
+        assertEquals(1f, loaded.appearance.glassBottomBarWidthFraction)
+        assertEquals(1f, loaded.appearance.toAppearance().glassBottomBarWidthFraction)
+
+        val restored = loaded.toPlaybackPreferences()
+        assertEquals(ReplayGainMode.Track, restored.replayGainMode)
+        assertEquals(12.0, restored.effectiveReplayGainPreAmpDb)
+        assertEquals(-6.0, restored.effectiveReplayGainFallbackPreAmpDb)
+        assertEquals("opus", restored.effectiveTranscodeFormat)
+        assertEquals(512L * 1024 * 1024, restored.effectiveCoverCacheLimitBytes)
+        val gainSettings = restored.toReplayGainSettings()
+        assertEquals(12.0, gainSettings.preAmpDb)
+        assertEquals(-6.0, gainSettings.fallbackPreAmpDb)
     }
 
     @Test

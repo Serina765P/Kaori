@@ -15,6 +15,7 @@ import com.kaori.shared.core.playback.RepeatMode
 import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.core.playback.ScrobbleQueue
 import com.kaori.shared.core.playback.SeekMode
+import com.kaori.shared.core.settings.PlaybackPreferences
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -291,6 +292,46 @@ class KaoriAppControllerPlaybackTest {
     }
 
     @Test
+    fun scrobbleDisabledSkipsEnqueueAndKeepsPendingRecordsUntilManualFlush() = runTest {
+        val scrobbleCalls = MutableStateFlow(0)
+        val queue = ScrobbleQueue(InMemorySettingsStorage())
+        assertTrue(queue.enqueue(testServer.id, "t-pending", "old-session", 1L))
+        val engine = FakeAudioPlayerEngine(autoEmitOnLoad = true)
+        val track = realTrack("t-1", durationSeconds = 200)
+        val controller = createController(
+            engine = engine,
+            queue = listOf(track),
+            factory = testClientFactory(scrobbleCalls = scrobbleCalls),
+            scrobbleQueue = queue,
+            playbackPreferences = PlaybackPreferences(scrobbleEnabled = false),
+        )
+        try {
+            assertEquals(1, controller.state.value.scrobblePendingCount)
+            controller.playTrack(0)
+            controller.awaitState { it.playback.status == PlaybackStatus.Playing }
+
+            engine.emit(
+                PlaybackSnapshot(
+                    status = PlaybackStatus.Playing,
+                    positionMillis = 100_000L,
+                    durationMillis = 200_000L,
+                ),
+            )
+            controller.awaitState { it.playback.positionMillis == 100_000L }
+            withContext(Dispatchers.Default) { delay(120L) }
+            assertEquals(0, scrobbleCalls.value)
+            assertEquals(1, queue.pending.size)
+            assertEquals(1, controller.state.value.scrobblePendingCount)
+
+            controller.flushScrobbleQueue()
+            waitUntil { scrobbleCalls.value == 1 && queue.pending.isEmpty() }
+            controller.awaitState { it.scrobblePendingCount == 0 }
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun closeReleasesAudioEngine() {
         val engine = FakeAudioPlayerEngine()
         val controller = createController(
@@ -470,12 +511,14 @@ private fun createController(
     queue: List<Track>,
     factory: OpenSubsonicClientFactory,
     scrobbleQueue: ScrobbleQueue? = null,
+    playbackPreferences: PlaybackPreferences = PlaybackPreferences(),
 ): KaoriAppController = KaoriAppController(
     initialState = KaoriUiState(
         queue = queue,
         currentTrackIndex = 0,
         servers = listOf(testServer),
         activeServerId = testServer.id,
+        playbackPreferences = playbackPreferences,
     ),
     clientFactory = factory,
     audioEngine = engine,

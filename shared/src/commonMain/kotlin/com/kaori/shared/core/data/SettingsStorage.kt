@@ -6,6 +6,7 @@ import com.kaori.shared.core.playback.ReplayGainMode
 import com.kaori.shared.theme.AppearanceSettings
 import com.kaori.shared.theme.ThemeMode
 import com.kaori.shared.theme.generated.KaoriPaletteId
+import com.kaori.shared.theme.resolvedGlassBottomBarWidthFraction
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -36,6 +37,7 @@ data class PersistedAppearance(
     val amoledPureBlack: Boolean = false,
     val glassBottomBarEnabled: Boolean = true,
     val glassPanelsEnabled: Boolean = true,
+    val glassBottomBarWidthFraction: Float = 0.8f,
 ) {
     fun toAppearance(): AppearanceSettings = AppearanceSettings(
         themeMode = runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.System),
@@ -44,6 +46,7 @@ data class PersistedAppearance(
         amoledPureBlack = amoledPureBlack,
         glassBottomBarEnabled = glassBottomBarEnabled,
         glassPanelsEnabled = glassPanelsEnabled,
+        glassBottomBarWidthFraction = resolvedGlassBottomBarWidthFraction(glassBottomBarWidthFraction),
     )
 }
 
@@ -54,6 +57,7 @@ fun AppearanceSettings.toPersisted(): PersistedAppearance = PersistedAppearance(
     amoledPureBlack = amoledPureBlack,
     glassBottomBarEnabled = glassBottomBarEnabled,
     glassPanelsEnabled = glassPanelsEnabled,
+    glassBottomBarWidthFraction = resolvedGlassBottomBarWidthFraction(glassBottomBarWidthFraction),
 )
 
 @Serializable
@@ -63,10 +67,20 @@ data class PersistedSettings(
     val activeServerId: String? = null,
     val replayGainMode: String = ReplayGainMode.Smart.name,
     val replayGainPreAmpDb: Double = 0.0,
+    val replayGainFallbackPreAmpDb: Double = 0.0,
     val replayGainPreventClipping: Boolean = true,
     val audioCacheLimitBytes: Long = 0L,
     val artworkDynamicColorEnabled: Boolean = true,
     val transcodeMaxBitRate: Int = 0,
+    val transcodeFormat: String = "",
+    val scrobbleEnabled: Boolean = true,
+    val showLyricsTranslation: Boolean = true,
+    val lyricsFontScale: String = "Standard",
+    val lyricsAlignment: String = "Start",
+    val lyricsOffsetMillis: Long = 0L,
+    val lrclibFallbackEnabled: Boolean = true,
+    val coverCacheLimitBytes: Long = 256L * 1024 * 1024,
+    val autoSyncLibraryOnStart: Boolean = false,
 )
 
 class KaoriSettingsRepository(
