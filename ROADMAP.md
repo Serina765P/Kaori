@@ -1,6 +1,6 @@
 # Kaori Roadmap v2
 
-跨平台 Navidrome 客户端（KMP + CMP，Android `minSdk 29` & Desktop JVM 17）。目标计划以 GPL-3.0 开源。
+跨平台 Navidrome 客户端（KMP + CMP，Android `minSdk 29` & Desktop JVM 17）。以 GPL-3.0-or-later 开源。
 
 ## 基准与架构决策
 - **视觉设计**：Material 3 Expressive 柔和配色系统（4 层语义表面、固定填充 `primaryFixedDim`、内建 `Google Sans Flex` 字重阶梯、液态玻璃悬浮导航与面板）。

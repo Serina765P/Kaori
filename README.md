@@ -73,4 +73,4 @@ Kaori 在开发过程中移植或参考了以下开源项目的部分代码与�
 
 ## 许可证
 
-本项目计划以 **GNU General Public License v3.0（GPL-3.0）** 开源。
+Kaori 以 **GNU General Public License v3.0 或任何更高版本（GPL-3.0-or-later）** 开源发布，完整协议文本见 [LICENSE](LICENSE)。
