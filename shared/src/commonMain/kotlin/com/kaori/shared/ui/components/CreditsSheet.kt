@@ -64,7 +64,7 @@ fun CreditsSheet(
         if (groups.performers.isNotEmpty()) {
             add(
                 CreditSection(
-                    title = "声优 / 表演",
+                    title = "演唱",
                     entries = groups.performers.map {
                         CreditPerson(name = it.name, roleLabel = it.subRole?.takeIf(String::isNotBlank))
                     },

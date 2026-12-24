@@ -36,6 +36,8 @@ import com.kaori.shared.core.model.AlbumDiscSection
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.model.formatTotalDuration
 import com.kaori.shared.core.model.qualityBadges
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
@@ -156,6 +158,7 @@ fun AlbumDetailScreen(
                     }
 
                     else -> {
+                        val source = PlaybackSource(PlaybackSourceType.Album, album.id, album.name)
                         val multiDisc = album.isMultiDisc
                         val sections = album.discSections()
                         if (multiDisc) {
@@ -166,7 +169,7 @@ fun AlbumDetailScreen(
                                         onPlay = {
                                             val first = section.tracks.firstOrNull()
                                             if (first != null) {
-                                                controller.playTrack(first, section.tracks)
+                                                controller.playTrack(first, section.tracks, source = source)
                                             }
                                         },
                                     )
@@ -182,6 +185,7 @@ fun AlbumDetailScreen(
                                         state = state,
                                         controller = controller,
                                         queueContext = album.tracks,
+                                        source = source,
                                     )
                                 }
                             }
@@ -197,6 +201,7 @@ fun AlbumDetailScreen(
                                     state = state,
                                     controller = controller,
                                     queueContext = album.tracks,
+                                    source = source,
                                 )
                             }
                         }
@@ -259,6 +264,7 @@ private fun AlbumTrackRow(
     state: KaoriUiState,
     controller: KaoriAppController,
     queueContext: List<Track>,
+    source: PlaybackSource,
 ) {
     val scheme = MaterialTheme.colorScheme
     TrackRow(
@@ -268,7 +274,7 @@ private fun AlbumTrackRow(
         showArtwork = false,
         indexLabel = indexLabel,
         showDivider = true,
-        onClick = { controller.playTrack(track, queueContext) },
+        onClick = { controller.playTrack(track, queueContext, source = source) },
         trailing = {
             Box(
                 modifier = Modifier

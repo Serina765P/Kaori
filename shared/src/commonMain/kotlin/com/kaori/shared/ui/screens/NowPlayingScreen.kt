@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.Lyrics
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.core.model.activeGroupIndexAt
 import com.kaori.shared.core.model.qualityBadges
 import com.kaori.shared.core.playback.PlaybackStatus
 import com.kaori.shared.core.playback.RepeatMode
@@ -487,7 +488,7 @@ private fun CoverArtDisplay(
         border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
     ) {
         ArtworkCover(
-            artworkUrl = track.artworkUrl,
+            artworkUrl = track.highResArtworkUrl?.takeIf { it.isNotBlank() } ?: track.artworkUrl,
             contentDescription = "${track.title} 封面",
             modifier = Modifier.fillMaxSize(),
             size = null,
@@ -799,8 +800,9 @@ private fun SyncedLyricsPanel(
         return
     }
 
+    val groups = remember(lyrics) { lyrics.displayGroups() }
     val listState = rememberLazyListState()
-    val activeIndex = resolveActiveLyricIndex(lyrics, positionMillis)
+    val activeIndex = groups.activeGroupIndexAt(positionMillis, lyrics.offsetMillis)
 
     LaunchedEffect(activeIndex, lyrics) {
         if (lyrics.synced && activeIndex >= 0) {
@@ -816,26 +818,23 @@ private fun SyncedLyricsPanel(
         verticalArrangement = Arrangement.spacedBy(if (lyrics.synced) 14.dp else 10.dp),
     ) {
         itemsIndexed(
-            items = lyrics.lines,
-            key = { index, line -> "$index-${line.startMillis ?: -1L}-${line.text.hashCode()}" },
-        ) { index, line ->
+            items = groups,
+            key = { index, group -> "$index-${group.startMillis ?: -1L}-${group.primaryText.hashCode()}" },
+        ) { index, group ->
             if (lyrics.synced) {
                 val active = index == activeIndex
-                val textColor by animateColorAsState(
+                val primaryColor by animateColorAsState(
                     targetValue = if (active) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.62f),
                     animationSpec = tween(180),
                     label = "LyricLineColor",
                 )
-                val startMillis = line.startMillis
-                Text(
-                    text = line.text.ifBlank { " " },
-                    style = if (active) {
-                        MaterialTheme.typography.titleLarge
-                    } else {
-                        MaterialTheme.typography.titleMedium
-                    },
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = textColor,
+                val secondaryColor by animateColorAsState(
+                    targetValue = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    animationSpec = tween(180),
+                    label = "LyricTranslationColor",
+                )
+                val startMillis = group.startMillis
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
@@ -847,10 +846,34 @@ private fun SyncedLyricsPanel(
                             },
                         )
                         .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                ) {
+                    Text(
+                        text = group.primaryText.ifBlank { " " },
+                        style = if (active) {
+                            MaterialTheme.typography.titleLarge
+                        } else {
+                            MaterialTheme.typography.titleMedium
+                        },
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = primaryColor,
+                    )
+                    group.secondaryText?.let { secondary ->
+                        Text(
+                            text = secondary,
+                            style = if (active) {
+                                MaterialTheme.typography.titleMedium
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = secondaryColor,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
             } else {
                 Text(
-                    text = line.text,
+                    text = group.primaryText,
                     style = MaterialTheme.typography.bodyLarge,
                     color = scheme.onSurface,
                     modifier = Modifier

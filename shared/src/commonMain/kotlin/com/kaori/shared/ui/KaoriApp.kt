@@ -14,8 +14,12 @@ import com.kaori.shared.core.data.KaoriSettingsRepository
 import com.kaori.shared.core.data.createPlatformSettingsStorage
 import com.kaori.shared.core.data.createScrobbleQueueStorage
 import com.kaori.shared.core.index.ContributorIndex
+import com.kaori.shared.core.index.LibraryCatalogStore
 import com.kaori.shared.core.index.createContributorIndexStorage
+import com.kaori.shared.core.index.createLibraryCatalogStorage
+import com.kaori.shared.core.playback.PlaybackSessionStore
 import com.kaori.shared.core.playback.ScrobbleQueue
+import com.kaori.shared.core.playback.createPlaybackSessionStorage
 import com.kaori.shared.core.playback.createPlatformAudioPlayerEngine
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriUiState
@@ -34,6 +38,8 @@ fun KaoriApp(
     }
     val settingsRepository = remember { KaoriSettingsRepository(createPlatformSettingsStorage()) }
     val contributorIndex = remember { ContributorIndex(createContributorIndexStorage()) }
+    val libraryCatalogStore = remember { LibraryCatalogStore(createLibraryCatalogStorage()) }
+    val playbackSessionStore = remember { PlaybackSessionStore(createPlaybackSessionStorage()) }
     val audioEngine = remember { createPlatformAudioPlayerEngine() }
     val scrobbleQueue = remember { ScrobbleQueue(createScrobbleQueueStorage()) }
     val audioCacheManager = remember {
@@ -41,7 +47,15 @@ fun KaoriApp(
             fileSystem = createPlatformAudioCacheFileSystem(),
         )
     }
-    val controller = remember(initialState, audioEngine, scrobbleQueue, contributorIndex, audioCacheManager) {
+    val controller = remember(
+        initialState,
+        audioEngine,
+        scrobbleQueue,
+        contributorIndex,
+        audioCacheManager,
+        libraryCatalogStore,
+        playbackSessionStore,
+    ) {
         KaoriAppController(
             initialState = initialState,
             settingsRepository = settingsRepository,
@@ -49,6 +63,8 @@ fun KaoriApp(
             scrobbleQueue = scrobbleQueue,
             contributorIndex = contributorIndex,
             audioCacheManager = audioCacheManager,
+            libraryCatalogStore = libraryCatalogStore,
+            playbackSessionStore = playbackSessionStore,
         )
     }
     DisposableEffect(controller) {

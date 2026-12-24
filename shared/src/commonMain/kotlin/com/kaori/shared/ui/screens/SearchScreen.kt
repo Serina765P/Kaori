@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.index.ContributorIndex
 import com.kaori.shared.core.model.Album
 import com.kaori.shared.core.model.Artist
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
@@ -201,7 +203,13 @@ fun SearchScreen(
                                 active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
                                 showDivider = true,
-                                onClick = { controller.playTrack(track, allTracks) },
+                                onClick = {
+                                    controller.playTrack(
+                                        track,
+                                        allTracks,
+                                        source = PlaybackSource(PlaybackSourceType.Search, trimmed, trimmed),
+                                    )
+                                },
                                 trailing = {
                                     TrackMoreButton(onClick = { controller.openCredits(track) })
                                 },
@@ -228,7 +236,13 @@ fun SearchScreen(
                                 active = state.currentTrack?.id == track.id,
                                 isPlaying = state.isPlaying,
                                 showDivider = true,
-                                onClick = { controller.playTrack(track, allTracks) },
+                                onClick = {
+                                    controller.playTrack(
+                                        track,
+                                        allTracks,
+                                        source = PlaybackSource(PlaybackSourceType.Search, trimmed, trimmed),
+                                    )
+                                },
                                 trailing = {
                                     if (roleLabels.isNotEmpty()) {
                                         Row(
@@ -393,7 +407,7 @@ private fun creditRoleLabels(roles: Set<String>): List<String> = buildList {
     if (ContributorIndex.ROLE_COMPOSER in roles) add("作曲")
     if (ContributorIndex.ROLE_LYRICIST in roles) add("作词")
     if (ContributorIndex.ROLE_ARRANGER in roles) add("编曲")
-    if (ContributorIndex.ROLE_PERFORMER in roles) add("声优")
+    if (ContributorIndex.ROLE_PERFORMER in roles) add("演唱")
     if (ContributorIndex.ROLE_IDOL in roles) add("歌手")
     if (ContributorIndex.ROLE_OTHER in roles) add("其他")
 }

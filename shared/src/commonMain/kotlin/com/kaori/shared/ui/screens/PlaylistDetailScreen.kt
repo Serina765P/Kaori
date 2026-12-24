@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.Track
 import com.kaori.shared.core.model.formatTotalDuration
+import com.kaori.shared.core.playback.PlaybackSource
+import com.kaori.shared.core.playback.PlaybackSourceType
 import com.kaori.shared.state.KaoriAppController
 import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
@@ -304,7 +306,11 @@ private fun PlaylistHero(
                     label = "播放全部",
                     selected = false,
                     onClick = {
-                        controller.playTrack(playlist.tracks.first(), playlist.tracks)
+                        controller.playTrack(
+                            playlist.tracks.first(),
+                            playlist.tracks,
+                            source = PlaybackSource(PlaybackSourceType.Playlist, playlist.id, playlist.name),
+                        )
                     },
                 )
             }
@@ -327,7 +333,13 @@ private fun PlaylistTrackRow(
         isPlaying = state.isPlaying,
         showArtwork = true,
         showDivider = true,
-        onClick = { controller.playTrack(track, playlist.tracks) },
+        onClick = {
+            controller.playTrack(
+                track,
+                playlist.tracks,
+                source = PlaybackSource(PlaybackSourceType.Playlist, playlist.id, playlist.name),
+            )
+        },
         trailing = {
             Box(
                 modifier = Modifier

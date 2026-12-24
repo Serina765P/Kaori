@@ -1133,6 +1133,94 @@ class OpenSubsonicClientTest {
         assertEquals(albumArt, sections[1].artworkUrl)
         assertEquals(listOf("t-3"), sections[1].tracks.map { it.id })
     }
+
+    @Test
+    fun getAllAlbumsPaginatesPastFiveHundredUntilShortPage() = runTest {
+        val totalAlbums = 1_200
+        val server = RecordedClient { request ->
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val size = request.url.parameters["size"]?.toIntOrNull() ?: 500
+            val end = minOf(offset + size, totalAlbums)
+            val page = (offset until end).joinToString(",") { index ->
+                """{"id":"al-${index + 1}","name":"Album ${index + 1}","coverArt":"cover-${index + 1}"}"""
+            }
+            HttpStatusCode.OK to envelope(payload = """"albumList2":{"album":[$page]}""")
+        }
+
+        val albums = server.client.getAllAlbums()
+
+        assertEquals(totalAlbums, albums.size)
+        assertEquals("al-1", albums.first().id)
+        assertEquals("al-1200", albums.last().id)
+        assertEquals(
+            listOf("0", "500", "1000"),
+            server.requests.map { it.url.parameters["offset"].orEmpty() },
+        )
+        assertTrue(
+            server.requests.all { request ->
+                request.url.encodedPath == "/rest/getAlbumList2" &&
+                    request.url.parameters["type"] == "alphabeticalByName" &&
+                    request.url.parameters["size"] == "500"
+            },
+        )
+        assertTrue(assertNotNull(albums.first().artworkUrl).contains("size=400"))
+        assertTrue(assertNotNull(albums.first().highResArtworkUrl).contains("size=1000"))
+    }
+
+    @Test
+    fun getAllAlbumsStopsAtSafetyPageCapWithTinyPages() = runTest {
+        val server = RecordedClient { request ->
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val album = """{"id":"al-$offset","name":"Album $offset"}"""
+            HttpStatusCode.OK to envelope(payload = """"albumList2":{"album":[$album]}""")
+        }
+
+        val albums = server.client.getAllAlbums(pageSize = 1)
+
+        assertEquals(50, server.requests.size)
+        assertEquals(50, albums.size)
+        assertEquals(
+            (0 until 50).map { it.toString() },
+            server.requests.map { it.url.parameters["offset"].orEmpty() },
+        )
+    }
+
+    @Test
+    fun mappersAssignHighResArtworkUrlsAndKeepThumbnailListUrls() = runTest {
+        val server = RecordedClient { _ ->
+            HttpStatusCode.OK to envelope(
+                payload = """
+                    "album":{
+                      "id":"al-hi","name":"High Res","artist":"Artist","coverArt":"cover-hi","songCount":1,
+                      "duration":200,
+                      "discTitles":[{"disc":1,"title":"Disc 1","coverArt":"disc-cover"}],
+                      "song":[
+                        {"id":"t-hi","title":"Track","artist":"Artist","album":"High Res",
+                         "albumId":"al-hi","coverArt":"cover-hi","duration":200}
+                      ]
+                    }
+                """.trimIndent(),
+            )
+        }
+
+        val album = server.client.getAlbum("al-hi")
+        val track = album.tracks.single()
+
+        val albumArtwork = assertNotNull(album.artworkUrl)
+        val albumArtworkHighRes = assertNotNull(album.highResArtworkUrl)
+        assertTrue(albumArtwork.contains("size=400"))
+        assertTrue(albumArtworkHighRes.contains("size=1000"))
+        assertTrue(albumArtwork != albumArtworkHighRes)
+
+        val trackArtwork = assertNotNull(track.artworkUrl)
+        val trackArtworkHighRes = assertNotNull(track.highResArtworkUrl)
+        assertTrue(trackArtwork.contains("size=200"))
+        assertTrue(trackArtworkHighRes.contains("size=1000"))
+        assertTrue(trackArtwork != trackArtworkHighRes)
+
+        val discArtwork = assertNotNull(album.discTitles.single().artworkUrl)
+        assertTrue(discArtwork.contains("size=400"))
+    }
 }
 
 private class RecordedClient(

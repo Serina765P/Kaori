@@ -23,6 +23,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+internal data class ReconnectedMediaMetadata(
+    val mediaId: String,
+    val title: String?,
+    val artist: String?,
+    val albumTitle: String?,
+    val artworkUri: String?,
+    val durationMillis: Long,
+)
+
 internal class AndroidAudioPlayerEngine(
     private val context: Context,
 ) : AudioPlayerEngine {
@@ -30,18 +39,29 @@ internal class AndroidAudioPlayerEngine(
     private val _state = MutableStateFlow(PlaybackSnapshot())
     override val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
 
+    private val _reconnectedMedia = MutableStateFlow<ReconnectedMediaMetadata?>(null)
+    val reconnectedMedia: StateFlow<ReconnectedMediaMetadata?> = _reconnectedMedia.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var isConnecting: Boolean = false
+    @Volatile
     private var isReleased: Boolean = false
     private val pendingCommands = ArrayDeque<(MediaController) -> Unit>()
 
     private var currentRequest: PlaybackRequest? = null
     private var timeOffsetMillis: Long = 0L
     private var currentVolume: Float = 1f
+    private var hasExplicitVolume: Boolean = false
     private var lastErrorMessage: String? = null
     private var isLoadingRequest: Boolean = false
     private var pollJob: Job? = null
+
+    init {
+        scope.launch {
+            ensureConnected()
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -71,6 +91,17 @@ internal class AndroidAudioPlayerEngine(
 
         override fun onVolumeChanged(volume: Float) {
             currentVolume = volume.coerceIn(0f, 1f)
+            updateSnapshotFromController()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            syncReconnectedMediaFromController()
+            updateSnapshotFromController()
+            syncPolling()
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            syncReconnectedMediaFromController()
             updateSnapshotFromController()
         }
 
@@ -122,8 +153,11 @@ internal class AndroidAudioPlayerEngine(
                     ?.takeIf { it.isNotBlank() }
                     ?.let { metadataBuilder.setArtworkUri(Uri.parse(it)) }
 
+                val customCacheKey = KaoriAndroidAudioCache.buildCacheKey(request)
+                    ?: KaoriAndroidAudioCache.noCacheKey(request.track.id)
                 val mediaItem = MediaItem.Builder()
                     .setMediaId(request.track.id)
+                    .setCustomCacheKey(customCacheKey)
                     .setUri(Uri.parse(request.streamUrl))
                     .setMediaMetadata(metadataBuilder.build())
                     .build()
@@ -137,6 +171,7 @@ internal class AndroidAudioPlayerEngine(
                 player.setMediaItem(mediaItem, startPos)
                 player.prepare()
                 player.playWhenReady = autoPlay
+                syncReconnectedMediaFromController()
                 updateSnapshotFromController()
                 syncPolling()
             }
@@ -196,13 +231,16 @@ internal class AndroidAudioPlayerEngine(
     override fun seekTo(positionMillis: Long) {
         scope.launch {
             if (isReleased) return@launch
-            val request = currentRequest ?: return@launch
-            val safeTarget = positionMillis.coerceAtLeast(0L)
-            if (!request.acceptRanges) {
+            val request = currentRequest
+            if (request != null && !request.acceptRanges) {
                 // Non-Range streams require a reload with timeOffsetSeconds (handled at controller layer).
                 return@launch
             }
+            val safeTarget = positionMillis.coerceAtLeast(0L)
             withController { player ->
+                if (request == null && (player.currentMediaItem == null || !player.isCurrentMediaItemSeekable)) {
+                    return@withController
+                }
                 player.seekTo(safeTarget)
                 updateSnapshotFromController()
             }
@@ -213,6 +251,7 @@ internal class AndroidAudioPlayerEngine(
         val clamped = volume.coerceIn(0f, 1f)
         scope.launch {
             if (isReleased) return@launch
+            hasExplicitVolume = true
             currentVolume = clamped
             _state.value = _state.value.copy(volume = clamped)
             val active = controller
@@ -223,12 +262,13 @@ internal class AndroidAudioPlayerEngine(
     }
 
     override fun release() {
+        if (isReleased) return
+        isReleased = true
         scope.launch {
-            if (isReleased) return@launch
-            isReleased = true
             pendingCommands.clear()
             pollJob?.cancel()
             pollJob = null
+            // Disconnect MediaController WITHOUT stopping KaoriMediaSessionService playback.
             controller?.removeListener(playerListener)
             controller = null
             controllerFuture?.let { future ->
@@ -278,14 +318,40 @@ internal class AndroidAudioPlayerEngine(
                 }
                 controller = resolved
                 resolved.addListener(playerListener)
-                resolved.volume = currentVolume
+                if (pendingCommands.isEmpty() && !hasExplicitVolume) {
+                    currentVolume = resolved.volume.coerceIn(0f, 1f)
+                } else {
+                    resolved.volume = currentVolume
+                }
                 while (pendingCommands.isNotEmpty() && !isReleased) {
                     pendingCommands.removeFirst().invoke(resolved)
                 }
+                syncReconnectedMediaFromController()
                 updateSnapshotFromController()
                 syncPolling()
             },
             context.mainExecutor,
+        )
+    }
+
+    private fun syncReconnectedMediaFromController() {
+        val player = controller ?: return
+        val mediaItem = player.currentMediaItem
+        if (mediaItem == null) {
+            _reconnectedMedia.value = null
+            return
+        }
+        val metadata = mediaItem.mediaMetadata
+        val rawDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        val trackDurationMillis = currentRequest?.track?.durationSeconds?.coerceAtLeast(0)?.times(1000L) ?: 0L
+        val durationMillis = if (rawDuration > 0L) rawDuration else trackDurationMillis
+        _reconnectedMedia.value = ReconnectedMediaMetadata(
+            mediaId = mediaItem.mediaId,
+            title = metadata.title?.toString(),
+            artist = metadata.artist?.toString(),
+            albumTitle = metadata.albumTitle?.toString(),
+            artworkUri = metadata.artworkUri?.toString(),
+            durationMillis = durationMillis,
         )
     }
 

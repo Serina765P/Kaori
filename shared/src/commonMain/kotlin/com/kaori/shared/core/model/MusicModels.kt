@@ -1,6 +1,7 @@
 package com.kaori.shared.core.model
 
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
 
 @Serializable
 data class ArtistRef(
@@ -77,6 +78,7 @@ data class Track(
     val contributors: List<Contributor> = emptyList(),
     val displayComposer: String? = null,
     val replayGain: ReplayGainInfo? = null,
+    val highResArtworkUrl: String? = null,
 ) {
     val durationLabel: String
         get() {
@@ -148,6 +150,7 @@ data class Album(
     val discTitles: List<DiscTitle> = emptyList(),
     val artists: List<ArtistRef> = emptyList(),
     val displayArtist: String? = null,
+    val highResArtworkUrl: String? = null,
 ) {
     val subtitle: String
         get() = listOfNotNull(
@@ -223,6 +226,14 @@ data class LyricLine(
     val text: String,
 )
 
+data class LyricDisplayGroup(
+    val startMillis: Long?,
+    val endMillis: Long?,
+    val primaryText: String,
+    val secondaryText: String? = null,
+    val lineIndexes: List<Int> = emptyList(),
+)
+
 data class Lyrics(
     val lines: List<LyricLine>,
     val synced: Boolean = false,
@@ -234,6 +245,74 @@ data class Lyrics(
 ) {
     val plainText: String
         get() = lines.joinToString("\n") { it.text }
+
+    fun displayGroups(sameTimeToleranceMillis: Long = 250L): List<LyricDisplayGroup> {
+        if (lines.isEmpty()) return emptyList()
+        if (!synced) {
+            return lines.mapIndexed { index, line ->
+                LyricDisplayGroup(
+                    startMillis = line.startMillis,
+                    endMillis = line.endMillis,
+                    primaryText = line.text,
+                    lineIndexes = listOf(index),
+                )
+            }
+        }
+        val tolerance = sameTimeToleranceMillis.coerceAtLeast(0L)
+        val groups = ArrayList<LyricDisplayGroup>()
+        var index = 0
+        while (index < lines.size) {
+            val first = lines[index]
+            val firstStart = first.startMillis
+            val indexes = ArrayList<Int>()
+            indexes += index
+            var cursor = index + 1
+            if (firstStart != null) {
+                while (cursor < lines.size) {
+                    val nextStart = lines[cursor].startMillis ?: break
+                    if (abs(nextStart - firstStart) <= tolerance) {
+                        indexes += cursor
+                        cursor++
+                    } else {
+                        break
+                    }
+                }
+            }
+            val groupLines = indexes.map { lines[it] }
+            val secondary = if (groupLines.size > 1) {
+                groupLines.drop(1).joinToString("\n") { it.text }
+            } else {
+                null
+            }
+            groups += LyricDisplayGroup(
+                startMillis = firstStart,
+                endMillis = groupLines.mapNotNull { it.endMillis }.maxOrNull(),
+                primaryText = first.text,
+                secondaryText = secondary,
+                lineIndexes = indexes.toList(),
+            )
+            index = cursor
+        }
+        return groups
+    }
+}
+
+fun List<LyricDisplayGroup>.activeGroupIndexAt(
+    positionMillis: Long,
+    offsetMillis: Long = 0L,
+): Int {
+    if (isEmpty()) return -1
+    val effective = positionMillis + offsetMillis
+    var active = -1
+    for (index in indices) {
+        val start = this[index].startMillis ?: continue
+        if (start <= effective) {
+            active = index
+        } else if (active >= 0) {
+            break
+        }
+    }
+    return active
 }
 
 data class SearchResult(

@@ -3,6 +3,7 @@ package com.kaori.shared.core.playback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.PlaybackEvent
 import org.openani.mediamp.PlayerState
@@ -59,6 +61,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     private var player: JvmMpvMediampPlayer? = null
     private var observationJobs: List<Job> = emptyList()
     private var loadJob: Job? = null
+    private var cacheJob: Job? = null
     @Volatile
     private var isReleased: Boolean = false
 
@@ -77,6 +80,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
         scope.launch {
             if (isReleased) return@launch
             loadJob?.cancel()
+            cacheJob?.cancel()
+            cacheJob = null
             currentRequest = request
             timeOffsetMillis = if (request.acceptRanges) {
                 0L
@@ -118,13 +123,27 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
             loadJob = scope.launch {
                 try {
+                    val cacheKey = DesktopAudioStreamCache.buildCacheKey(request)
+                    val cachedUri = if (cacheKey != null) {
+                        withContext(Dispatchers.IO) {
+                            DesktopAudioStreamCache.lookupCachedFileUri(cacheKey)
+                        }
+                    } else {
+                        null
+                    }
+                    val targetUri = cachedUri ?: request.streamUrl
                     activePlayer.features[AudioLevelController.Key]?.setVolume(currentVolume)
                     activePlayer.setMediaData(
-                        data = UriMediaData(uri = request.streamUrl),
+                        data = UriMediaData(uri = targetUri),
                         playWhenReady = autoPlay,
                         startPositionMillis = startPos,
                     )
                     updateSnapshot()
+                    if (cacheKey != null && cachedUri == null) {
+                        cacheJob = scope.launch(Dispatchers.IO) {
+                            DesktopAudioStreamCache.downloadAndCache(cacheKey, request.streamUrl)
+                        }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -168,6 +187,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
             if (isReleased) return@launch
             loadJob?.cancel()
             loadJob = null
+            cacheJob?.cancel()
+            cacheJob = null
             isLoadingRequest = false
             lastErrorMessage = null
             timeOffsetMillis = 0L
@@ -219,6 +240,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
         scope.launch {
             loadJob?.cancel()
             loadJob = null
+            cacheJob?.cancel()
+            cacheJob = null
             observationJobs.forEach { it.cancel() }
             observationJobs = emptyList()
             val activePlayer = player

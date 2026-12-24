@@ -136,6 +136,31 @@ class OpenSubsonicClient(
         return payload.albumList2?.albums.orEmpty().map { it.toDomain(coverUrlBuilder) }
     }
 
+    suspend fun getAllAlbums(pageSize: Int = 500): List<Album> {
+        val effectivePageSize = pageSize.coerceIn(1, 500)
+        val collected = LinkedHashMap<String, Album>()
+        var offset = 0
+        var pageCount = 0
+        while (pageCount < MAX_ALBUM_PAGES) {
+            val batch = getAlbumList2(
+                type = AlbumListType.AlphabeticalByName,
+                size = effectivePageSize,
+                offset = offset,
+            )
+            if (batch.isEmpty()) break
+            var added = 0
+            batch.forEach { album ->
+                if (album.id.isNotBlank() && collected.put(album.id, album) == null) {
+                    added++
+                }
+            }
+            offset += batch.size
+            pageCount++
+            if (batch.size < effectivePageSize || added == 0) break
+        }
+        return collected.values.toList()
+    }
+
     suspend fun getArtists(): List<Artist> {
         val payload = execute("getArtists")
         return payload.artists?.index?.flatMap { it.artists }.orEmpty().map { it.toDomain(coverUrlBuilder) }
@@ -477,6 +502,7 @@ class OpenSubsonicClient(
     companion object {
         const val API_VERSION = "1.16.1"
         const val CLIENT_NAME = "Kaori"
+        private const val MAX_ALBUM_PAGES = 50
     }
 }
 

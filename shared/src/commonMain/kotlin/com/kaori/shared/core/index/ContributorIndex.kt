@@ -67,20 +67,28 @@ private data class PersistedServerIndex(
 class ContributorIndex(
     private val storage: KaoriSettingsStorage = createContributorIndexStorage(),
     coverUrlProvider: (String?, Int?) -> String? = { _, _ -> null },
+    highResCoverUrlBuilder: ((String?, Int?) -> String?)? = null,
 ) {
     private val lock = Any()
     private var loaded = false
+    private var dirty = false
     private var coverUrlProvider: (String?, Int?) -> String? = coverUrlProvider
+    private var highResCoverUrlProvider: (String?, Int?) -> String? =
+        highResCoverUrlBuilder ?: coverUrlProvider
+    private val usesDefaultHighResProvider: Boolean = highResCoverUrlBuilder == null
     private val serverStates = LinkedHashMap<String, ServerState>()
     private val inverted = LinkedHashMap<String, MutableMap<String, MutableMap<String, MutableSet<String>>>>()
 
     fun updateCoverUrlProvider(provider: (String?, Int?) -> String?) {
         synchronizedBlock(lock) {
             coverUrlProvider = provider
+            if (usesDefaultHighResProvider) {
+                highResCoverUrlProvider = provider
+            }
         }
     }
 
-    fun upsertTracks(serverId: String, tracks: List<Track>) {
+    fun upsertTracks(serverId: String, tracks: List<Track>, persist: Boolean = true) {
         if (serverId.isBlank() || tracks.isEmpty()) return
         synchronizedBlock(lock) {
             ensureLoadedLocked()
@@ -97,7 +105,10 @@ class ContributorIndex(
                 addIndexedTrackToInverted(personIndex, summary)
                 changed = true
             }
-            if (changed) persistLocked()
+            if (changed) {
+                dirty = true
+                if (persist) persistLocked()
+            }
         }
     }
 
@@ -178,12 +189,34 @@ class ContributorIndex(
         }
     }
 
-    fun markAlbumIndexed(serverId: String, albumId: String) {
+    fun markAlbumIndexed(serverId: String, albumId: String, persist: Boolean = true) {
         if (serverId.isBlank() || albumId.isBlank()) return
         synchronizedBlock(lock) {
             ensureLoadedLocked()
             val state = serverStates.getOrPut(serverId) { ServerState() }
             if (state.indexedAlbumIds.add(albumId)) {
+                dirty = true
+                if (persist) persistLocked()
+            }
+        }
+    }
+
+    fun clearIndexedAlbumIds(serverId: String) {
+        if (serverId.isBlank()) return
+        synchronizedBlock(lock) {
+            ensureLoadedLocked()
+            val state = serverStates[serverId] ?: return@synchronizedBlock
+            if (state.indexedAlbumIds.isNotEmpty()) {
+                state.indexedAlbumIds.clear()
+                dirty = true
+                persistLocked()
+            }
+        }
+    }
+
+    fun flush() {
+        synchronizedBlock(lock) {
+            if (loaded && dirty) {
                 persistLocked()
             }
         }
@@ -203,6 +236,7 @@ class ContributorIndex(
     private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
+        dirty = false
         val raw = storage.read()?.takeIf { it.isNotBlank() } ?: return
         val snapshot = runCatching {
             KaoriJson.decodeFromString<ContributorIndexSnapshot>(raw)
@@ -232,7 +266,9 @@ class ContributorIndex(
             },
         )
         val encoded = KaoriJson.encodeToString(snapshot)
-        runCatching { storage.write(encoded) }
+        if (runCatching { storage.write(encoded) }.isSuccess) {
+            dirty = false
+        }
     }
 
     private fun addIndexedTrackToInverted(
@@ -291,32 +327,34 @@ class ContributorIndex(
         }
     }
 
-    private fun IndexedTrack.toTrack(): Track = Track(
-        id = id,
-        title = title,
-        artist = artist,
-        album = album,
-        albumId = albumId,
-        durationSeconds = durationSeconds,
-        year = year,
-        genre = genre,
-        trackNumber = trackNumber,
-        discNumber = discNumber,
-        coverArtId = coverArtId,
-        artworkUrl = coverArtId
-            ?.takeIf { it.isNotBlank() }
-            ?.let { coverUrlProvider(it, 200) },
-        suffix = suffix,
-        bitRate = bitRate,
-        sampleRate = sampleRate,
-        bitDepth = bitDepth,
-        channels = channels,
-        starred = starred,
-        displayArtist = displayArtist,
-        artists = idols,
-        contributors = performers + composers + lyricists + arrangers + others,
-        replayGain = replayGain,
-    )
+    private fun IndexedTrack.toTrack(): Track {
+        val coverId = coverArtId?.takeIf { it.isNotBlank() }
+        return Track(
+            id = id,
+            title = title,
+            artist = artist,
+            album = album,
+            albumId = albumId,
+            durationSeconds = durationSeconds,
+            year = year,
+            genre = genre,
+            trackNumber = trackNumber,
+            discNumber = discNumber,
+            coverArtId = coverArtId,
+            artworkUrl = coverId?.let { coverUrlProvider(it, 200) },
+            highResArtworkUrl = coverId?.let { highResCoverUrlProvider(it, 1000) },
+            suffix = suffix,
+            bitRate = bitRate,
+            sampleRate = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels,
+            starred = starred,
+            displayArtist = displayArtist,
+            artists = idols,
+            contributors = performers + composers + lyricists + arrangers + others,
+            replayGain = replayGain,
+        )
+    }
 
     private fun Track.toIndexedTrack(): IndexedTrack {
         val credits = creditGroups()

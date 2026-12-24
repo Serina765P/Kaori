@@ -128,6 +128,7 @@ class ContributorIndexTest {
         assertTrue(raw.contains("井口裕香"))
         assertTrue(raw.contains("replayGain"))
         assertFalse(raw.contains("artworkUrl"))
+        assertFalse(raw.contains("highResArtworkUrl"))
         assertFalse(raw.contains("streamUrl"))
         assertFalse(raw.contains("getCoverArt"))
         assertFalse(raw.contains("nds_secret_key"))
@@ -146,6 +147,7 @@ class ContributorIndexTest {
         val restoredTrack = restored.findByPerson("srv-1", "井口裕香").single()
         assertEquals("恋だもん", restoredTrack.title)
         assertEquals("https://cover.example.test/cover-koi?size=200", restoredTrack.artworkUrl)
+        assertEquals("https://cover.example.test/cover-koi?size=1000", restoredTrack.highResArtworkUrl)
         assertEquals(1.061983, restoredTrack.replayGain?.trackPeak)
         assertEquals(2017, restoredTrack.year)
         assertEquals(3, restoredTrack.trackNumber)
@@ -160,6 +162,36 @@ class ContributorIndexTest {
         assertTrue(restored.stats("srv-1").indexedAlbumIds.isEmpty())
         assertTrue(restored.findByPerson("srv-1", "井口裕香").isEmpty())
         assertFalse(storage.read().orEmpty().contains("井口裕香"))
+    }
+
+    @Test
+    fun customHighResCoverUrlBuilderOverridesDefaultAndBatchFlushPersistsOnce() {
+        val storage = InMemorySettingsStorage()
+        val index = ContributorIndex(
+            storage = storage,
+            coverUrlProvider = { id, size -> "thumb/$id?size=$size" },
+            highResCoverUrlBuilder = { id, size -> "hi/$id?size=$size" },
+        )
+        index.upsertTracks("srv-1", listOf(koiTrack, ratTrack), persist = false)
+        index.markAlbumIndexed("srv-1", "al-million", persist = false)
+        assertNull(storage.read())
+
+        index.flush()
+        assertNotNull(storage.read())
+
+        val restored = ContributorIndex(
+            storage = storage,
+            coverUrlProvider = { id, size -> "thumb/$id?size=$size" },
+            highResCoverUrlBuilder = { id, size -> "hi/$id?size=$size" },
+        )
+        val track = restored.findByPerson("srv-1", "井口裕香").single()
+        assertTrue(assertNotNull(track.artworkUrl).startsWith("thumb/cover-koi"))
+        assertTrue(assertNotNull(track.highResArtworkUrl).startsWith("hi/cover-koi"))
+        assertTrue(assertNotNull(track.highResArtworkUrl).contains("size=1000"))
+
+        restored.clearIndexedAlbumIds("srv-1")
+        assertTrue(restored.stats("srv-1").indexedAlbumIds.isEmpty())
+        assertEquals(2, restored.stats("srv-1").trackCount)
     }
 
     private companion object {
