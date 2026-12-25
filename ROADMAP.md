@@ -113,4 +113,4 @@
 - [x] 建立 Android 三 ABI 与 Windows x64 的 GitHub Actions 构建、测试、产物校验和发布流程。
 - [x] README 使用应用标志，补充下载方式与发行平台说明。
 - [x] 核对 Android 签名身份，创建并保存长期密钥，配置 Actions Secrets 与证书指纹；主分支测试版与正式版共用签名以支持覆盖安装。
-- [ ] 完成首次云端构建，校验签名与安装包后发布 `0.1.0`。
+- [x] 完成首次云端构建、签名与安装包校验，发布 [`0.1.0`](https://github.com/Serina765P/Kaori/releases/tag/v0.1.0)，Android 构建号为 `4`。
