@@ -1340,9 +1340,9 @@ private fun AboutSettingsPage(
                         isBottom = false,
                     )
                     AttributionRow(
-                        title = "PiliNara (Starfallan)",
-                        license = "GPL-3.0-or-later",
-                        description = "Material 3 原生 FadeForwards 与预测性返回页面转场的时长与曲线参数参考。",
+                        title = "amlv (dokar3)",
+                        license = "Apache-2.0",
+                        description = "歌词行位置补偿与逐行跟随的交互思路参考。",
                         isTop = false,
                         isBottom = false,
                     )

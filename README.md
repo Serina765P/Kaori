@@ -57,7 +57,7 @@ Kaori 在开发过程中移植或参考了以下开源项目的部分代码与�
 |---|---|---|
 | [`Kyant0/AndroidLiquidGlass`](https://github.com/Kyant0/AndroidLiquidGlass)（`backdrop` / `shapes`） | Apache-2.0 | 液态玻璃底栏渲染、`DampedDragAnimation`、`InteractiveHighlight`、`LiquidBottomTabs` 透镜气泡与折射采样管线 |
 | [`happycola233/BiliTools`](https://github.com/happycola233/BiliTools) | GPL-3.0 | 柔和主题 4 层语义表面与固定填充配色思路、分段列表卡片规范、液态玻璃默认光学参数与手势/上拽形变（`LiquidPullAnimation`、`LiquidTabGestures`）、部分 Rounded 图标路径与滚动条交互 |
-| [`Starfallan/PiliNara`](https://github.com/Starfallan/PiliNara) | GPL-3.0-or-later | Material 3 原生 `FadeForwards` 与预测性返回页面转场的时长及动画曲线参数参考 |
+| [`dokar3/amlv`](https://github.com/dokar3/amlv) | Apache-2.0 | 歌词行位置补偿与逐行跟随的交互思路；基于现有跨平台歌词组件实现 |
 
 ### 核心开源依赖
 
