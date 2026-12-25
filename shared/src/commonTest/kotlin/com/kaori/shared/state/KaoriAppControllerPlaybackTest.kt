@@ -144,7 +144,7 @@ class KaoriAppControllerPlaybackTest {
             controller.playTrack(0)
             controller.awaitState { it.playback.status == PlaybackStatus.Playing }
 
-            engine.emit(endedSnapshot(tracks[0]))
+            engine.emit(endedSnapshot(tracks[0], requestId = engine.loads.last().request.requestId))
             controller.awaitState {
                 it.currentTrackIndex == 1 && it.playback.status == PlaybackStatus.Playing
             }
@@ -152,7 +152,7 @@ class KaoriAppControllerPlaybackTest {
             assertEquals("t-2", engine.loads[1].request.track.id)
             assertTrue(engine.loads[1].autoPlay)
 
-            engine.emit(endedSnapshot(tracks[1]))
+            engine.emit(endedSnapshot(tracks[1], requestId = engine.loads.last().request.requestId))
             waitUntil { engine.stopCalls == 1 }
             controller.awaitState { it.playback.status == PlaybackStatus.Idle }
             assertEquals(1, controller.state.value.currentTrackIndex)
@@ -175,11 +175,11 @@ class KaoriAppControllerPlaybackTest {
             allController.playTrack(0)
             allController.awaitState { it.playback.status == PlaybackStatus.Playing }
 
-            allEngine.emit(endedSnapshot(tracks[0]))
+            allEngine.emit(endedSnapshot(tracks[0], requestId = allEngine.loads.last().request.requestId))
             allController.awaitState {
                 it.currentTrackIndex == 1 && it.playback.status == PlaybackStatus.Playing
             }
-            allEngine.emit(endedSnapshot(tracks[1]))
+            allEngine.emit(endedSnapshot(tracks[1], requestId = allEngine.loads.last().request.requestId))
             allController.awaitState {
                 it.currentTrackIndex == 0 && it.playback.status == PlaybackStatus.Playing
             }
@@ -197,12 +197,13 @@ class KaoriAppControllerPlaybackTest {
             assertEquals(RepeatMode.One, oneController.state.value.repeatMode)
             oneController.playTrack(0)
 
-            oneEngine.emit(endedSnapshot(tracks[0]))
+            val firstRequestId = oneEngine.loads.last().request.requestId
+            oneEngine.emit(endedSnapshot(tracks[0], requestId = firstRequestId))
             waitUntil { oneEngine.loads.size == 2 }
             assertEquals("t-1", oneEngine.loads[1].request.track.id)
             assertEquals(0, oneController.state.value.currentTrackIndex)
 
-            oneEngine.emit(endedSnapshot(tracks[0]))
+            oneEngine.emit(endedSnapshot(tracks[0], requestId = firstRequestId))
             withContext(Dispatchers.Default) { delay(150L) }
             assertEquals(2, oneEngine.loads.size)
 
@@ -214,7 +215,7 @@ class KaoriAppControllerPlaybackTest {
                 ),
             )
             oneController.awaitState { it.playback.status == PlaybackStatus.Playing }
-            oneEngine.emit(endedSnapshot(tracks[0]))
+            oneEngine.emit(endedSnapshot(tracks[0], requestId = oneEngine.loads.last().request.requestId))
             waitUntil { oneEngine.loads.size == 3 }
             assertEquals("t-1", oneEngine.loads[2].request.track.id)
         } finally {
@@ -434,6 +435,86 @@ class KaoriAppControllerPlaybackTest {
     }
 
     @Test
+    fun staleEndedSnapshotWithoutRequestIdDuringNextLoadDoesNotSkipTrack() = runTest {
+        val engine = FakeAudioPlayerEngine(autoEmitOnLoad = false)
+        val tracks = listOf(realTrack("t-1"), realTrack("t-2"), realTrack("t-3"))
+        val controller = createController(engine, tracks, testClientFactory())
+        try {
+            controller.playTrack(0)
+            val firstRequestId = engine.loads[0].request.requestId
+            engine.emit(
+                PlaybackSnapshot(
+                    status = PlaybackStatus.Playing,
+                    positionMillis = 10_000L,
+                    durationMillis = 200_000L,
+                    requestId = firstRequestId,
+                ),
+            )
+            controller.awaitState { it.currentTrackIndex == 0 && it.playback.status == PlaybackStatus.Playing }
+
+            controller.nextTrack()
+            assertEquals(2, engine.loads.size)
+            assertEquals("t-2", engine.loads[1].request.track.id)
+            val loadingRequestId = engine.loads[1].request.requestId
+            engine.emit(
+                PlaybackSnapshot(
+                    status = PlaybackStatus.Loading,
+                    positionMillis = 0L,
+                    durationMillis = 200_000L,
+                    requestId = loadingRequestId,
+                ),
+            )
+            controller.awaitState {
+                it.currentTrackIndex == 1 && it.playback.status == PlaybackStatus.Loading
+            }
+
+            engine.emit(endedSnapshot(tracks[0]))
+
+            withContext(Dispatchers.Default) { delay(200L) }
+            assertEquals(1, controller.state.value.currentTrackIndex)
+            assertEquals("t-2", controller.state.value.currentTrack?.id)
+            assertEquals(2, engine.loads.size)
+            assertTrue(controller.state.value.playback.status != PlaybackStatus.Ended)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun matchingEndedSnapshotForLoadingTrackStillAdvancesQueue() = runTest {
+        val engine = FakeAudioPlayerEngine(autoEmitOnLoad = false)
+        val tracks = listOf(realTrack("t-1"), realTrack("t-2"), realTrack("t-3"))
+        val controller = createController(engine, tracks, testClientFactory())
+        try {
+            controller.playTrack(0)
+            controller.nextTrack()
+            assertEquals(2, engine.loads.size)
+            val loadingRequestId = engine.loads[1].request.requestId
+            engine.emit(
+                PlaybackSnapshot(
+                    status = PlaybackStatus.Loading,
+                    positionMillis = 0L,
+                    durationMillis = 200_000L,
+                    requestId = loadingRequestId,
+                ),
+            )
+            controller.awaitState {
+                it.currentTrackIndex == 1 && it.playback.status == PlaybackStatus.Loading
+            }
+
+            engine.emit(endedSnapshot(tracks[1], requestId = loadingRequestId))
+
+            controller.awaitState {
+                it.currentTrackIndex == 2 && it.currentTrack?.id == "t-3"
+            }
+            waitUntil { engine.loads.size == 3 }
+            assertEquals("t-3", engine.loads[2].request.track.id)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun mediaSessionSkipActionsDelegateToControllerQueueAndClearOnClose() = runTest {
         val engine = FakeAudioPlayerEngine(autoEmitOnLoad = true)
         val controller = createController(
@@ -537,10 +618,14 @@ private fun realTrack(id: String, durationSeconds: Int = 200): Track = Track(
     durationSeconds = durationSeconds,
 )
 
-private fun endedSnapshot(track: Track): PlaybackSnapshot = PlaybackSnapshot(
+private fun endedSnapshot(
+    track: Track,
+    requestId: String? = null,
+): PlaybackSnapshot = PlaybackSnapshot(
     status = PlaybackStatus.Ended,
     positionMillis = track.durationSeconds * 1000L,
     durationMillis = track.durationSeconds * 1000L,
+    requestId = requestId,
 )
 
 private fun createController(

@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -24,7 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+import java.util.concurrent.atomic.AtomicLong
 
 internal class AndroidAudioPlayerEngine(
     private val context: Context,
@@ -42,12 +41,12 @@ internal class AndroidAudioPlayerEngine(
     @Volatile
     private var isReleased: Boolean = false
     private val pendingCommands = ArrayDeque<(MediaController) -> Unit>()
+    private val loadGeneration = AtomicLong()
 
     private var currentRequest: PlaybackRequest? = null
     private var timeOffsetMillis: Long = 0L
     private var currentVolume: Float = 1f
     private var hasExplicitVolume: Boolean = false
-    private var lastAppVolumeSetAtMs: Long = 0L
     private var lastErrorMessage: String? = null
     private var isLoadingRequest: Boolean = false
     private var pollJob: Job? = null
@@ -85,14 +84,7 @@ internal class AndroidAudioPlayerEngine(
         }
 
         override fun onVolumeChanged(volume: Float) {
-            val clamped = volume.coerceIn(0f, 1f)
-            val elapsed = SystemClock.elapsedRealtime() - lastAppVolumeSetAtMs
-            if (hasExplicitVolume && elapsed < APP_VOLUME_GUARD_MS && abs(clamped - currentVolume) > 0.001f) {
-                // Ignore stale IPC volume callbacks fired right after connect or track transition.
-                updateSnapshotFromController()
-                return
-            }
-            currentVolume = clamped
+            if (!hasExplicitVolume) currentVolume = controller?.volume?.coerceIn(0f, 1f) ?: currentVolume
             updateSnapshotFromController()
         }
 
@@ -121,12 +113,12 @@ internal class AndroidAudioPlayerEngine(
 
     override fun load(request: PlaybackRequest, autoPlay: Boolean) {
         val targetVolume = request.initialVolume.coerceIn(0f, 1f)
+        val generation = loadGeneration.incrementAndGet()
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
             currentRequest = request
             hasExplicitVolume = true
             currentVolume = targetVolume
-            lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
             timeOffsetMillis = if (request.acceptRanges) {
                 0L
             } else {
@@ -153,12 +145,15 @@ internal class AndroidAudioPlayerEngine(
             )
 
             withController { player ->
+                if (generation != loadGeneration.get()) return@withController
+                val volumeToApply = currentVolume
                 val metadataBuilder = MediaMetadata.Builder()
                     .setTitle(request.track.title)
                     .setArtist(request.track.artist)
                     .setAlbumTitle(request.track.album)
                     .setExtras(Bundle().apply {
                         putString(EXTRA_REQUEST_ID, request.requestId)
+                        putFloat(EXTRA_INITIAL_VOLUME, volumeToApply)
                         if (!request.acceptRanges) {
                             putInt(EXTRA_TIME_OFFSET_SECONDS, request.timeOffsetSeconds.coerceAtLeast(0))
                             putLong(EXTRA_TRACK_DURATION_MILLIS, initialDuration)
@@ -182,9 +177,7 @@ internal class AndroidAudioPlayerEngine(
                 } else {
                     0L
                 }
-                currentVolume = targetVolume
-                lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
-                player.loadMediaItemWithVolume(mediaItem, startPos, targetVolume, autoPlay)
+                player.loadMediaItemWithVolume(mediaItem, startPos, volumeToApply, autoPlay)
                 syncReconnectedMediaFromController()
                 updateSnapshotFromController()
                 syncPolling()
@@ -219,14 +212,16 @@ internal class AndroidAudioPlayerEngine(
     }
 
     override fun stop() {
+        val generation = loadGeneration.incrementAndGet()
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
             isLoadingRequest = false
             lastErrorMessage = null
             timeOffsetMillis = 0L
             pollJob?.cancel()
             pollJob = null
             withController { player ->
+                if (generation != loadGeneration.get()) return@withController
                 player.stop()
                 player.clearMediaItems()
                 _state.value = PlaybackSnapshot(
@@ -263,15 +258,15 @@ internal class AndroidAudioPlayerEngine(
 
     override fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
+        val generation = loadGeneration.get()
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
             hasExplicitVolume = true
             currentVolume = clamped
-            lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
             _state.value = _state.value.copy(volume = clamped)
             withController { player ->
+                if (generation != loadGeneration.get()) return@withController
                 currentVolume = clamped
-                lastAppVolumeSetAtMs = SystemClock.elapsedRealtime()
                 player.volume = clamped
             }
         }
@@ -280,6 +275,7 @@ internal class AndroidAudioPlayerEngine(
     override fun release() {
         if (isReleased) return
         isReleased = true
+        loadGeneration.incrementAndGet()
         scope.launch {
             pendingCommands.clear()
             pollJob?.cancel()
@@ -447,7 +443,6 @@ internal class AndroidAudioPlayerEngine(
         const val EXTRA_TIME_OFFSET_SECONDS = "com.kaori.playback.TIME_OFFSET_SECONDS"
         const val EXTRA_TRACK_DURATION_MILLIS = "com.kaori.playback.TRACK_DURATION_MILLIS"
         const val POSITION_POLL_INTERVAL_MS = 250L
-        const val APP_VOLUME_GUARD_MS = 1_000L
     }
 }
 

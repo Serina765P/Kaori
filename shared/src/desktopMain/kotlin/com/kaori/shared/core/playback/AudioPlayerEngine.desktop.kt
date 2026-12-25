@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openani.mediamp.MediaStatus
+import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.PlaybackEvent
 import org.openani.mediamp.PlayerState
 import org.openani.mediamp.features.AudioLevelController
@@ -24,6 +25,7 @@ import org.openani.mediamp.mpv.JvmMpvMediampPlayer
 import org.openani.mediamp.source.UriMediaData
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 actual fun createPlatformAudioPlayerEngine(): AudioPlayerEngine = DesktopAudioPlayerEngine()
 
@@ -69,6 +71,8 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     private var currentMediaData: UriMediaData? = null
     private var timeOffsetMillis: Long = 0L
     private val volumeLock = Any()
+    private val loadGeneration = AtomicLong()
+    private var desiredPlayWhenReady = false
     @Volatile
     private var currentVolume: Float = 1f
     private var lastErrorMessage: String? = null
@@ -81,16 +85,20 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
     override fun load(request: PlaybackRequest, autoPlay: Boolean) {
         val targetVolume = request.initialVolume.coerceIn(0f, 1f)
+        val generation: Long
         synchronized(volumeLock) {
+            generation = loadGeneration.incrementAndGet()
             currentVolume = targetVolume
         }
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
             loadJob?.cancel()
             cacheJob?.cancel()
             cacheJob = null
             currentRequest = request
             currentMediaData = null
+            desiredPlayWhenReady = autoPlay
+            player?.pause()
             timeOffsetMillis = if (request.acceptRanges) {
                 0L
             } else {
@@ -141,18 +149,33 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
                     } else {
                         null
                     }
+                    if (generation != loadGeneration.get()) return@loadMedia
                     val targetUri = cachedUri ?: request.streamUrl
-                    val volumeToApply = synchronized(volumeLock) { currentVolume }
-                    activePlayer.features[AudioLevelController.Key]?.setVolume(volumeToApply)
                     val mediaData = UriMediaData(uri = targetUri)
-                    activePlayer.setMediaData(
+                    val prepared = prepareDesktopPlayback(
+                        output = MediampDesktopPlaybackOutput(activePlayer),
                         data = mediaData,
-                        playWhenReady = autoPlay,
                         startPositionMillis = startPos,
+                        isCurrent = { !isReleased && generation == loadGeneration.get() },
+                        volume = { synchronized(volumeLock) { currentVolume } },
+                        playWhenReady = { desiredPlayWhenReady },
+                        commit = { action ->
+                            synchronized(volumeLock) {
+                                if (isReleased || generation != loadGeneration.get()) {
+                                    false
+                                } else {
+                                    action()
+                                    true
+                                }
+                            }
+                        },
                     )
-                    if (currentRequest !== request) return@loadMedia
+                    if (!prepared || generation != loadGeneration.get()) return@loadMedia
                     currentMediaData = mediaData
                     latestPlayerState = activePlayer.state.value
+                    isLoadingRequest = latestPlayerState.mediaStatus is MediaStatus.Opening || latestPlayerState.isBuffering
+                    latestRawPositionMillis = activePlayer.currentPositionMillis.value
+                    latestMediaProperties = activePlayer.mediaProperties.value ?: MediaProperties.Empty
                     updateSnapshot()
                     if (cacheKey != null && cachedUri == null) {
                         cacheJob = scope.launch(Dispatchers.IO) {
@@ -162,6 +185,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
+                    if (generation != loadGeneration.get()) return@loadMedia
                     isLoadingRequest = false
                     // Never expose raw exception messages that may contain authenticated stream URLs.
                     lastErrorMessage = "播放失败（${t::class.simpleName ?: "ERROR"}）"
@@ -175,22 +199,32 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     }
 
     override fun play() {
+        val generation = loadGeneration.get()
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
+            desiredPlayWhenReady = true
             val activePlayer = player ?: return@launch
+            if (currentMediaData == null) return@launch
             lastErrorMessage = null
             val request = currentRequest
             if (activePlayer.state.value.mediaStatus is MediaStatus.Ended && request?.acceptRanges != false) {
                 activePlayer.seekTo(0L)
             }
-            activePlayer.play()
+            synchronized(volumeLock) {
+                if (generation == loadGeneration.get()) {
+                    checkNotNull(activePlayer.features[AudioLevelController.Key]).setVolume(currentVolume)
+                    activePlayer.play()
+                }
+            }
             updateSnapshot()
         }
     }
 
     override fun pause() {
+        val generation = loadGeneration.get()
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
+            desiredPlayWhenReady = false
             val activePlayer = player ?: return@launch
             activePlayer.pause()
             updateSnapshot()
@@ -198,13 +232,17 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     }
 
     override fun stop() {
+        val generation = synchronized(volumeLock) { loadGeneration.incrementAndGet() }
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
             loadJob?.cancel()
             loadJob = null
             cacheJob?.cancel()
             cacheJob = null
             isLoadingRequest = false
+            desiredPlayWhenReady = false
+            currentMediaData = null
+            currentRequest = null
             lastErrorMessage = null
             timeOffsetMillis = 0L
             latestRawPositionMillis = 0L
@@ -224,16 +262,23 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     }
 
     override fun seekTo(positionMillis: Long) {
+        val generation = loadGeneration.get()
         scope.launch {
-            if (isReleased) return@launch
+            if (isReleased || generation != loadGeneration.get()) return@launch
             val request = currentRequest ?: return@launch
             if (!request.acceptRanges) {
                 // Non-Range streams require a reload with timeOffsetSeconds (handled at controller layer).
                 return@launch
             }
             val activePlayer = player ?: return@launch
+            if (currentMediaData == null) return@launch
             val safeTarget = positionMillis.coerceAtLeast(0L)
-            activePlayer.seekTo(safeTarget)
+            synchronized(volumeLock) {
+                if (generation == loadGeneration.get()) {
+                    checkNotNull(activePlayer.features[AudioLevelController.Key]).setVolume(currentVolume)
+                    activePlayer.seekTo(safeTarget)
+                }
+            }
             latestRawPositionMillis = safeTarget
             updateSnapshot()
         }
@@ -241,20 +286,26 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
     override fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
+        val generation: Long
         synchronized(volumeLock) {
+            generation = loadGeneration.get()
             currentVolume = clamped
         }
         scope.launch {
-            if (isReleased) return@launch
-            val latest = synchronized(volumeLock) { currentVolume }
-            _state.value = _state.value.copy(volume = latest)
-            player?.features?.get(AudioLevelController.Key)?.setVolume(latest)
+            if (isReleased || generation != loadGeneration.get()) return@launch
+            synchronized(volumeLock) {
+                if (generation != loadGeneration.get()) return@synchronized
+                val latest = currentVolume
+                _state.value = _state.value.copy(volume = latest)
+                if (currentMediaData != null) player?.features?.get(AudioLevelController.Key)?.setVolume(latest)
+            }
         }
     }
 
     override fun release() {
         if (isReleased) return
         isReleased = true
+        loadGeneration.incrementAndGet()
         scope.launch {
             loadJob?.cancel()
             loadJob = null
@@ -306,6 +357,10 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
         val stateJob = scope.launch {
             activePlayer.state.collectLatest { playerState ->
                 latestPlayerState = playerState
+                if (currentMediaData == null) {
+                    updateSnapshot()
+                    return@collectLatest
+                }
                 when (val status = playerState.mediaStatus) {
                     is MediaStatus.Ready -> {
                         if (!playerState.isBuffering) {
@@ -354,6 +409,7 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
 
         val eventsJob = scope.launch {
             activePlayer.events.collect { event ->
+                if (currentMediaData == null) return@collect
                 when (event) {
                     is PlaybackEvent.ErrorOccurred -> {
                         isLoadingRequest = false
@@ -387,6 +443,17 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
     private fun updateSnapshot() {
         val request = currentRequest
         val mediaData = currentMediaData
+        if (request != null && lastErrorMessage == null &&
+            (mediaData == null || player?.mediaData?.value !== mediaData)
+        ) {
+            _state.value = _state.value.copy(
+                status = PlaybackStatus.Loading,
+                volume = currentVolume,
+                requestId = request.requestId,
+                playWhenReady = desiredPlayWhenReady,
+            )
+            return
+        }
         val requestId = request?.requestId?.takeIf { mediaData != null && player?.mediaData?.value === mediaData }
         val seekMode = request?.let(::currentSeekMode) ?: SeekMode.Range
         val trackDurationMillis = request?.track?.durationSeconds?.coerceAtLeast(0)?.times(1000L) ?: 0L
@@ -431,10 +498,58 @@ internal class DesktopAudioPlayerEngine : AudioPlayerEngine {
             seekMode = seekMode,
             errorMessage = lastErrorMessage,
             requestId = requestId,
+            playWhenReady = desiredPlayWhenReady,
         )
     }
 
     private fun currentSeekMode(request: PlaybackRequest): SeekMode {
         return if (request.acceptRanges) SeekMode.Range else SeekMode.TimeOffset
+    }
+}
+
+internal interface DesktopPlaybackOutput {
+    fun pause()
+    suspend fun loadPaused(data: UriMediaData, startPositionMillis: Long)
+    fun setVolume(volume: Float)
+    fun play()
+}
+
+private class MediampDesktopPlaybackOutput(private val player: MediampPlayer) : DesktopPlaybackOutput {
+    override fun pause() = player.pause()
+
+    override suspend fun loadPaused(data: UriMediaData, startPositionMillis: Long) {
+        player.setMediaData(data, playWhenReady = false, startPositionMillis = startPositionMillis)
+    }
+
+    override fun setVolume(volume: Float) {
+        checkNotNull(player.features[AudioLevelController.Key]).setVolume(volume)
+    }
+
+    override fun play() = player.play()
+}
+
+internal suspend fun prepareDesktopPlayback(
+    output: DesktopPlaybackOutput,
+    data: UriMediaData,
+    startPositionMillis: Long,
+    isCurrent: () -> Boolean,
+    volume: () -> Float,
+    playWhenReady: () -> Boolean,
+    commit: ((() -> Unit) -> Boolean) = { action ->
+        if (isCurrent()) {
+            action()
+            true
+        } else {
+            false
+        }
+    },
+): Boolean {
+    if (!isCurrent()) return false
+    output.pause()
+    output.loadPaused(data, startPositionMillis)
+    if (!isCurrent()) return false
+    return commit {
+        output.setVolume(volume())
+        if (playWhenReady()) output.play()
     }
 }

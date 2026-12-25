@@ -2703,7 +2703,9 @@ class KaoriAppController(
         }
     }
 
-    fun togglePlayback() {
+    fun togglePlayback() = synchronizedBlock(playbackStateLock) { togglePlaybackLocked() }
+
+    private fun togglePlaybackLocked() {
         val snapshotState = _state.value
         val track = snapshotState.currentTrack
         if (snapshotState.queue.isEmpty() || track == null) return
@@ -2874,7 +2876,9 @@ class KaoriAppController(
         persistPlaybackSession()
     }
 
-    fun clearQueue() {
+    fun clearQueue() = synchronizedBlock(playbackStateLock) { clearQueueLocked() }
+
+    private fun clearQueueLocked() {
         cancelPlaybackReconnect()
         probeJob?.cancel()
         probeJob = null
@@ -2921,6 +2925,12 @@ class KaoriAppController(
         track: Track,
         context: List<Track> = listOf(track),
         source: PlaybackSource? = null,
+    ) = synchronizedBlock(playbackStateLock) { playTrackLocked(track, context, source) }
+
+    private fun playTrackLocked(
+        track: Track,
+        context: List<Track>,
+        source: PlaybackSource?,
     ) {
         val queue = if (context.any { it.id == track.id }) context else listOf(track)
         if (queue.isEmpty()) return
@@ -2964,7 +2974,9 @@ class KaoriAppController(
         persistPlaybackSession(positionMillis = 0L)
     }
 
-    fun nextTrack() {
+    fun nextTrack() = synchronizedBlock(playbackStateLock) { nextTrackLocked() }
+
+    private fun nextTrackLocked() {
         val current = _state.value
         val queueSize = current.queue.size
         if (queueSize == 0) return
@@ -2976,7 +2988,9 @@ class KaoriAppController(
         playTrackAtIndex(nextIndex, autoPlay = true)
     }
 
-    fun previousTrack() {
+    fun previousTrack() = synchronizedBlock(playbackStateLock) { previousTrackLocked() }
+
+    private fun previousTrackLocked() {
         val current = _state.value
         val queueSize = current.queue.size
         if (queueSize == 0) return
@@ -2993,7 +3007,9 @@ class KaoriAppController(
         playTrackAtIndex(previousIndex, autoPlay = true)
     }
 
-    fun seekTo(positionMillis: Long) {
+    fun seekTo(positionMillis: Long) = synchronizedBlock(playbackStateLock) { seekToLocked(positionMillis) }
+
+    private fun seekToLocked(positionMillis: Long) {
         val current = _state.value
         val track = current.currentTrack ?: return
         val client = activeClient ?: return
@@ -3101,6 +3117,11 @@ class KaoriAppController(
             restorePlaybackSessionOnReconnect(snapshot)
         }
         val previousStatus = synchronizedBlock(playbackStateLock) {
+            if (snapshot.status == PlaybackStatus.Ended && playSessionId.isNotEmpty() &&
+                snapshot.requestId != playSessionId
+            ) {
+                return@synchronizedBlock null
+            }
             if (snapshot.requestId != null && playSessionId.isNotEmpty() && snapshot.requestId != playSessionId) {
                 return@synchronizedBlock null
             }
@@ -3140,9 +3161,11 @@ class KaoriAppController(
             maybeEnqueueScrobble(track, snapshot)
         }
         if (snapshot.status == PlaybackStatus.Ended) {
-            if (!endedHandled) {
-                endedHandled = true
-                handleTrackEnded()
+            synchronizedBlock(playbackStateLock) {
+                if (snapshot.requestId == playSessionId && !endedHandled) {
+                    endedHandled = true
+                    handleTrackEnded()
+                }
             }
         } else {
             endedHandled = false
@@ -3156,7 +3179,10 @@ class KaoriAppController(
         }
     }
 
-    private fun playTrackAtIndex(index: Int, autoPlay: Boolean) {
+    private fun playTrackAtIndex(index: Int, autoPlay: Boolean) =
+        synchronizedBlock(playbackStateLock) { playTrackAtIndexLocked(index, autoPlay) }
+
+    private fun playTrackAtIndexLocked(index: Int, autoPlay: Boolean) {
         val current = _state.value
         val queueSize = current.queue.size
         if (queueSize == 0) return
@@ -3456,7 +3482,10 @@ class KaoriAppController(
         return (current.userVolume * result.linearMultiplier).coerceIn(0f, 1f)
     }
 
-    private fun applyEffectiveVolume(track: Track, isSameAlbumTransition: Boolean) {
+    private fun applyEffectiveVolume(track: Track, isSameAlbumTransition: Boolean) =
+        synchronizedBlock(playbackStateLock) { applyEffectiveVolumeLocked(track, isSameAlbumTransition) }
+
+    private fun applyEffectiveVolumeLocked(track: Track, isSameAlbumTransition: Boolean) {
         val currentPlayback = loadedPlayback.value
         val volume = computeEffectiveVolume(track, isSameAlbumTransition)
         if (currentPlayback != null) {

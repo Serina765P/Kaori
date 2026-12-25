@@ -3,7 +3,6 @@ package com.kaori.shared.core.playback
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -22,12 +21,12 @@ class KaoriMediaSessionService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
         val dataSourceFactory = KaoriAndroidAudioCache.createDataSourceFactory(this)
-        val exoPlayer = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this, PcmGainRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-        val player = object : ForwardingPlayer(exoPlayer) {
+        val player = object : GainAwarePlayer(exoPlayer) {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
