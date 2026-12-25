@@ -41,7 +41,7 @@ internal class NowPlayingPull(private val scope: CoroutineScope) {
                 initialValue = start,
                 targetValue = if (dismiss) viewportHeightPx else 0f,
                 initialVelocity = velocityPx,
-                animationSpec = if (dismiss) M3EmphasizedFloatSpec else M3EmphasizedEnterFloatSpec,
+                animationSpec = if (dismiss) NativePageBackFloatSpec else NativePageCancelFloatSpec,
             ) { value, _ -> offsetPx = value }
         }
         if (dismiss) onDismiss()

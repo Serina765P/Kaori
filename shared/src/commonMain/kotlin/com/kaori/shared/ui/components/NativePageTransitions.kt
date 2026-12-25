@@ -18,41 +18,46 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** Material 3 native FadeForwards transition duration. */
-const val NativePageTransitionDurationMillis: Int = 300
+const val NativePageEnterDurationMillis: Int = 220
+const val NativePageBackDurationMillis: Int = 170
+const val NativePageCancelDurationMillis: Int = 180
+const val NativePageTransitionDurationMillis: Int = NativePageEnterDurationMillis
 
-/** Platform-agnostic swipe edge constants matching `BackEventCompat`. */
 const val KaoriSwipeEdgeLeft: Int = 0
 const val KaoriSwipeEdgeRight: Int = 1
 
-/** Material 3 emphasized curves (aligning with Flutter `Curves.easeInOutCubicEmphasized` & M3 spec). */
-val M3EmphasizedEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-val M3EmphasizedEnterEasing: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-val M3EmphasizedExitEasing: Easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+val NativePageEaseOutEasing: Easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+val M3EmphasizedEasing: Easing = NativePageEaseOutEasing
+val M3EmphasizedEnterEasing: Easing = NativePageEaseOutEasing
+val M3EmphasizedExitEasing: Easing = NativePageEaseOutEasing
 
-val M3EmphasizedFloatSpec = tween<Float>(
-    durationMillis = NativePageTransitionDurationMillis,
-    easing = M3EmphasizedEasing,
+val NativePageEnterFloatSpec = tween<Float>(
+    durationMillis = NativePageEnterDurationMillis,
+    easing = NativePageEaseOutEasing,
 )
-val M3EmphasizedEnterFloatSpec = tween<Float>(
-    durationMillis = NativePageTransitionDurationMillis,
-    easing = M3EmphasizedEnterEasing,
+val NativePageBackFloatSpec = tween<Float>(
+    durationMillis = NativePageBackDurationMillis,
+    easing = NativePageEaseOutEasing,
 )
-val M3EmphasizedExitFloatSpec = tween<Float>(
-    durationMillis = NativePageTransitionDurationMillis,
-    easing = M3EmphasizedExitEasing,
+val NativePageCancelFloatSpec = tween<Float>(
+    durationMillis = NativePageCancelDurationMillis,
+    easing = NativePageEaseOutEasing,
 )
-val M3EmphasizedEnterOffsetSpec = tween<IntOffset>(
-    durationMillis = NativePageTransitionDurationMillis,
-    easing = M3EmphasizedEnterEasing,
+val NativePageEnterOffsetSpec = tween<IntOffset>(
+    durationMillis = NativePageEnterDurationMillis,
+    easing = NativePageEaseOutEasing,
 )
-val M3EmphasizedExitOffsetSpec = tween<IntOffset>(
-    durationMillis = NativePageTransitionDurationMillis,
-    easing = M3EmphasizedExitEasing,
+val NativePageBackOffsetSpec = tween<IntOffset>(
+    durationMillis = NativePageBackDurationMillis,
+    easing = NativePageEaseOutEasing,
 )
+val M3EmphasizedFloatSpec = NativePageBackFloatSpec
+val M3EmphasizedEnterFloatSpec = NativePageEnterFloatSpec
+val M3EmphasizedExitFloatSpec = NativePageBackFloatSpec
+val M3EmphasizedEnterOffsetSpec = NativePageEnterOffsetSpec
+val M3EmphasizedExitOffsetSpec = NativePageBackOffsetSpec
 
-/** FadeForwards (Material 3 native) geometry fractions. */
-const val FadeForwardsSlideFraction: Float = 0.25f
+const val FadeForwardsSlideFraction: Float = 0.08f
 const val FadeForwardsEnterAlphaWindow: Float = 0.75f
 const val FadeForwardsScrimLightAlpha: Float = 0.10f
 const val FadeForwardsScrimDarkAlpha: Float = 0.22f
@@ -165,11 +170,6 @@ fun computePredictiveBackBackgroundDrag(
     )
 }
 
-/**
- * Commit pop transform (`0f..1f` animated over `300ms` [M3EmphasizedEasing]).
- * Outgoing page slides `0.1f * heightPx` toward opposite edge and fades `1f -> 0f`
- * smoothly from the exact pre-commit release snapshot.
- */
 fun computePredictiveBackForegroundCommit(
     commitProgress: Float,
     startDragProgress: Float,
@@ -218,33 +218,29 @@ fun computePredictiveBackBackgroundCommit(
     )
 }
 
-/**
- * Compose `ContentTransform` implementing Material 3 native `FadeForwards`
- * (for wide-pane secondary transitions and nested secondary page switches).
- */
 fun fadeForwardsContentTransform(reverse: Boolean = false): ContentTransform {
     val slideSign = if (reverse) -1 else 1
     return if (!reverse) {
-        (slideInHorizontally(M3EmphasizedEnterOffsetSpec) { (it * FadeForwardsSlideFraction * slideSign).toInt() } +
+        (slideInHorizontally(NativePageEnterOffsetSpec) { (it * FadeForwardsSlideFraction * slideSign).toInt() } +
             fadeIn(
                 tween(
-                    durationMillis = (NativePageTransitionDurationMillis * FadeForwardsEnterAlphaWindow).toInt(),
-                    easing = M3EmphasizedEnterEasing,
+                    durationMillis = (NativePageEnterDurationMillis * FadeForwardsEnterAlphaWindow).toInt(),
+                    easing = NativePageEaseOutEasing,
                 ),
             )) togetherWith (
-            slideOutHorizontally(M3EmphasizedExitOffsetSpec) { (-it * FadeForwardsSlideFraction * slideSign).toInt() } +
-                fadeOut(tween(durationMillis = NativePageTransitionDurationMillis / 3, easing = M3EmphasizedExitEasing))
+            slideOutHorizontally(NativePageBackOffsetSpec) { (-it * FadeForwardsSlideFraction * slideSign).toInt() } +
+                fadeOut(tween(durationMillis = NativePageBackDurationMillis, easing = NativePageEaseOutEasing))
             )
     } else {
-        (slideInHorizontally(M3EmphasizedEnterOffsetSpec) { (-it * FadeForwardsSlideFraction).toInt() } +
+        (slideInHorizontally(NativePageBackOffsetSpec) { (-it * FadeForwardsSlideFraction).toInt() } +
             fadeIn(
                 tween(
-                    durationMillis = (NativePageTransitionDurationMillis * FadeForwardsEnterAlphaWindow).toInt(),
-                    easing = M3EmphasizedEnterEasing,
+                    durationMillis = NativePageBackDurationMillis,
+                    easing = NativePageEaseOutEasing,
                 ),
             )) togetherWith (
-            slideOutHorizontally(M3EmphasizedExitOffsetSpec) { (it * FadeForwardsSlideFraction).toInt() } +
-                fadeOut(tween(durationMillis = NativePageTransitionDurationMillis / 3, easing = M3EmphasizedExitEasing))
+            slideOutHorizontally(NativePageBackOffsetSpec) { (it * FadeForwardsSlideFraction).toInt() } +
+                fadeOut(tween(durationMillis = NativePageBackDurationMillis, easing = NativePageEaseOutEasing))
             )
     }
 }
