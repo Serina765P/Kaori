@@ -14,7 +14,7 @@ Android 内部版本号独立计数，使用 `.github/workflows/build.yml` 的 `
 
 GitHub 的“重新运行任务”属于同一次运行，沿用构建号；需要新构建号时，重新触发工作流。正式发布会检查构建号大于已发布版本，阻止旧构建覆盖新版本。保留这个工作流的文件路径及运行历史；如需重建工作流，应先迁移计数规则，避免安卓升级版本号倒退。
 
-开发构建使用 `0.1.Z-dev.N`，其中 `Z` 为下一个正式版末位，`N` 为构建号；不创建正式版本标签。MSI 的产品版本只能使用数字，因此其内部版本为 `0.1.Z`，文件名和应用内版本保留开发标识。开发版 APK 使用调试证书，不能覆盖正式签名的安装。
+开发构建使用 `0.1.Z-dev.N`，其中 `Z` 为下一个正式版末位，`N` 为构建号；不创建正式版本标签。MSI 的产品版本只能使用数字，因此其内部版本为 `0.1.Z`，文件名和应用内版本保留开发标识。`main` 的测试 APK 与正式版使用同一长期证书和应用 ID，构建号更高时可保留数据覆盖安装；切换版本按构建号判断，测试版切回较旧正式版可能被系统视为降级。PR 和其他分支的 APK 使用调试签名，不能覆盖长期签名的安装。
 
 本地构建不分配 CI 编号。可通过 `-Pkaori.versionName=0.1.0 -Pkaori.versionCode=1` 显式指定；默认使用版本文件和构建号 `1`。Android、Windows 及共享层的版本均从根构建配置传入，避免多处手改。
 
@@ -28,7 +28,7 @@ GitHub 的“重新运行任务”属于同一次运行，沿用构建号；需�
 4. 校验 APK 清单、ABI 与签名；校验 MSI 版本及 x64 架构，确认便携包包含运行环境。
 5. 将安装包保存到 Actions Artifacts，保留 14 天；测试报告保留 7 天。
 
-自动构建不读取正式签名。运行所需工具为 JDK 21、Android SDK `platforms;android-37.2` 与 `build-tools;37.0.0`，Windows 打包还需要 WiX 3；工作流使用 Windows 2022 runner 提供的 WiX。第三方 Actions 固定到提交 SHA，Gradle 通过项目 Wrapper 运行。
+`main` 的 push 与手动构建均使用长期签名生成 Release 类型 APK，保留开发版本号；所有 PR 和非 `main` 的手动构建使用 Debug 类型 APK，不读取签名 Secrets。运行所需工具为 JDK 21、Android SDK `platforms;android-37.2` 与 `build-tools;37.0.0`，Windows 打包还需要 WiX 3；工作流使用 Windows 2022 runner 提供的 WiX。第三方 Actions 固定到提交 SHA，Gradle 通过项目 Wrapper 运行。
 
 ## Android 正式签名
 
@@ -47,7 +47,7 @@ GitHub 的“重新运行任务”属于同一次运行，沿用构建号；需�
 
 同时配置仓库 Actions Variable `ANDROID_SIGNING_CERT_SHA256`，内容为正式证书的 SHA-256 指纹。指纹可以公开，用于防止误用其他签名；管道要求三份正式 APK 均与其一致。
 
-正式打包时只在 runner 临时目录还原密钥，完成后删除；不缓存正式签名构建的 Gradle 状态。缺少签名时，Release 打包直接失败，不生成未签名发行包。PR 无权读取正式密钥，正式发布仅允许从 `main` 手动触发。
+长期签名只在 runner 临时目录还原，完成后删除；不缓存使用长期签名的 Gradle 构建状态。缺少签名时，Release 打包直接失败，不生成未签名发行包。所有 PR 构建均不读取长期密钥，正式发布仅允许从 `main` 手动触发。
 
 本地正式构建使用下列环境变量：
 

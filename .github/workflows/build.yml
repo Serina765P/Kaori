@@ -37,6 +37,7 @@ jobs:
       packageVersion: ${{ steps.version.outputs.packageVersion }}
       buildNumber: ${{ steps.version.outputs.buildNumber }}
       publish: ${{ steps.version.outputs.publish }}
+      signAndroid: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -84,18 +85,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
-          cache-disabled: ${{ needs.version.outputs.publish == 'true' }}
+          cache-disabled: ${{ needs.version.outputs.signAndroid == 'true' }}
       - name: 编译共享代码与运行 Android host 测试
         run: >-
           bash ./gradlew :shared:compileCommonMainKotlinMetadata :shared:testAndroidHostTest
           -Pkaori.versionName="$VERSION_NAME" -Pkaori.versionCode="$BUILD_NUMBER" --console=plain
       - name: 构建开发版 APK
-        if: needs.version.outputs.publish != 'true'
+        if: needs.version.outputs.signAndroid != 'true'
         run: >-
           bash ./gradlew :androidApp:assembleDebug
           -Pkaori.versionName="$VERSION_NAME" -Pkaori.versionCode="$BUILD_NUMBER" --console=plain
-      - name: 签名并校验正式版 APK
-        if: needs.version.outputs.publish == 'true'
+      - name: 签名并校验 Android APK
+        if: needs.version.outputs.signAndroid == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KAORI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -117,7 +118,7 @@ jobs:
           bash ./gradlew :androidApp:assembleRelease -Pkaori.versionName="$VERSION_NAME" -Pkaori.versionCode="$BUILD_NUMBER" --console=plain
           python scripts/ci/verify_android.py --variant release --version "$VERSION_NAME" --build-number "$BUILD_NUMBER"
       - name: 校验开发版 APK
-        if: needs.version.outputs.publish != 'true'
+        if: needs.version.outputs.signAndroid != 'true'
         run: python scripts/ci/verify_android.py --variant debug --version "$VERSION_NAME" --build-number "$BUILD_NUMBER"
       - name: 清理临时签名文件
         if: always()
