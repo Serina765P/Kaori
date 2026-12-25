@@ -502,6 +502,87 @@ class KaoriAppControllerNowPlayingTest {
     }
 
     @Test
+    fun lyricsCacheKeyTracksMetadataChangesForSameTrackId() = runTest {
+        val lyricsRequestCount = MutableStateFlow(0)
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/rest/getLyricsBySongId" -> {
+                    val requestNumber = lyricsRequestCount.value + 1
+                    lyricsRequestCount.value = requestNumber
+                    val body = if (requestNumber == 1) {
+                        """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.64.2","openSubsonic":true,"lyricsList":{"structuredLyrics":[]}}}"""
+                    } else {
+                        """{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","serverVersion":"0.64.2","openSubsonic":true,"lyricsList":{"structuredLyrics":[{"synced":true,"line":[{"start":1000,"value":"Hydrated line"}]}]}}}"""
+                    }
+                    respond(
+                        content = body,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                "/rest/stream" -> respond(
+                    content = "",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("audio/mpeg"),
+                        HttpHeaders.AcceptRanges to listOf("bytes"),
+                    ),
+                )
+                else -> respond(
+                    content = okEnvelope(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val initialTrack = Track(
+            id = "lyrics-cache-meta",
+            title = "Paper Lanterns",
+            artist = "Old Choir",
+            displayArtist = "Old Choir",
+            album = "Old Album",
+            albumId = "alb-cache-meta",
+            durationSeconds = 200,
+        )
+        val hydratedTrack = initialTrack.copy(
+            title = "Paper Lanterns (Hydrated)",
+            artist = "New Choir",
+            displayArtist = "New Choir",
+            album = "Glass Garden",
+            durationSeconds = 201,
+            contributors = listOf(Contributor(role = "performer", name = "Voice K")),
+        )
+        val controller = KaoriAppController(
+            initialState = KaoriUiState(
+                queue = listOf(initialTrack),
+                currentTrackIndex = 0,
+                servers = listOf(testServer),
+                activeServerId = testServer.id,
+                playbackPreferences = PlaybackPreferences(lrclibFallbackEnabled = false),
+            ),
+            clientFactory = OpenSubsonicClientFactory(
+                httpClient = HttpClient(engine),
+                saltProvider = { "test-salt" },
+            ),
+            audioEngine = RecordingAudioEngine(),
+        )
+        try {
+            controller.playTrack(initialTrack, listOf(initialTrack))
+            controller.awaitState { it.currentTrack?.id == initialTrack.id && !it.lyricsLoading }
+            assertNull(controller.state.value.richLyrics)
+            assertEquals(1, lyricsRequestCount.value)
+
+            controller.playTrack(hydratedTrack, listOf(hydratedTrack))
+            controller.awaitState { it.currentTrack?.title == hydratedTrack.title && !it.lyricsLoading }
+            val rich = assertNotNull(controller.state.value.richLyrics)
+            assertEquals(listOf("Hydrated line"), rich.lines.map { it.text })
+            assertEquals(2, lyricsRequestCount.value)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun selectLyricsSourceSwitchesBetweenServerAndNetease() = runTest {
         val track = sampleTrack(id = "switch-1", albumId = "alb-sw")
         val neteaseEngine = MockEngine { request ->

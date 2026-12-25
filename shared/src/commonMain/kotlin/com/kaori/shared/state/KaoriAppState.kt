@@ -348,8 +348,17 @@ class KaoriAppController(
     private var scrobbledSessionId: String? = null
     private var endedHandled: Boolean = false
     private val streamAcceptRangesCache = mutableMapOf<String, Boolean>()
-    private val lyricsCache = mutableMapOf<String, RichLyrics?>()
-    private val sourceLyricsCache = mutableMapOf<Pair<String, LyricsSourceKind>, RichLyrics?>()
+    private data class LyricsCacheKey(
+        val trackId: String,
+        val artist: String,
+        val displayArtist: String?,
+        val title: String,
+        val album: String,
+        val durationSeconds: Int,
+        val performers: List<String>,
+    )
+    private val lyricsCache = mutableMapOf<LyricsCacheKey, RichLyrics?>()
+    private val sourceLyricsCache = mutableMapOf<Pair<LyricsCacheKey, LyricsSourceKind>, RichLyrics?>()
     private val artworkSeedLock = Any()
     private val artworkSeedCache = mutableMapOf<String, Int?>()
     private var previousLoadedAlbumId: String? = null
@@ -3473,16 +3482,30 @@ class KaoriAppController(
         }
     }
 
+    private fun lyricsCacheKey(track: Track): LyricsCacheKey = LyricsCacheKey(
+        trackId = track.id,
+        artist = track.artist,
+        displayArtist = track.displayArtist,
+        title = track.title,
+        album = track.album,
+        durationSeconds = track.durationSeconds,
+        performers = track.contributors
+            .filter { it.role.equals("performer", ignoreCase = true) }
+            .map { it.name.trim() }
+            .filter { it.isNotEmpty() },
+    )
+
     fun selectLyricsSource(source: LyricsSourceKind) {
         val track = _state.value.currentTrack ?: return
         val client = activeClient
         if (source == LyricsSourceKind.Server && client == null) return
         if (isDemoTrack(track) && source == LyricsSourceKind.Server) return
         lyricsJob?.cancel()
-        val cacheKey = track.id to source
-        if (sourceLyricsCache.containsKey(cacheKey)) {
-            val cached = sourceLyricsCache[cacheKey]
-            lyricsCache[track.id] = cached
+        val cacheKey = lyricsCacheKey(track)
+        val sourceCacheKey = cacheKey to source
+        if (sourceLyricsCache.containsKey(sourceCacheKey)) {
+            val cached = sourceLyricsCache[sourceCacheKey]
+            lyricsCache[cacheKey] = cached
             _state.update {
                 it.copy(
                     currentLyrics = cached?.toLyrics(),
@@ -3525,10 +3548,11 @@ class KaoriAppController(
             } catch (_: Exception) {
                 LyricsResolution(richLyrics = null, cacheable = false)
             }
-            if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
+            val currentTrack = _state.value.currentTrack
+            if (activeClient !== client || currentTrack == null || lyricsCacheKey(currentTrack) != cacheKey) return@launch
             if (resolution.cacheable) {
-                sourceLyricsCache[cacheKey] = resolution.richLyrics
-                lyricsCache[track.id] = resolution.richLyrics
+                sourceLyricsCache[sourceCacheKey] = resolution.richLyrics
+                lyricsCache[cacheKey] = resolution.richLyrics
             }
             _state.update {
                 it.copy(
@@ -3544,8 +3568,9 @@ class KaoriAppController(
 
     private fun launchLyricsFetch(client: OpenSubsonicClient, track: Track) {
         lyricsJob?.cancel()
-        if (lyricsCache.containsKey(track.id)) {
-            val cached = lyricsCache[track.id]
+        val cacheKey = lyricsCacheKey(track)
+        if (lyricsCache.containsKey(cacheKey)) {
+            val cached = lyricsCache[cacheKey]
             _state.update {
                 it.copy(
                     currentLyrics = cached?.toLyrics(),
@@ -3568,12 +3593,13 @@ class KaoriAppController(
         }
         lyricsJob = scope.launch {
             val resolution = try {
-                resolveTrackLyrics(client, track)
+                resolveTrackLyrics(client, track, cacheKey)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SubsonicException) {
                 if (e.isCredentialError) {
-                    if (activeClient === client && _state.value.currentTrack?.id == track.id) {
+                    val currentTrack = _state.value.currentTrack
+                    if (activeClient === client && currentTrack != null && lyricsCacheKey(currentTrack) == cacheKey) {
                         _state.update {
                             it.copy(
                                 currentLyrics = null,
@@ -3590,11 +3616,12 @@ class KaoriAppController(
             } catch (_: Exception) {
                 LyricsResolution(richLyrics = null, cacheable = false)
             }
-            if (activeClient !== client || _state.value.currentTrack?.id != track.id) return@launch
+            val currentTrack = _state.value.currentTrack
+            if (activeClient !== client || currentTrack == null || lyricsCacheKey(currentTrack) != cacheKey) return@launch
             if (resolution.cacheable) {
-                lyricsCache[track.id] = resolution.richLyrics
+                lyricsCache[cacheKey] = resolution.richLyrics
                 resolution.richLyrics?.let { rich ->
-                    sourceLyricsCache[track.id to rich.source] = rich
+                    sourceLyricsCache[cacheKey to rich.source] = rich
                 }
             }
             _state.update {
@@ -3658,6 +3685,7 @@ class KaoriAppController(
     private suspend fun resolveTrackLyrics(
         client: OpenSubsonicClient,
         track: Track,
+        cacheKey: LyricsCacheKey,
     ): LyricsResolution {
         val prefs = _state.value.playbackPreferences
         val effectivePriority = prefs.effectiveLyricsSources
@@ -3666,7 +3694,7 @@ class KaoriAppController(
             return LyricsResolution(richLyrics = null, cacheable = false)
         }
         val serverRich = serverCheck.lyrics
-        sourceLyricsCache[track.id to LyricsSourceKind.Server] = serverRich
+        sourceLyricsCache[cacheKey to LyricsSourceKind.Server] = serverRich
 
         val priorityToTry = if (prefs.lrclibFallbackEnabled) {
             effectivePriority

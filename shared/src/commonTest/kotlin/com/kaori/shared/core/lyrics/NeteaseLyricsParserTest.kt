@@ -186,7 +186,7 @@ class NeteaseLyricsParserTest {
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/json"),
                 )
-                "/api/song/lyric" -> respond(
+                "/api/song/lyric/v1" -> respond(
                     content = """
                         {
                           "code": 200,
