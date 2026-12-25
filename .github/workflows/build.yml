@@ -1,0 +1,209 @@
+name: 构建与发布
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布正式版（仅限 main）
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kaori-build-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process
+
+jobs:
+  version:
+    name: 版本与构建编号
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      versionName: ${{ steps.version.outputs.versionName }}
+      packageVersion: ${{ steps.version.outputs.packageVersion }}
+      buildNumber: ${{ steps.version.outputs.buildNumber }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: 检查版本计算与发布流程
+        run: node --test scripts/ci/*.test.mjs
+      - name: 分配版本
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        run: node scripts/ci/metadata.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-info
+          path: artifacts/build-info.json
+          retention-days: 14
+          if-no-files-found: error
+
+  android:
+    name: Android 三架构
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION_NAME: ${{ needs.version.outputs.versionName }}
+      BUILD_NUMBER: ${{ needs.version.outputs.buildNumber }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          log-accepted-android-sdk-licenses: false
+      - name: 安装 Android SDK
+        run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-disabled: ${{ needs.version.outputs.publish == 'true' }}
+      - name: 编译共享代码与运行 Android host 测试
+        run: >-
+          bash ./gradlew :shared:compileCommonMainKotlinMetadata :shared:testAndroidHostTest
+          -Pkaori.versionName="$VERSION_NAME" -Pkaori.versionCode="$BUILD_NUMBER" --console=plain
+      - name: 构建开发版 APK
+        if: needs.version.outputs.publish != 'true'
+        run: >-
+          bash ./gradlew :androidApp:assembleDebug
+          -Pkaori.versionName="$VERSION_NAME" -Pkaori.versionCode="$BUILD_NUMBER" --console=plain
+      - name: 签名并校验正式版 APK
+        if: needs.version.outputs.publish == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KAORI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KAORI_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KAORI_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KAORI_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Android signing keystore is required}"
+          : "${KAORI_KEYSTORE_PASSWORD:?Android keystore password is required}"
+          : "${KAORI_KEY_ALIAS:?Android signing alias is required}"
+          : "${KAORI_KEY_PASSWORD:?Android signing password is required}"
+          : "${KAORI_SIGNING_CERT_SHA256:?Android certificate fingerprint is required}"
+          export KAORI_KEYSTORE_PATH="$RUNNER_TEMP/kaori-release.jks"
+          trap 'rm -f -- "$KAORI_KEYSTORE_PATH"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KAORI_KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          bash ./gradlew :androidApp:assembleRelease -Pkaori.versionName="$VERSION_NAME" -Pkaori.versionCode="$BUILD_NUMBER" --console=plain
+          python scripts/ci/verify_android.py --variant release --version "$VERSION_NAME" --build-number "$BUILD_NUMBER"
+      - name: 校验开发版 APK
+        if: needs.version.outputs.publish != 'true'
+        run: python scripts/ci/verify_android.py --variant debug --version "$VERSION_NAME" --build-number "$BUILD_NUMBER"
+      - name: 清理临时签名文件
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/kaori-release.jks"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android
+          path: artifacts/*.apk
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: android-test-results
+          path: shared/build/reports/tests/
+          retention-days: 7
+
+  windows:
+    name: Windows x64
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      VERSION_NAME: ${{ needs.version.outputs.versionName }}
+      PACKAGE_VERSION: ${{ needs.version.outputs.packageVersion }}
+      BUILD_NUMBER: ${{ needs.version.outputs.buildNumber }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          log-accepted-android-sdk-licenses: false
+      - name: 安装 Android SDK
+        run: |
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: 测试并构建安装包与便携版
+        run: |
+          ./gradlew.bat :shared:compileKotlinDesktop :desktopApp:compileKotlin :shared:desktopTest :desktopApp:packageMsi :desktopApp:createDistributable "-Pkaori.versionName=$env:VERSION_NAME" "-Pkaori.versionCode=$env:BUILD_NUMBER" --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 校验并整理 Windows 产物
+        run: ./scripts/ci/package_windows.ps1 -VersionName $env:VERSION_NAME -PackageVersion $env:PACKAGE_VERSION
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-x64
+          path: artifacts/*
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: desktop-test-results
+          path: shared/build/reports/tests/
+          retention-days: 7
+
+  release:
+    name: 发布正式版
+    needs: [version, android, windows]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: '{build-info,android,windows-x64}'
+          merge-multiple: true
+          path: artifacts
+      - name: 核对完整产物并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/publish.mjs
