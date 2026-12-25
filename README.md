@@ -1,8 +1,29 @@
-# <img src="desktopApp/src/main/resources/kaori_icon.png" alt="" width="44" valign="middle"> Kaori
+<p align="center">
+  <img src="desktopApp/src/main/resources/kaori_icon.png" alt="Kaori 标志" width="160">
+</p>
+<h1 align="center">Kaori</h1>
+<p align="center">让收藏的音乐，陪在身边。</p>
+<p align="center">
+  <a href="https://github.com/Serina765P/Kaori/releases">下载</a> ·
+  <a href="docs/RELEASING.md">构建与发布</a> ·
+  <a href="LICENSE">GPL-3.0-or-later</a>
+</p>
 
-![Kaori 头图，长春花色玻璃与唱片](docs/assets/kaori-banner.svg)
+Navidrome / OpenSubsonic 音乐客户端，基于 Kotlin Multiplatform（KMP）与 Compose Multiplatform（CMP）构建。当前发行 **Android 10+** 与 **Windows x64** 版本；macOS、Linux 和 Windows ARM 暂不提供发行包。
 
-跨平台 Navidrome / OpenSubsonic 音乐客户端，基于 Kotlin Multiplatform（KMP）与 Compose Multiplatform（CMP）构建，面向 **Android（minSdk 29+）** 与 **Desktop JVM（Windows / macOS / Linux）**。
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/Serina765P/Kaori/releases) 下载正式版：
+
+| 平台 | 文件 | 选择方式 |
+|---|---|---|
+| Android | `android-arm64-v8a.apk` | 大多数近年的手机和平板 |
+| Android | `android-armeabi-v7a.apk` | 使用 32 位系统的 ARM 设备 |
+| Android | `android-x86_64.apk` | Intel / AMD Android 设备或模拟器 |
+| Windows x64 | `.msi` | 安装到当前用户，创建快捷方式 |
+| Windows x64 | `.zip` | 解压后运行，无需另装 Java |
+
+Android 三个安装包分别构建，不提供通用包。Windows 暂未进行数字签名，首次运行可能出现 SmartScreen 提示。发布附件包含 SHA-256 校验文件与构建信息。
 
 ## 主要特性
 

@@ -70,3 +70,11 @@
 - `refactor!: 重构 AudioPlayerEngine 接口`
 
   `BREAKING CHANGE: 桌面端播放器接口已调整，需同步更新实现`
+
+## 6. 版本与发行规范
+
+- 首个正式版本为 `0.1.0`，以后每次正式发布仅递增末位；除非维护者明确要求，否则保持 `0.1`。统一版本文件为根目录 `version.properties`，具体流程见 `docs/RELEASING.md`。
+- Android 内部版本号由唯一构建工作流 `.github/workflows/build.yml` 的 `github.run_number` 从 1 递增，三个 ABI 使用相同编号。失败或取消的运行占用编号；重跑同一次运行复用编号，新触发分配新号。不得重置工作流计数导致升级号倒退。
+- 当前仅发行 Android `armeabi-v7a`、`arm64-v8a`、`x86_64` 三份独立 APK 与 Windows x64 MSI / ZIP，不产出 Android 通用 APK、App Bundle、Windows ARM、macOS 或 Linux 发行包。
+- Android 正式版必须使用长期保存的维护者签名；身份信息创建前需核对。私钥和密码留在仓库之外，CI 只通过 Actions Secrets 读取，证书 SHA-256 指纹单独核验。Windows 暂不签名。
+- 普通构建不读取正式签名，正式发布通过 `main` 的手动工作流触发。全部测试和产物校验通过、附件完整后才公开 Release。
