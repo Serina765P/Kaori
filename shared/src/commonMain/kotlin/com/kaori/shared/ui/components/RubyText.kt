@@ -10,6 +10,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.text.TextStyle
@@ -22,7 +24,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.lyrics.RubySegment
-import kotlin.math.max
 
 /**
  * Pixel bounds of a single visual wrapped row laid out by [RubyText].
@@ -34,8 +35,18 @@ data class RubyLineBound(
     val right: Float,
 )
 
+internal data class RubyRowItemMetrics(val height: Int, val baseline: Int)
+
+internal data class RubyRowVerticalLayout(val height: Int, val offsets: List<Int>)
+
+internal fun computeRubyRowVerticalLayout(items: List<RubyRowItemMetrics>): RubyRowVerticalLayout {
+    val ascent = (items.maxOfOrNull { it.baseline } ?: 0).coerceAtLeast(0)
+    val descent = (items.maxOfOrNull { it.height - it.baseline } ?: 0).coerceAtLeast(0)
+    return RubyRowVerticalLayout(ascent + descent, items.map { ascent - it.baseline })
+}
+
 /**
- * Renders pre-annotated Japanese furigana segments with wrapping and bottom-aligned base text.
+ * Renders pre-annotated Japanese furigana segments with wrapping and a shared base-text baseline per row.
  * Callers should invoke [com.kaori.shared.core.lyrics.annotateJapaneseFurigana] off the main thread.
  */
 @Composable
@@ -148,37 +159,43 @@ fun RubyText(
 
         val rows = mutableListOf<MutableList<Placeable>>()
         val rowWidths = mutableListOf<Int>()
-        val rowHeights = mutableListOf<Int>()
 
         var currentRow = mutableListOf<Placeable>()
         var currentRowWidth = 0
-        var currentRowHeight = 0
 
         for (measurable in measurables) {
             val placeable = measurable.measure(childConstraints)
             if (currentRow.isNotEmpty() && currentRowWidth + placeable.width > maxWidth) {
                 rows += currentRow
                 rowWidths += currentRowWidth
-                rowHeights += currentRowHeight
                 currentRow = mutableListOf()
                 currentRowWidth = 0
-                currentRowHeight = 0
             }
             currentRow += placeable
             currentRowWidth += placeable.width
-            currentRowHeight = max(currentRowHeight, placeable.height)
         }
         if (currentRow.isNotEmpty()) {
             rows += currentRow
             rowWidths += currentRowWidth
-            rowHeights += currentRowHeight
+        }
+        val rowLayouts = rows.map { row ->
+            computeRubyRowVerticalLayout(
+                row.map { placeable ->
+                    RubyRowItemMetrics(
+                        height = placeable.height,
+                        // A ruby column's last baseline belongs to its base text, rather than its annotation.
+                        baseline = placeable[LastBaseline].takeUnless { it == AlignmentLine.Unspecified }
+                            ?: placeable.height,
+                    )
+                },
+            )
         }
 
         val widestRow = rowWidths.maxOrNull() ?: 0
         val totalHeight = if (rows.isEmpty()) {
             0
         } else {
-            rowHeights.sum() + rowSpacingPx * (rows.size - 1)
+            rowLayouts.sumOf { it.height } + rowSpacingPx * (rows.size - 1)
         }
         val layoutWidth = widestRow.coerceIn(constraints.minWidth, constraints.maxWidth)
         val layoutHeight = totalHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
@@ -188,11 +205,12 @@ fun RubyText(
             var y = 0
             rows.forEachIndexed { rowIndex, row ->
                 val rowWidth = rowWidths[rowIndex]
-                val rowHeight = rowHeights[rowIndex]
+                val rowLayout = rowLayouts[rowIndex]
+                val rowHeight = rowLayout.height
                 val rowStartX = horizontalAlignment.align(rowWidth, layoutWidth, layoutDirection)
                 var x = rowStartX
-                row.forEach { placeable ->
-                    val childY = y + (rowHeight - placeable.height)
+                row.forEachIndexed { childIndex, placeable ->
+                    val childY = y + rowLayout.offsets[childIndex]
                     placeable.place(x, childY)
                     x += placeable.width
                 }
