@@ -328,6 +328,7 @@ private fun LibraryPinnedEntries(
             title = "已点赞的歌曲",
             subtitle = "歌单 · $starredCount 首",
             onClick = onOpenStarred,
+            showPin = true,
             tileContent = {
                 Box(
                     modifier = Modifier
@@ -353,6 +354,7 @@ private fun LibraryPinnedEntries(
             title = "已缓存",
             subtitle = "离线 · $cachedCount 首",
             onClick = onOpenCached,
+            showPin = true,
             tileContent = {
                 Box(
                     modifier = Modifier
@@ -378,6 +380,7 @@ private fun PinnedCollectionRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    showPin: Boolean,
     tileContent: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -404,13 +407,15 @@ private fun PinnedCollectionRow(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 2.dp),
             ) {
-                Icon(
-                    imageVector = ScreenIconPushPin,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(13.dp),
-                )
-                Spacer(Modifier.width(4.dp))
+                if (showPin) {
+                    Icon(
+                        imageVector = ScreenIconPushPin,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -579,6 +584,7 @@ private fun LibraryEntryContent(
                     title = artist.name,
                     subtitle = subtitle,
                     onClick = openArtist,
+                    showPin = false,
                     tileContent = {
                         ArtworkCover(
                             artworkUrl = artist.artworkUrl,
