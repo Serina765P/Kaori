@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.jetbrains.compose)
 }
 
+val kaoriPackageVersion = rootProject.extra["kaoriPackageVersion"] as String
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
@@ -29,12 +31,16 @@ compose.desktop {
     application {
         mainClass = "com.kaori.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Msi)
             modules("java.net.http", "java.sql")
             packageName = "Kaori"
-            packageVersion = "0.1.0"
+            packageVersion = kaoriPackageVersion
             windows {
                 iconFile.set(project.file("src/main/resources/kaori_icon.ico"))
+                perUserInstall = true
+                menu = true
+                shortcut = true
+                upgradeUuid = "21777f5d-71ea-48c2-94c3-5d45fd497e40"
             }
         }
     }

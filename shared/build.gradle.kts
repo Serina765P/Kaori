@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 
 plugins {
     alias(libs.plugins.android.multiplatform.library)
@@ -6,6 +7,37 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.jetbrains.compose)
+}
+
+val kaoriVersionName = rootProject.extra["kaoriVersionName"] as String
+val kaoriVersionCode = rootProject.extra["kaoriVersionCode"] as Int
+
+val generatedKaoriBuildInfoDir = layout.buildDirectory.dir("generated/kaoriBuildInfo/commonMain/kotlin")
+val generatedKaoriBuildInfoFile = layout.buildDirectory.file("generated/kaoriBuildInfo/commonMain/kotlin/com/kaori/shared/core/model/KaoriBuildInfo.kt")
+val generateKaoriBuildInfo = tasks.register("generateKaoriBuildInfo") {
+    inputs.properties(
+        mapOf(
+            "versionName" to kaoriVersionName,
+            "versionCode" to kaoriVersionCode,
+        ),
+    )
+    outputs.file(generatedKaoriBuildInfoFile)
+    outputs.cacheIf { true }
+    doLast {
+        val outputFile = generatedKaoriBuildInfoFile.get().asFile
+        outputFile.parentFile.mkdirs()
+        outputFile.writeText(
+            "package com.kaori.shared.core.model\n\n" +
+                "internal object KaoriBuildInfo {\n" +
+                "    const val VERSION_NAME = \"$kaoriVersionName\"\n" +
+                "    const val VERSION_CODE = $kaoriVersionCode\n" +
+                "}\n",
+        )
+    }
+}
+
+tasks.withType<KotlinCompilationTask<*>>().configureEach {
+    dependsOn(generateKaoriBuildInfo)
 }
 
 kotlin {
@@ -36,6 +68,9 @@ kotlin {
     }
 
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generatedKaoriBuildInfoDir)
+        }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)

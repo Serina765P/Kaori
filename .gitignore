@@ -11,3 +11,8 @@ node_modules/
 **/node_modules/
 .DS_Store
 Thumbs.db
+*.jks
+*.keystore
+keystore.properties
+artifacts/
+__pycache__/
