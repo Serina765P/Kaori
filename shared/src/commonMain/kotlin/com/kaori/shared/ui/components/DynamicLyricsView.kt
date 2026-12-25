@@ -3,6 +3,7 @@ package com.kaori.shared.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,9 +12,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -37,21 +38,28 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -64,6 +72,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -84,11 +93,16 @@ import com.kaori.shared.core.settings.LyricsFontScale
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.theme.usesPureBlackSurfaces
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -96,30 +110,28 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
-// Exact Compose unit-mass equivalents of AMLL damped springs:
-// Scale: mass = 2, damping = 25, stiffness = 100  -> k/m = 50, c/(2*sqrt(k*m)) = 25/(2*sqrt(200))
-private const val AmllScaleMass = 2f
-private const val AmllScaleDamping = 25f
-private const val AmllScaleStiffness = 100f
-private val AmllScaleSpringSpec = spring<Float>(
-    dampingRatio = AmllScaleDamping / (2f * sqrt(AmllScaleMass * AmllScaleStiffness)),
-    stiffness = AmllScaleStiffness / AmllScaleMass,
+private const val LyricFollowMaxFlipIndexSpan = 3
+private const val LyricFollowLagPerLineMillis = 30L
+private const val LyricFollowMaxLagMillis = 120L
+private const val LyricActiveScale = 1f
+private const val LyricInactiveScale = 0.95f
+internal val LyricLineScaleSpringSpec = spring<Float>(
+    dampingRatio = 1f,
+    stiffness = 180f,
+    visibilityThreshold = 0.0001f,
 )
-
-// PosY: mass = 0.9, damping = 15, stiffness = 90 -> k/m = 100, c/(2*sqrt(k*m)) = 15/(2*sqrt(81))
-private const val AmllPosYMass = 0.9f
-private const val AmllPosYDamping = 15f
-private const val AmllPosYStiffness = 90f
-private val AmllPosYSpringSpec = spring<Float>(
-    dampingRatio = AmllPosYDamping / (2f * sqrt(AmllPosYMass * AmllPosYStiffness)),
-    stiffness = AmllPosYStiffness / AmllPosYMass,
+private val LyricFollowSpringSpec = spring<Float>(
+    dampingRatio = 1f,
+    stiffness = 180f,
+)
+private val LyricFollowTrailingSpringSpec = spring<Float>(
+    dampingRatio = 0.92f,
+    stiffness = 160f,
 )
 
 private val WordFadeWidth = 18.dp
 private const val KaraokeRestAlpha = 0.38f
-private const val LyricsFollowDebounceMillis = 120L
 private const val LyricsManualScrollResumeDelayMillis = 3_000L
 private val LyricsTopContentPadding = 20.dp
 private val LyricsBottomContentPadding = 72.dp
@@ -148,11 +160,6 @@ fun hasJapaneseKana(text: String): Boolean = text.any { ch ->
     ch.code in 0x3041..0x3096 || ch.code in 0x30A1..0x30F6
 }
 
-private data class LyricFollowTarget(
-    val index: Int,
-    val size: Int?,
-)
-
 private class FuriganaSnapshot(
     val segmentsByText: Map<String, List<RubySegment>>,
 )
@@ -168,23 +175,210 @@ internal fun centeredLyricScrollDelta(
 ): Float =
     itemOffset + itemSize / 2f - (viewportStartOffset + viewportEndOffset) / 2f
 
-private suspend fun centerLyricItem(
-    listState: LazyListState,
+internal fun shouldSnapLyricLineFollow(
+    targetIndex: Int,
+    previousTargetIndex: Int?,
+    targetVisible: Boolean,
+    centeredDeltaPx: Float,
+    viewportExtentPx: Float,
+    existingResidualPx: Float = 0f,
+): Boolean =
+    !targetVisible ||
+        previousTargetIndex == null ||
+        abs(targetIndex - previousTargetIndex) > LyricFollowMaxFlipIndexSpan ||
+        abs(centeredDeltaPx) + abs(existingResidualPx) >= viewportExtentPx
+
+internal fun lyricLineFollowLagMillis(
     index: Int,
-    animate: Boolean,
+    targetIndex: Int,
+): Long =
+    if (index <= targetIndex) {
+        0L
+    } else {
+        ((index - targetIndex) * LyricFollowLagPerLineMillis)
+            .coerceAtMost(LyricFollowMaxLagMillis)
+    }
+
+internal class LyricLineFlipAccumulator {
+    var pendingDisplacement: Float = 0f
+        private set
+    private val residuals = mutableMapOf<Int, Float>()
+
+    fun issueScroll(delta: Float) {
+        if (delta != 0f) {
+            pendingDisplacement += delta
+        }
+    }
+
+    fun visualOffset(index: Int): Float =
+        (residuals[index] ?: 0f) + pendingDisplacement
+
+    fun residual(index: Int): Float = residuals[index] ?: 0f
+
+    fun setResidual(index: Int, value: Float) {
+        if (value == 0f) {
+            residuals.remove(index)
+        } else {
+            residuals[index] = value
+        }
+    }
+
+    fun fold(visibleIndices: Set<Int>): Float {
+        val pending = pendingDisplacement
+        residuals.keys.retainAll(visibleIndices)
+        if (pending != 0f) {
+            for (index in visibleIndices) {
+                val next = (residuals[index] ?: 0f) + pending
+                if (next == 0f) residuals.remove(index) else residuals[index] = next
+            }
+            pendingDisplacement = 0f
+        }
+        return pending
+    }
+
+    fun reset() {
+        pendingDisplacement = 0f
+        residuals.clear()
+    }
+}
+
+private suspend fun awaitLyricLayoutReady(listState: LazyListState) {
+    while (true) {
+        val layoutInfo = listState.layoutInfo
+        if (layoutInfo.viewportEndOffset > layoutInfo.viewportStartOffset &&
+            layoutInfo.visibleItemsInfo.isNotEmpty()
+        ) {
+            return
+        }
+        withFrameNanos { }
+    }
+}
+
+private suspend fun motionDurationScale(): Float =
+    currentCoroutineContext()[MotionDurationScale.Key]?.scaleFactor ?: 1f
+
+private class LyricLineFollowController(
+    private val listState: LazyListState,
+    private val scope: CoroutineScope,
 ) {
-    if (index < 0) return
-    var layoutInfo = listState.layoutInfo
-    if (layoutInfo.viewportEndOffset <= layoutInfo.viewportStartOffset) return
-    var item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-    if (item == null) {
-        listState.scrollToItem(index, 0)
-        layoutInfo = listState.layoutInfo
-        item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+    private val accumulator = LyricLineFlipAccumulator()
+    private val residualState = mutableStateMapOf<Int, Float>()
+    private var pendingState by mutableFloatStateOf(0f)
+    private val jobs = mutableMapOf<Int, Job>()
+    private val velocities = mutableMapOf<Int, Float>()
+    private val mutex = Mutex()
+    private var generation = 0
+    private var lastTargetIndex: Int? = null
+    private var disposed = false
+
+    fun visualOffset(index: Int): Float =
+        (residualState[index] ?: 0f) + pendingState
+
+    private fun syncPending() {
+        pendingState = accumulator.pendingDisplacement
+    }
+
+    private fun clearDisplacement() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        velocities.clear()
+        accumulator.reset()
+        syncPending()
+        residualState.clear()
+    }
+
+    private fun resetDisplacement() {
+        generation++
+        clearDisplacement()
+    }
+
+    fun settleDisplacement() {
+        if (disposed) return
+        generation++
+        val inheritedVelocities = velocities.toMap()
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        velocities.clear()
+        val visible = listState.layoutInfo.visibleItemsInfo.mapTo(mutableSetOf<Int>()) { it.index }
+        if (visible.isEmpty()) {
+            accumulator.reset()
+            syncPending()
+            residualState.clear()
+            return
+        }
+        if (accumulator.pendingDisplacement != 0f) {
+            accumulator.fold(visible)
+            syncPending()
+            val stale = residualState.keys.filter { it !in visible }
+            for (index in stale) {
+                residualState.remove(index)
+            }
+            for (index in visible) {
+                val value = accumulator.residual(index)
+                if (value == 0f) residualState.remove(index) else residualState[index] = value
+            }
+        } else {
+            val stale = residualState.keys.filter { it !in visible }
+            for (index in stale) {
+                accumulator.setResidual(index, 0f)
+                residualState.remove(index)
+            }
+        }
+        val starts = residualState.toMap()
+        for ((index, start) in starts) {
+            if (abs(start) <= 0.01f) {
+                accumulator.setResidual(index, 0f)
+                residualState.remove(index)
+                continue
+            }
+            val job = scope.launch {
+                if (motionDurationScale() <= 0f) {
+                    accumulator.setResidual(index, 0f)
+                    residualState.remove(index)
+                    velocities.remove(index)
+                    jobs.remove(index)
+                    return@launch
+                }
+                animate(
+                    initialValue = start,
+                    targetValue = 0f,
+                    initialVelocity = inheritedVelocities[index] ?: 0f,
+                    animationSpec = LyricFollowSpringSpec,
+                ) { value, velocity ->
+                    accumulator.setResidual(index, value)
+                    residualState[index] = value
+                    velocities[index] = velocity
+                }
+                accumulator.setResidual(index, 0f)
+                residualState.remove(index)
+                velocities.remove(index)
+                jobs.remove(index)
+            }
+            jobs[index] = job
+        }
+    }
+
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        generation++
+        clearDisplacement()
+    }
+
+    private suspend fun snapToCenterLocked(targetIndex: Int) {
+        if (targetIndex < 0) return
+        var layoutInfo = listState.layoutInfo
+        if (layoutInfo.viewportEndOffset <= layoutInfo.viewportStartOffset) return
+        var item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
         if (item == null) {
-            withFrameNanos { }
+            listState.scrollToItem(targetIndex, 0)
             layoutInfo = listState.layoutInfo
-            item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+            item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+            if (item == null) {
+                withFrameNanos { }
+                layoutInfo = listState.layoutInfo
+                item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex } ?: return
+            }
         }
         val delta = centeredLyricScrollDelta(
             item.offset,
@@ -195,19 +389,170 @@ private suspend fun centerLyricItem(
         if (abs(delta) > 0.5f) {
             listState.scrollBy(delta)
         }
-        return
     }
-    val delta = centeredLyricScrollDelta(
-        item.offset,
-        item.size,
-        layoutInfo.viewportStartOffset,
-        layoutInfo.viewportEndOffset,
-    )
-    if (abs(delta) <= 0.5f) return
-    if (animate) {
-        listState.animateScrollBy(delta)
-    } else {
-        listState.scrollBy(delta)
+
+    private fun foldPendingAndAnimateLocked(targetIndex: Int) {
+        val visible = listState.layoutInfo.visibleItemsInfo.mapTo(mutableSetOf<Int>()) { it.index }
+        if (visible.isEmpty()) {
+            clearDisplacement()
+            return
+        }
+        val stale = residualState.keys.filter { it !in visible }
+        for (index in stale) {
+            jobs.remove(index)?.cancel()
+            velocities.remove(index)
+            accumulator.setResidual(index, 0f)
+            residualState.remove(index)
+        }
+        accumulator.fold(visible)
+        syncPending()
+        for (index in visible) {
+            val residual = accumulator.residual(index)
+            if (residual == 0f) {
+                residualState.remove(index)
+            } else {
+                residualState[index] = residual
+            }
+        }
+        for (index in visible) {
+            val start = accumulator.residual(index)
+            jobs.remove(index)?.cancel()
+            if (abs(start) <= 0.01f) {
+                velocities.remove(index)
+                continue
+            }
+            val lag = lyricLineFollowLagMillis(index, targetIndex)
+            val inheritedVelocity = velocities[index] ?: 0f
+            val job = scope.launch {
+                val scale = motionDurationScale()
+                if (scale <= 0f) {
+                    accumulator.setResidual(index, 0f)
+                    residualState.remove(index)
+                    velocities.remove(index)
+                    jobs.remove(index)
+                    return@launch
+                }
+                val scaledLag = if (lag > 0L) (lag * scale).toLong() else 0L
+                if (scaledLag > 0L) {
+                    delay(scaledLag)
+                }
+                animate(
+                    initialValue = start,
+                    targetValue = 0f,
+                    initialVelocity = if (scaledLag == 0L) inheritedVelocity else 0f,
+                    animationSpec = if (index <= targetIndex) {
+                        LyricFollowSpringSpec
+                    } else {
+                        LyricFollowTrailingSpringSpec
+                    },
+                ) { value, velocity ->
+                    accumulator.setResidual(index, value)
+                    residualState[index] = value
+                    velocities[index] = velocity
+                }
+                accumulator.setResidual(index, 0f)
+                residualState.remove(index)
+                velocities.remove(index)
+                jobs.remove(index)
+            }
+            jobs[index] = job
+        }
+    }
+
+    suspend fun followTo(targetIndex: Int, maxFlipDeltaPx: Float) {
+        if (targetIndex < 0) return
+        mutex.lock()
+        try {
+            if (disposed) return
+            val layoutInfo = listState.layoutInfo
+            if (layoutInfo.viewportEndOffset <= layoutInfo.viewportStartOffset) return
+            val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+            if (targetItem == null) {
+                lastTargetIndex = targetIndex
+                resetDisplacement()
+                snapToCenterLocked(targetIndex)
+                return
+            }
+            val delta = centeredLyricScrollDelta(
+                targetItem.offset,
+                targetItem.size,
+                layoutInfo.viewportStartOffset,
+                layoutInfo.viewportEndOffset,
+            )
+            if (abs(delta) <= 0.5f) {
+                lastTargetIndex = targetIndex
+                return
+            }
+            val viewportExtent = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
+                .coerceAtLeast(1)
+                .toFloat()
+            val flipLimit = if (maxFlipDeltaPx > 0f) maxFlipDeltaPx else viewportExtent
+            val existingResidualPx = (residualState.values.maxOfOrNull { abs(it) } ?: 0f) +
+                abs(accumulator.pendingDisplacement)
+            val previousTargetIndex = lastTargetIndex
+            lastTargetIndex = targetIndex
+            if (motionDurationScale() <= 0f ||
+                shouldSnapLyricLineFollow(
+                    targetIndex = targetIndex,
+                    previousTargetIndex = previousTargetIndex,
+                    targetVisible = true,
+                    centeredDeltaPx = delta,
+                    viewportExtentPx = flipLimit,
+                    existingResidualPx = existingResidualPx,
+                )
+            ) {
+                resetDisplacement()
+                snapToCenterLocked(targetIndex)
+                return
+            }
+            val startGeneration = generation
+            try {
+                listState.scroll(MutatePriority.Default) {
+                    if (generation != startGeneration) return@scroll
+                    val consumed = scrollBy(delta)
+                    if (generation != startGeneration) return@scroll
+                    if (abs(consumed) > 0.5f) {
+                        accumulator.issueScroll(consumed)
+                        syncPending()
+                        foldPendingAndAnimateLocked(targetIndex)
+                    }
+                }
+            } catch (error: CancellationException) {
+                if (generation == startGeneration) {
+                    resetDisplacement()
+                }
+                throw error
+            }
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    suspend fun correctCenter(targetIndex: Int) {
+        if (targetIndex < 0) return
+        mutex.lock()
+        try {
+            if (disposed) return
+            resetDisplacement()
+            val layoutInfo = listState.layoutInfo
+            if (layoutInfo.viewportEndOffset <= layoutInfo.viewportStartOffset) return
+            val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+            if (targetItem == null) {
+                snapToCenterLocked(targetIndex)
+                return
+            }
+            val delta = centeredLyricScrollDelta(
+                targetItem.offset,
+                targetItem.size,
+                layoutInfo.viewportStartOffset,
+                layoutInfo.viewportEndOffset,
+            )
+            if (abs(delta) > 0.5f) {
+                listState.scrollBy(delta)
+            }
+        } finally {
+            mutex.unlock()
+        }
     }
 }
 
@@ -394,9 +739,17 @@ fun DynamicLyricsView(
     val listState = remember(richLyrics) {
         LazyListState(activeIndex.coerceAtLeast(0))
     }
+    val scope = rememberCoroutineScope()
+    val followState = remember(listState) {
+        LyricLineFollowController(listState, scope)
+    }
+    DisposableEffect(followState) {
+        onDispose { followState.dispose() }
+    }
     var userScrollActive by remember(richLyrics) { mutableStateOf(false) }
     var dragInteractionActive by remember(richLyrics) { mutableStateOf(false) }
     var followPaused by remember(richLyrics) { mutableStateOf(false) }
+    var manualFollowSettled by remember(richLyrics) { mutableStateOf(false) }
     val scrollInProgress = listState.isScrollInProgress
     val isManualScrolling = userScrollActive && scrollInProgress
 
@@ -419,6 +772,10 @@ fun DynamicLyricsView(
                     dragInteractionActive = true
                     userScrollActive = true
                     followPaused = true
+                    if (!manualFollowSettled) {
+                        manualFollowSettled = true
+                        followState.settleDisplacement()
+                    }
                 }
                 is DragInteraction.Stop, is DragInteraction.Cancel -> {
                     dragInteractionActive = false
@@ -442,15 +799,20 @@ fun DynamicLyricsView(
         } else if (followPaused) {
             delay(LyricsManualScrollResumeDelayMillis)
             followPaused = false
+            manualFollowSettled = false
         }
     }
 
-    val manualScrollConnection = remember(listState, richLyrics) {
+    val manualScrollConnection = remember(listState, richLyrics, followState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source.isManualScrollSource() && (available.x != 0f || available.y != 0f)) {
                     userScrollActive = true
                     followPaused = true
+                    if (!manualFollowSettled) {
+                        manualFollowSettled = true
+                        followState.settleDisplacement()
+                    }
                 }
                 return Offset.Zero
             }
@@ -459,6 +821,10 @@ fun DynamicLyricsView(
                 if (source.isManualScrollSource() && (consumed.x != 0f || consumed.y != 0f)) {
                     userScrollActive = true
                     followPaused = true
+                    if (!manualFollowSettled) {
+                        manualFollowSettled = true
+                        followState.settleDisplacement()
+                    }
                 }
                 return Offset.Zero
             }
@@ -577,16 +943,20 @@ fun DynamicLyricsView(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clipToBounds()
                         .nestedScroll(manualScrollConnection),
                 ) {
                     val hasBoundedViewport = constraints.hasBoundedHeight
                     val viewportHeightPx = if (hasBoundedViewport) constraints.maxHeight else 0
                     val viewportWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+                    val useOverscanViewport = hasBoundedViewport && synced
+                    // Keep one extra viewport on each side while rows animate over their final layout.
                     val halfViewport = if (hasBoundedViewport) maxHeight / 2 else 0.dp
-                    val contentPadding = if (hasBoundedViewport && synced) {
+                    val overscan = if (useOverscanViewport) maxHeight else 0.dp
+                    val contentPadding = if (useOverscanViewport) {
                         PaddingValues(
-                            top = halfViewport,
-                            bottom = halfViewport,
+                            top = halfViewport + overscan,
+                            bottom = halfViewport + overscan,
                         )
                     } else {
                         PaddingValues(
@@ -594,12 +964,29 @@ fun DynamicLyricsView(
                             bottom = LyricsBottomContentPadding,
                         )
                     }
+                    val followFlipLimitState = rememberUpdatedState(
+                        if (useOverscanViewport) viewportHeightPx.toFloat() else 0f,
+                    )
+
+                    LaunchedEffect(listState, followState, lines, synced, followPaused, effectiveOffsetMillis) {
+                        if (!synced || lines.isEmpty() || followPaused) {
+                            return@LaunchedEffect
+                        }
+                        snapshotFlow { activeIndex }
+                            .distinctUntilChanged()
+                            .collect { target ->
+                                if (target !in lines.indices) return@collect
+                                awaitLyricLayoutReady(listState)
+                                followState.followTo(target, followFlipLimitState.value)
+                            }
+                    }
 
                     LaunchedEffect(
                         listState,
+                        followState,
                         richLyrics,
                         synced,
-                        followPaused,
+                        effectiveOffsetMillis,
                         viewportHeightPx,
                         viewportWidthPx,
                         scale,
@@ -613,27 +1000,32 @@ fun DynamicLyricsView(
                             return@LaunchedEffect
                         }
                         withFrameNanos { }
-                        centerLyricItem(listState, activeIndex, animate = false)
-                        snapshotFlow {
-                            val index = activeIndex
-                            val item = if (index in lines.indices) {
-                                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-                            } else {
-                                null
-                            }
-                            LyricFollowTarget(index, item?.size)
+                        awaitLyricLayoutReady(listState)
+                        if (!followPaused) {
+                            followState.correctCenter(activeIndex)
                         }
-                            .distinctUntilChanged()
-                            .collectLatest { target ->
-                                if (target.index !in lines.indices) return@collectLatest
-                                delay(LyricsFollowDebounceMillis)
-                                centerLyricItem(listState, target.index, animate = true)
-                            }
                     }
 
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = if (useOverscanViewport) {
+                            Modifier
+                                .fillMaxWidth()
+                                .layout { measurable, constraints ->
+                                    val innerHeightPx = viewportHeightPx * 3
+                                    val placeable = measurable.measure(
+                                        constraints.copy(
+                                            minHeight = innerHeightPx,
+                                            maxHeight = innerHeightPx,
+                                        ),
+                                    )
+                                    layout(placeable.width, viewportHeightPx) {
+                                        placeable.place(0, -viewportHeightPx)
+                                    }
+                                }
+                        } else {
+                            Modifier.fillMaxSize()
+                        },
                         contentPadding = contentPadding,
                         verticalArrangement = Arrangement.spacedBy(if (synced) 18.dp else 10.dp),
                     ) {
@@ -645,6 +1037,7 @@ fun DynamicLyricsView(
                                 DynamicSyncedLyricRow(
                                     index = index,
                                     activeIndex = activeIndex,
+                                    followState = followState,
                                     line = line,
                                     effectiveOffsetMillis = effectiveOffsetMillis,
                                     isManualScrolling = isManualScrolling,
@@ -702,6 +1095,7 @@ fun DynamicLyricsView(
 private fun DynamicSyncedLyricRow(
     index: Int,
     activeIndex: Int,
+    followState: LyricLineFollowController,
     line: RichLyricLine,
     effectiveOffsetMillis: Long,
     isManualScrolling: Boolean,
@@ -720,35 +1114,11 @@ private fun DynamicSyncedLyricRow(
     val rawDistance = if (activeIndex >= 0) index - activeIndex else index
     val absDistance = abs(rawDistance)
 
-    var delayedActiveIndex by remember { mutableIntStateOf(activeIndex) }
-    LaunchedEffect(activeIndex, isManualScrolling) {
-        if (isManualScrolling || activeIndex < 0) {
-            delayedActiveIndex = activeIndex
-        } else {
-            val lagSteps = abs(index - activeIndex).coerceAtMost(4)
-            if (lagSteps > 0) delay(lagSteps * 26L)
-            delayedActiveIndex = activeIndex
-        }
-    }
-
-    val targetScale = if (isActive) 1.0f else 0.97f
+    val targetScale = if (isActive) LyricActiveScale else LyricInactiveScale
     val animatedScale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = AmllScaleSpringSpec,
+        animationSpec = LyricLineScaleSpringSpec,
         label = "AmllLineScale",
-    )
-
-    val shiftDirection = if (delayedActiveIndex >= 0) {
-        (index - delayedActiveIndex).coerceIn(-4, 4)
-    } else {
-        0
-    }
-    val density = LocalDensity.current
-    val targetShiftPx = with(density) { (shiftDirection * 2.5f).dp.toPx() }
-    val animatedShiftPx by animateFloatAsState(
-        targetValue = targetShiftPx,
-        animationSpec = AmllPosYSpringSpec,
-        label = "AmllLinePosY",
     )
 
     val targetBlur: Dp = if (isActive || isManualScrolling || activeIndex < 0) {
@@ -779,19 +1149,15 @@ private fun DynamicSyncedLyricRow(
         label = "AmllLineAlpha",
     )
 
-    val lineStyle = (if (isActive) {
-        MaterialTheme.typography.headlineSmall
-    } else {
-        MaterialTheme.typography.titleLarge
-    }).scaledAmllStyle(fontScale).comfortableLineHeight()
-        .copy(fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold)
+    val lineStyle = MaterialTheme.typography.headlineSmall
+        .scaledAmllStyle(fontScale)
+        .comfortableLineHeight()
+        .copy(fontWeight = FontWeight.Bold)
 
-    val translationStyle = (if (isActive) {
-        MaterialTheme.typography.titleMedium
-    } else {
-        MaterialTheme.typography.bodyMedium
-    }).scaledAmllStyle(fontScale).comfortableLineHeight()
-        .copy(fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal)
+    val translationStyle = MaterialTheme.typography.titleMedium
+        .scaledAmllStyle(fontScale)
+        .comfortableLineHeight()
+        .copy(fontWeight = FontWeight.Medium)
 
     val hasRuby = !rubySegments.isNullOrEmpty() && rubySegments.any { !it.furigana.isNullOrEmpty() }
     val isWordSyncedActive = isActive && line.words.isNotEmpty()
@@ -802,7 +1168,7 @@ private fun DynamicSyncedLyricRow(
             .graphicsLayer {
                 scaleX = animatedScale
                 scaleY = animatedScale
-                translationY = animatedShiftPx
+                translationY = followState.visualOffset(index)
                 alpha = animatedAlpha
                 this.transformOrigin = transformOrigin
             }
@@ -820,7 +1186,7 @@ private fun DynamicSyncedLyricRow(
         when {
             isWordSyncedActive && hasRuby -> {
                 KaraokeRubyLine(
-                    segments = rubySegments!!,
+                    segments = rubySegments,
                     words = line.words,
                     effectiveOffsetMillis = effectiveOffsetMillis,
                     positionState = positionState,
@@ -848,8 +1214,8 @@ private fun DynamicSyncedLyricRow(
             }
             hasRuby -> {
                 RubyText(
-                    segments = rubySegments!!,
-                    color = if (isActive) scheme.onSurface else scheme.onSurfaceVariant,
+                    segments = rubySegments,
+                    color = scheme.onSurface,
                     style = lineStyle,
                     horizontalAlignment = horizontalAlignment,
                     modifier = Modifier.fillMaxWidth(),
@@ -859,7 +1225,7 @@ private fun DynamicSyncedLyricRow(
                 Text(
                     text = line.text.ifBlank { " " },
                     style = lineStyle,
-                    color = if (isActive) scheme.onSurface else scheme.onSurfaceVariant,
+                    color = scheme.onSurface,
                     textAlign = textAlign,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -870,7 +1236,7 @@ private fun DynamicSyncedLyricRow(
             Text(
                 text = line.translation,
                 style = translationStyle,
-                color = if (isActive) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                color = scheme.primary,
                 textAlign = textAlign,
                 modifier = Modifier
                     .fillMaxWidth()
