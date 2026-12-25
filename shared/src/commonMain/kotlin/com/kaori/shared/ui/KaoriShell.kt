@@ -16,37 +16,26 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -60,8 +49,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,7 +67,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.kaori.shared.core.index.CreditMatch
@@ -89,21 +83,22 @@ import com.kaori.shared.state.KaoriTab
 import com.kaori.shared.state.KaoriUiState
 import com.kaori.shared.state.LibrarySection
 import com.kaori.shared.state.SettingsSection
-import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
-import com.kaori.shared.theme.LocalKaoriResolvedTheme
-import com.kaori.shared.theme.generated.KaoriPaletteId
 import com.kaori.shared.theme.usesDarkSurfaces
 import com.kaori.shared.ui.components.AddToPlaylistSheet
 import com.kaori.shared.ui.components.ArtistPickerSheet
+import com.kaori.shared.ui.components.AudioInfoSheet
 import com.kaori.shared.ui.components.CreditsSheet
 import com.kaori.shared.ui.components.KaoriSwipeEdgeLeft
 import com.kaori.shared.ui.components.LiquidBottomBar
-import com.kaori.shared.ui.components.M3EmphasizedEnterFloatSpec
-import com.kaori.shared.ui.components.M3EmphasizedExitFloatSpec
-import com.kaori.shared.ui.components.M3EmphasizedFloatSpec
+import com.kaori.shared.ui.components.NativePageBackFloatSpec
+import com.kaori.shared.ui.components.NativePageCancelFloatSpec
+import com.kaori.shared.ui.components.NativePageEnterFloatSpec
 import com.kaori.shared.ui.components.NowPlayingPull
 import com.kaori.shared.ui.components.PlayerBar
+import com.kaori.shared.ui.components.PlayerBarCompactHeight
+import com.kaori.shared.ui.components.PlayerBarDenseHeight
+import com.kaori.shared.ui.components.PlayerBarExpandedHeight
 import com.kaori.shared.ui.components.PredictiveBackCornerRadius
 import com.kaori.shared.ui.components.PredictiveBackMargin
 import com.kaori.shared.ui.components.PredictiveBackPopThreshold
@@ -122,10 +117,6 @@ import com.kaori.shared.ui.components.fadeForwardsContentTransform
 import com.kaori.shared.ui.components.mainBottomBarBottomInset
 import com.kaori.shared.ui.components.shouldShowArtistPicker
 import com.kaori.shared.ui.components.trackArtistCandidates
-import com.kaori.shared.ui.icons.KaoriBrandLogo
-import com.kaori.shared.ui.icons.KaoriIcons
-import com.kaori.shared.ui.icons.KaoriLogoSakuraPink
-import com.kaori.shared.ui.icons.icon
 import com.kaori.shared.ui.platform.KaoriBackHandler
 import com.kaori.shared.ui.platform.KaoriPredictiveBackHandler
 import com.kaori.shared.ui.screens.AlbumDetailScreen
@@ -146,8 +137,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private val WideBreakpoint = 840.dp
+private val WidePlayerBarTwoRowBreakpoint = 960.dp
 private val SecondaryEdgeSwipeWidth = 24.dp
 private val CompactBottomBarClearance = 72.dp
+private val WideQueuePanelGap = 10.dp
+private val CompactQueuePanelGap = 8.dp
 private const val SecondaryFlingVelocityPx = 1200f
 private val PredictiveBackCardShadow = 18.dp
 
@@ -197,7 +191,7 @@ private fun popSecondaryPage(page: SecondaryPage, controller: KaoriAppController
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun KaoriShell(
     state: KaoriUiState,
@@ -209,12 +203,51 @@ fun KaoriShell(
     val isDark = scheme.usesDarkSurfaces()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val shellFocusRequester = remember { FocusRequester() }
+    val dismissInput: () -> Unit = remember(focusManager, keyboardController, shellFocusRequester) {
+        {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            shellFocusRequester.requestFocus()
+        }
+    }
+    LaunchedEffect(Unit) {
+        shellFocusRequester.requestFocus()
+    }
 
     val glassBottomBar = state.appearance.glassBottomBarEnabled
     val glassPanels = state.appearance.glassPanelsEnabled
     var searchFocusRequest by remember { mutableStateOf(0) }
-
+    var audioInfoOpen by remember { mutableStateOf(false) }
     val activeSecondary = resolveSecondaryPage(state)
+    val consumeSearchFocus: () -> Unit = { searchFocusRequest = 0 }
+    val selectTabFromDock: (KaoriTab) -> Unit = { tab ->
+        val previous = state.selectedTab
+        if (tab != KaoriTab.Search) {
+            dismissInput()
+        } else if (previous != KaoriTab.Search && state.searchQuery.isNotBlank()) {
+            dismissInput()
+        }
+        controller.selectTab(tab)
+        if (
+            tab == KaoriTab.Search &&
+            activeSecondary == null &&
+            (previous == KaoriTab.Search || state.searchQuery.isBlank())
+        ) {
+            searchFocusRequest += 1
+        }
+    }
+    LaunchedEffect(state.selectedTab) {
+        if (state.selectedTab != KaoriTab.Search) {
+            if (searchFocusRequest != 0) {
+                searchFocusRequest = 0
+            }
+            dismissInput()
+        }
+    }
+
     var displayedSecondary by remember { mutableStateOf<SecondaryPage?>(activeSecondary) }
     val slideProgress = remember { Animatable(if (activeSecondary != null) 1f else 0f) }
     val secondaryCommitProgress = remember { Animatable(0f) }
@@ -266,14 +299,14 @@ fun KaoriShell(
             secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
             secondaryTouchDeltaY = 0f
             secondaryCommitProgress.snapTo(0f)
-            slideProgress.animateTo(1f, animationSpec = M3EmphasizedEnterFloatSpec)
+            slideProgress.animateTo(1f, animationSpec = NativePageEnterFloatSpec)
         } else if (displayedSecondary != null) {
             if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
                 secondaryCommitProgress.snapTo(0f)
-                secondaryCommitProgress.animateTo(1f, animationSpec = M3EmphasizedFloatSpec)
+                secondaryCommitProgress.animateTo(1f, animationSpec = NativePageBackFloatSpec)
             } else {
                 secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
-                slideProgress.animateTo(0f, animationSpec = M3EmphasizedExitFloatSpec)
+                slideProgress.animateTo(0f, animationSpec = NativePageBackFloatSpec)
             }
             if (currentActiveSecondary == null) {
                 displayedSecondary = null
@@ -296,7 +329,11 @@ fun KaoriShell(
     val currentTrack = state.currentTrack
     val nowPlayingVisible = state.nowPlayingOpen && currentTrack != null
 
+    LaunchedEffect(currentTrack?.id) {
+        audioInfoOpen = false
+    }
     LaunchedEffect(nowPlayingVisible) {
+        if (!nowPlayingVisible) audioInfoOpen = false
         if (nowPlayingVisible) {
             nowPlayingPull.reset()
             nowPlayingCommitting = false
@@ -311,9 +348,31 @@ fun KaoriShell(
         state.artistPickerTrack != null ||
         state.creditsTrack != null ||
         state.queueOpen
-    val hasModalOverlay = hasPlayerOverlay || state.nowPlayingLyricsOpen
+    val hasModalOverlay = hasPlayerOverlay || state.nowPlayingLyricsOpen || audioInfoOpen
     LaunchedEffect(hasPlayerOverlay, state.nowPlayingLyricsOpen) {
         if (nowPlayingVisible) nowPlayingPull.reset()
+    }
+    LaunchedEffect(
+        activeSecondary,
+        state.nowPlayingOpen,
+        state.queueOpen,
+        state.nowPlayingLyricsOpen,
+        state.trackActionsTrack != null,
+        state.creditsTrack != null,
+        state.artistPickerTrack != null,
+        state.addToPlaylistTrack != null,
+        audioInfoOpen,
+    ) {
+        val shouldDismiss = activeSecondary != null ||
+            state.nowPlayingOpen ||
+            state.queueOpen ||
+            state.nowPlayingLyricsOpen ||
+            state.trackActionsTrack != null ||
+            state.creditsTrack != null ||
+            state.artistPickerTrack != null ||
+            state.addToPlaylistTrack != null ||
+            audioInfoOpen
+        if (shouldDismiss) dismissInput()
     }
 
     // LIFO order: secondary page (lowest) -> now playing -> modals/sheets/lyrics (highest)
@@ -322,7 +381,7 @@ fun KaoriShell(
         onProgress = {},
         onCancel = {
             scope.launch {
-                slideProgress.animateTo(1f, animationSpec = M3EmphasizedEnterFloatSpec)
+                slideProgress.animateTo(1f, animationSpec = NativePageCancelFloatSpec)
                 secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
                 secondaryTouchDeltaY = 0f
             }
@@ -355,7 +414,7 @@ fun KaoriShell(
         onProgress = {},
         onCancel = {
             scope.launch {
-                nowPlayingBackProgress.animateTo(0f, animationSpec = M3EmphasizedEnterFloatSpec)
+                nowPlayingBackProgress.animateTo(0f, animationSpec = NativePageCancelFloatSpec)
                 nowPlayingTouchDeltaY = 0f
             }
         },
@@ -370,7 +429,7 @@ fun KaoriShell(
                     nowPlayingCommitProgress.snapTo(0f)
                 }
                 scope.launch {
-                    nowPlayingCommitProgress.animateTo(1f, animationSpec = M3EmphasizedFloatSpec)
+                    nowPlayingCommitProgress.animateTo(1f, animationSpec = NativePageBackFloatSpec)
                 }
             }
             controller.closeNowPlaying()
@@ -386,7 +445,11 @@ fun KaoriShell(
         },
     )
     KaoriBackHandler(enabled = hasModalOverlay) {
-        controller.handleBack()
+        if (audioInfoOpen) {
+            audioInfoOpen = false
+        } else {
+            controller.handleBack()
+        }
     }
 
     var lastQueueTrack by remember { mutableStateOf<Track?>(null) }
@@ -412,7 +475,7 @@ fun KaoriShell(
 
     val nowPlayingScrimBase by animateFloatAsState(
         targetValue = if (nowPlayingVisible) (if (isDark) 0.36f else 0.22f) else 0f,
-        animationSpec = M3EmphasizedFloatSpec,
+        animationSpec = if (nowPlayingVisible) NativePageEnterFloatSpec else NativePageBackFloatSpec,
         label = "NowPlayingDimScrim",
     )
     val playerTransition = updateTransition(
@@ -477,7 +540,12 @@ fun KaoriShell(
             .background(AppSurfaces.pageContainerColor)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    controller.handleBack()
+                    if (audioInfoOpen) {
+                        audioInfoOpen = false
+                        true
+                    } else {
+                        controller.handleBack()
+                    }
                 } else {
                     false
                 }
@@ -518,9 +586,13 @@ fun KaoriShell(
                 } else {
                     false
                 }
-            },
+            }
+            .focusRequester(shellFocusRequester)
+            .focusable(),
     ) {
         val wide = maxWidth >= WideBreakpoint
+        val wideDensePlayer = maxWidth < WidePlayerBarTwoRowBreakpoint
+        val widePlayerBarHeight = if (wideDensePlayer) PlayerBarDenseHeight else PlayerBarExpandedHeight
         val playerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val containerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val edgeWidthPx = with(density) { SecondaryEdgeSwipeWidth.toPx() }
@@ -528,45 +600,38 @@ fun KaoriShell(
         val predictiveCornerPx = with(density) { PredictiveBackCornerRadius.toPx() }
         val predictiveCardShadowPx = with(density) { PredictiveBackCardShadow.toPx() }
 
-        val secondaryProgress = if (!wide) slideProgress.value.coerceIn(0f, 1f) else 0f
+        val secondaryProgress = slideProgress.value.coerceIn(0f, 1f)
         val activeCompactSecondary = displayedSecondary
-        val effectiveSecondaryVisibility = if (wide || activeCompactSecondary == null) {
+        val effectiveSecondaryVisibility = if (activeCompactSecondary == null) {
             0f
         } else if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
             lerp(1f - secondaryCommitStartDrag, 0f, secondaryCommitProgress.value.coerceIn(0f, 1f))
         } else {
             secondaryProgress
         }
-        val settingsProgress = if (!wide && activeCompactSecondary?.isSettingsSubpage == true) {
+        val settingsProgress = if (activeCompactSecondary?.isSettingsSubpage == true) {
             effectiveSecondaryVisibility
         } else {
             0f
         }
-        val mediaDetailProgress = if (!wide && activeCompactSecondary != null && !activeCompactSecondary.isSettingsSubpage) {
+        val mediaDetailProgress = if (activeCompactSecondary != null && !activeCompactSecondary.isSettingsSubpage) {
             effectiveSecondaryVisibility
         } else {
             0f
         }
-        val backdropOnSecondary = !wide &&
-            activeCompactSecondary != null &&
+        val backdropOnSecondary = activeCompactSecondary != null &&
             secondaryTransitionMode == SecondaryTransitionMode.FadeForwards &&
             secondaryProgress >= 0.999f
+        val miniQueueVisible = state.queueOpen &&
+            !state.nowPlayingOpen &&
+            currentTrack != null &&
+            activeCompactSecondary?.isSettingsSubpage != true
 
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             val sharedTransitionScope = this
             CompositionLocalProvider(LocalSharedTransitionActive provides isPlayerTransitionRunning) {
-            // Background shell (single flattened LayerBackdrop shared by bottom bar, player bar & queue panel)
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (wide) {
-                    WideScaffold(
-                        state = state,
-                        controller = controller,
-                        searchFocusRequest = searchFocusRequest,
-                        activeSecondary = activeSecondary,
-                        backdrop = contentBackdrop,
-                        secondaryStateProvider = ::snapshotStateFor,
-                    )
-                } else {
+                // Background shell (single flattened LayerBackdrop shared by bottom bar, player bar & queue panel)
+                Box(modifier = Modifier.fillMaxSize()) {
                     // Layer 1A: Primary tab shell + bottom navigation bar with FadeForwards / PredictiveBack reveal
                     Box(
                         modifier = Modifier
@@ -603,10 +668,14 @@ fun KaoriShell(
                                     },
                                 ),
                         ) {
-                            NarrowScaffold(
+                            PrimaryScaffold(
                                 state = state,
                                 controller = controller,
                                 searchFocusRequest = searchFocusRequest,
+                                onSearchFocusRequestConsumed = consumeSearchFocus,
+                                onSearchDismissInput = dismissInput,
+                                wide = wide,
+                                widePlayerBarHeight = widePlayerBarHeight,
                             )
                         }
 
@@ -623,7 +692,7 @@ fun KaoriShell(
                             ) {
                                 LiquidBottomBar(
                                     selectedTab = state.selectedTab,
-                                    onTabSelected = controller::selectTab,
+                                    onTabSelected = selectTabFromDock,
                                     backdrop = contentBackdrop,
                                     glassEnabled = glassBottomBar,
                                     widthFraction = state.appearance.effectiveGlassBottomBarWidthFraction,
@@ -660,10 +729,11 @@ fun KaoriShell(
                     // Layer 1B: Independent full-screen secondary page (FadeForwards + native Predictive Back)
                     val secondaryToRender = activeCompactSecondary
                     if (secondaryToRender != null) {
+                        val secondaryPlayerBarHeight = if (wide) widePlayerBarHeight else PlayerBarCompactHeight
                         val secondaryBottomPadding = if (secondaryToRender.isSettingsSubpage || currentTrack == null) {
                             0.dp
                         } else {
-                            88.dp
+                            secondaryPlayerBarHeight + 24.dp
                         }
 
                         Box(
@@ -757,7 +827,7 @@ fun KaoriShell(
                                                         popSecondaryPage(secondaryToRender, controller)
                                                     } else {
                                                         scope.launch {
-                                                            slideProgress.animateTo(1f, animationSpec = M3EmphasizedEnterFloatSpec)
+                                                            slideProgress.animateTo(1f, animationSpec = NativePageCancelFloatSpec)
                                                             secondaryTransitionMode = SecondaryTransitionMode.FadeForwards
                                                             secondaryTouchDeltaY = 0f
                                                         }
@@ -812,157 +882,199 @@ fun KaoriShell(
                         }
                     }
                 }
-            }
 
-            // Lightweight translucent dim scrim behind NowPlayingScreen (progress read purely in draw layer)
-            if (nowPlayingVisible || isPlayerTransitionRunning || nowPlayingScrimBase > 0.001f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val factor = if (nowPlayingCommitting) {
-                                (1f - nowPlayingCommitProgress.value.coerceIn(0f, 1f)) *
-                                    (1f - nowPlayingCommitStartDrag)
-                            } else {
-                                1f - nowPlayingBackProgress.value.coerceIn(0f, 1f)
-                            }
-                            val pullProgress = (nowPlayingPull.offsetPx / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            alpha = nowPlayingScrimBase * factor.coerceIn(0f, 1f) * (1f - pullProgress)
-                        }
-                        .background(Color.Black),
-                )
-            }
-
-            // Layer 2: Floating PlayerBar <-> Full-screen NowPlayingScreen with Shared Elements
-            playerTransition.AnimatedContent(
-                transitionSpec = {
-                    fadeIn(M3EmphasizedEnterFloatSpec) togetherWith
-                        fadeOut(M3EmphasizedFloatSpec) using
-                        SizeTransform(clip = false)
-                },
-                modifier = Modifier.fillMaxSize(),
-            ) { expandedNowPlaying ->
-                val animatedVisibilityScope = this
-                if (expandedNowPlaying) {
-                    NowPlayingScreen(
-                        state = state,
-                        controller = controller,
-                        modifier = Modifier.graphicsLayer {
-                            val fg = when {
-                                nowPlayingCommitting -> computePredictiveBackForegroundCommit(
-                                    commitProgress = nowPlayingCommitProgress.value,
-                                    startDragProgress = nowPlayingCommitStartDrag,
-                                    swipeEdge = nowPlayingSwipeEdge,
-                                    startTouchDeltaY = nowPlayingCommitStartDeltaY,
-                                    widthPx = size.width,
-                                    heightPx = size.height,
-                                    marginPx = predictiveMarginPx,
-                                    maxCornerRadiusPx = predictiveCornerPx,
-                                )
-                                nowPlayingBackProgress.value > 0.001f -> computePredictiveBackForegroundDrag(
-                                    dragProgress = nowPlayingBackProgress.value,
-                                    swipeEdge = nowPlayingSwipeEdge,
-                                    touchDeltaY = nowPlayingTouchDeltaY,
-                                    widthPx = size.width,
-                                    heightPx = size.height,
-                                    marginPx = predictiveMarginPx,
-                                    maxCornerRadiusPx = predictiveCornerPx,
-                                )
-                                else -> null
-                            }
-                            if (fg != null) {
-                                translationX = fg.translationX
-                                translationY = fg.translationY
-                                scaleX = fg.scale
-                                scaleY = fg.scale
-                                alpha = fg.alpha
-                                if (fg.cornerRadiusPx > 0.5f) {
-                                    shape = RoundedCornerShape(CornerSize(fg.cornerRadiusPx))
-                                    clip = true
-                                    shadowElevation = predictiveCardShadowPx *
-                                        (fg.cornerRadiusPx / predictiveCornerPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                // Lightweight translucent dim scrim behind NowPlayingScreen (progress read purely in draw layer)
+                if (nowPlayingVisible || isPlayerTransitionRunning || nowPlayingScrimBase > 0.001f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val factor = if (nowPlayingCommitting) {
+                                    (1f - nowPlayingCommitProgress.value.coerceIn(0f, 1f)) *
+                                        (1f - nowPlayingCommitStartDrag)
                                 } else {
+                                    1f - nowPlayingBackProgress.value.coerceIn(0f, 1f)
+                                }
+                                val pullProgress = (nowPlayingPull.offsetPx / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                alpha = nowPlayingScrimBase * factor.coerceIn(0f, 1f) * (1f - pullProgress)
+                            }
+                            .background(Color.Black),
+                    )
+                }
+
+                // Layer 2: Floating PlayerBar <-> Full-screen NowPlayingScreen with Shared Elements
+                playerTransition.AnimatedContent(
+                    transitionSpec = {
+                        fadeIn(if (targetState) NativePageEnterFloatSpec else NativePageBackFloatSpec) togetherWith
+                            fadeOut(NativePageBackFloatSpec) using
+                            SizeTransform(clip = false)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                ) { expandedNowPlaying ->
+                    val animatedVisibilityScope = this
+                    if (expandedNowPlaying) {
+                        NowPlayingScreen(
+                            state = state,
+                            controller = controller,
+                            modifier = Modifier.graphicsLayer {
+                                val fg = when {
+                                    nowPlayingCommitting -> computePredictiveBackForegroundCommit(
+                                        commitProgress = nowPlayingCommitProgress.value,
+                                        startDragProgress = nowPlayingCommitStartDrag,
+                                        swipeEdge = nowPlayingSwipeEdge,
+                                        startTouchDeltaY = nowPlayingCommitStartDeltaY,
+                                        widthPx = size.width,
+                                        heightPx = size.height,
+                                        marginPx = predictiveMarginPx,
+                                        maxCornerRadiusPx = predictiveCornerPx,
+                                    )
+                                    nowPlayingBackProgress.value > 0.001f -> computePredictiveBackForegroundDrag(
+                                        dragProgress = nowPlayingBackProgress.value,
+                                        swipeEdge = nowPlayingSwipeEdge,
+                                        touchDeltaY = nowPlayingTouchDeltaY,
+                                        widthPx = size.width,
+                                        heightPx = size.height,
+                                        marginPx = predictiveMarginPx,
+                                        maxCornerRadiusPx = predictiveCornerPx,
+                                    )
+                                    else -> null
+                                }
+                                if (fg != null) {
+                                    translationX = fg.translationX
+                                    translationY = fg.translationY
+                                    scaleX = fg.scale
+                                    scaleY = fg.scale
+                                    alpha = fg.alpha
+                                    if (fg.cornerRadiusPx > 0.5f) {
+                                        shape = RoundedCornerShape(CornerSize(fg.cornerRadiusPx))
+                                        clip = true
+                                        shadowElevation = predictiveCardShadowPx *
+                                            (fg.cornerRadiusPx / predictiveCornerPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    } else {
+                                        shape = RectangleShape
+                                        clip = false
+                                        shadowElevation = 0f
+                                    }
+                                } else {
+                                    translationX = 0f
+                                    translationY = nowPlayingPull.offsetPx
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    alpha = 1f
                                     shape = RectangleShape
                                     clip = false
                                     shadowElevation = 0f
                                 }
-                            } else {
-                                translationX = 0f
-                                translationY = nowPlayingPull.offsetPx
-                                scaleX = 1f
-                                scaleY = 1f
-                                alpha = 1f
-                                shape = RectangleShape
-                                clip = false
-                                shadowElevation = 0f
-                            }
-                        },
-                        backProgress = 0f,
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        dragDismissEnabled = nowPlayingVisible && !wide && !hasPlayerOverlay && !isPlayerTransitionRunning,
-                        onDismissDrag = { delta ->
-                            if (nowPlayingCommitting || nowPlayingBackProgress.value > 0.001f) {
-                                0f
-                            } else {
-                                nowPlayingPull.dragBy(delta, playerHeightPx)
-                            }
-                        },
-                        onDismissDragEnd = { velocity ->
-                            if (nowPlayingCommitting || nowPlayingBackProgress.value > 0.001f) {
-                                false
-                            } else {
-                                nowPlayingPull.release(velocity, playerHeightPx, density.density, controller::closeNowPlaying)
-                            }
-                        },
-                    )
-                } else if (currentTrack != null) {
-                    val miniQueueVisible = state.queueOpen && !state.nowPlayingOpen
-                    if (wide) {
+                            },
+                            backProgress = 0f,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            dragDismissEnabled = nowPlayingVisible && !hasPlayerOverlay && !isPlayerTransitionRunning,
+                            onDismissDrag = { delta ->
+                                if (nowPlayingCommitting || nowPlayingBackProgress.value > 0.001f) {
+                                    0f
+                                } else {
+                                    nowPlayingPull.dragBy(delta, playerHeightPx)
+                                }
+                            },
+                            onDismissDragEnd = { velocity ->
+                                if (nowPlayingCommitting || nowPlayingBackProgress.value > 0.001f) {
+                                    false
+                                } else {
+                                    nowPlayingPull.release(velocity, playerHeightPx, density.density, controller::closeNowPlaying)
+                                }
+                            },
+                            onOpenAudioInfo = { audioInfoOpen = true },
+                        )
+                    } else if (currentTrack != null && settingsProgress < 0.99f) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .windowInsetsPadding(
-                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                                    )
-                                    .padding(start = 104.dp, end = 24.dp, bottom = 12.dp),
-                                contentAlignment = Alignment.BottomCenter,
-                            ) {
-                                Column(
-                                    modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
-                                    horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                            val playerContainerModifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                                )
+                                .padding(horizontal = if (wide) 24.dp else 12.dp)
+                                .padding(bottom = 8.dp + CompactBottomBarClearance * (1f - mediaDetailProgress))
+                                .graphicsLayer {
+                                    val isSettings = activeCompactSecondary?.isSettingsSubpage == true
+                                    val isPredictive = secondaryTransitionMode != SecondaryTransitionMode.FadeForwards
+                                    if (isSettings) {
+                                        if (isPredictive) {
+                                            val bg = if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
+                                                computePredictiveBackBackgroundCommit(
+                                                    commitProgress = secondaryCommitProgress.value,
+                                                    startDragProgress = secondaryCommitStartDrag,
+                                                )
+                                            } else {
+                                                computePredictiveBackBackgroundDrag(1f - secondaryProgress)
+                                            }
+                                            translationX = 0f
+                                            scaleX = bg.scale
+                                            scaleY = bg.scale
+                                            alpha = (1f - settingsProgress).coerceIn(0f, 1f)
+                                        } else {
+                                            translationX = computeFadeForwardsBackground(
+                                                progress = settingsProgress,
+                                                widthPx = containerWidthPx,
+                                                isDark = isDark,
+                                            ).translationX
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                            alpha = (1f - settingsProgress * 1.35f).coerceIn(0f, 1f)
+                                        }
+                                    } else {
+                                        translationX = 0f
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        alpha = 1f
+                                    }
+                                }
+                            if (wide) {
+                                Box(
+                                    modifier = playerContainerModifier,
+                                    contentAlignment = Alignment.BottomCenter,
                                 ) {
-                                    AnimatedVisibility(
-                                        visible = miniQueueVisible,
-                                        enter = fadeIn(motionScheme.defaultEffectsSpec()) +
-                                            slideInVertically(motionScheme.defaultSpatialSpec()) { it / 4 },
-                                        exit = fadeOut(motionScheme.fastEffectsSpec()) +
-                                            slideOutVertically(motionScheme.fastSpatialSpec()) { it / 4 },
+                                    Column(
+                                        modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
+                                        horizontalAlignment = Alignment.End,
                                     ) {
-                                        QueuePanel(
-                                            tracks = state.queue,
-                                            currentTrack = currentTrack,
+                                        PlayerBar(
+                                            track = currentTrack,
                                             isPlaying = state.isPlaying,
                                             backdrop = contentBackdrop,
                                             glassEnabled = glassPanels,
-                                            onClose = controller::closeQueue,
-                                            onSelectTrack = { index -> controller.playTrack(index) },
-                                            onRemoveTrack = controller::removeFromQueue,
-                                            onClearQueue = controller::clearQueue,
-                                            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+                                            expanded = true,
+                                            queueOpen = miniQueueVisible,
+                                            onPlayToggle = controller::togglePlayback,
+                                            onPrevious = controller::previousTrack,
+                                            onNext = controller::nextTrack,
+                                            onQueueToggle = controller::toggleQueue,
+                                            playback = state.playback,
+                                            repeatMode = state.repeatMode,
+                                            shuffleEnabled = state.shuffleEnabled,
+                                            onSeekTo = controller::seekTo,
+                                            onVolumeChange = controller::setVolume,
+                                            onCycleRepeatMode = controller::cycleRepeatMode,
+                                            onToggleShuffle = controller::toggleShuffle,
+                                            onOpenNowPlaying = controller::openNowPlaying,
+                                            userVolume = state.userVolume,
+                                            sharedTransitionScope = sharedTransitionScope,
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            dense = wideDensePlayer,
                                         )
                                     }
+                                }
+                            } else {
+                                Column(modifier = playerContainerModifier) {
                                     PlayerBar(
                                         track = currentTrack,
                                         isPlaying = state.isPlaying,
                                         backdrop = contentBackdrop,
                                         glassEnabled = glassPanels,
-                                        expanded = true,
+                                        expanded = false,
                                         queueOpen = miniQueueVisible,
                                         onPlayToggle = controller::togglePlayback,
                                         onPrevious = controller::previousTrack,
@@ -983,102 +1095,111 @@ fun KaoriShell(
                                 }
                             }
                         }
-                    } else if (settingsProgress < 0.99f) {
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = miniQueueVisible,
+            enter = fadeIn(motionScheme.defaultEffectsSpec()),
+            exit = fadeOut(motionScheme.fastEffectsSpec()),
+        ) {
+            val queueTrack = currentTrack ?: return@AnimatedVisibility
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = controller::closeQueue,
+                        ),
+                )
+                val panelEnterExit = Modifier.animateEnterExit(
+                    enter = slideInVertically(motionScheme.defaultSpatialSpec()) { it / 4 },
+                    exit = slideOutVertically(motionScheme.fastSpatialSpec()) { it / 4 },
+                )
+                if (wide) {
+                    Box(
+                        modifier = panelEnterExit
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                            )
+                            .padding(horizontal = 24.dp)
+                            .padding(
+                                bottom = 8.dp + CompactBottomBarClearance * (1f - mediaDetailProgress) +
+                                    widePlayerBarHeight + WideQueuePanelGap,
+                            ),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.BottomCenter,
+                            modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
+                            contentAlignment = Alignment.BottomEnd,
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
+                                    .widthIn(max = 380.dp)
                                     .fillMaxWidth()
-                                    .windowInsetsPadding(
-                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                                    )
-                                    .padding(horizontal = 12.dp)
-                                    .padding(bottom = 8.dp + CompactBottomBarClearance * (1f - mediaDetailProgress))
-                                    .graphicsLayer {
-                                        val isSettings = activeCompactSecondary?.isSettingsSubpage == true
-                                        val isPredictive = secondaryTransitionMode != SecondaryTransitionMode.FadeForwards
-                                        if (isSettings) {
-                                            if (isPredictive) {
-                                                val bg = if (secondaryTransitionMode == SecondaryTransitionMode.PredictiveBackCommit) {
-                                                    computePredictiveBackBackgroundCommit(
-                                                        commitProgress = secondaryCommitProgress.value,
-                                                        startDragProgress = secondaryCommitStartDrag,
-                                                    )
-                                                } else {
-                                                    computePredictiveBackBackgroundDrag(1f - secondaryProgress)
-                                                }
-                                                translationX = 0f
-                                                scaleX = bg.scale
-                                                scaleY = bg.scale
-                                                alpha = (1f - settingsProgress).coerceIn(0f, 1f)
-                                            } else {
-                                                translationX = computeFadeForwardsBackground(
-                                                    progress = settingsProgress,
-                                                    widthPx = containerWidthPx,
-                                                    isDark = isDark,
-                                                ).translationX
-                                                scaleX = 1f
-                                                scaleY = 1f
-                                                alpha = (1f - settingsProgress * 1.35f).coerceIn(0f, 1f)
-                                            }
-                                        } else {
-                                            translationX = 0f
-                                            scaleX = 1f
-                                            scaleY = 1f
-                                            alpha = 1f
-                                        }
-                                    },
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                    ),
                             ) {
-                                AnimatedVisibility(
-                                    visible = miniQueueVisible,
-                                    enter = fadeIn(motionScheme.defaultEffectsSpec()) +
-                                        slideInVertically(motionScheme.defaultSpatialSpec()) { it / 4 },
-                                    exit = fadeOut(motionScheme.fastEffectsSpec()) +
-                                        slideOutVertically(motionScheme.fastSpatialSpec()) { it / 4 },
-                                ) {
-                                    QueuePanel(
-                                        tracks = state.queue,
-                                        currentTrack = currentTrack,
-                                        isPlaying = state.isPlaying,
-                                        backdrop = contentBackdrop,
-                                        glassEnabled = glassPanels,
-                                        onClose = controller::closeQueue,
-                                        onSelectTrack = { index -> controller.playTrack(index) },
-                                        onRemoveTrack = controller::removeFromQueue,
-                                        onClearQueue = controller::clearQueue,
-                                    )
-                                }
-                                PlayerBar(
-                                    track = currentTrack,
+                                QueuePanel(
+                                    tracks = state.queue,
+                                    currentTrack = queueTrack,
                                     isPlaying = state.isPlaying,
                                     backdrop = contentBackdrop,
                                     glassEnabled = glassPanels,
-                                    expanded = false,
-                                    queueOpen = miniQueueVisible,
-                                    onPlayToggle = controller::togglePlayback,
-                                    onPrevious = controller::previousTrack,
-                                    onNext = controller::nextTrack,
-                                    onQueueToggle = controller::toggleQueue,
-                                    playback = state.playback,
-                                    repeatMode = state.repeatMode,
-                                    shuffleEnabled = state.shuffleEnabled,
-                                    onSeekTo = controller::seekTo,
-                                    onVolumeChange = controller::setVolume,
-                                    onCycleRepeatMode = controller::cycleRepeatMode,
-                                    onToggleShuffle = controller::toggleShuffle,
-                                    onOpenNowPlaying = controller::openNowPlaying,
-                                    userVolume = state.userVolume,
-                                    sharedTransitionScope = sharedTransitionScope,
-                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    onClose = controller::closeQueue,
+                                    onSelectTrack = { index -> controller.playTrack(index) },
+                                    onRemoveTrack = controller::removeFromQueue,
+                                    onClearQueue = controller::clearQueue,
                                 )
                             }
                         }
                     }
+                } else {
+                    Box(
+                        modifier = panelEnterExit
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                            )
+                            .padding(horizontal = 12.dp)
+                            .padding(
+                                bottom = 8.dp + CompactBottomBarClearance * (1f - mediaDetailProgress) +
+                                    PlayerBarCompactHeight + CompactQueuePanelGap,
+                            ),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                ),
+                        ) {
+                            QueuePanel(
+                                tracks = state.queue,
+                                currentTrack = queueTrack,
+                                isPlaying = state.isPlaying,
+                                backdrop = contentBackdrop,
+                                glassEnabled = glassPanels,
+                                onClose = controller::closeQueue,
+                                onSelectTrack = { index -> controller.playTrack(index) },
+                                onRemoveTrack = controller::removeFromQueue,
+                                onClearQueue = controller::clearQueue,
+                            )
+                        }
+                    }
                 }
-            }
             }
         }
 
@@ -1236,6 +1357,28 @@ fun KaoriShell(
             )
         }
 
+        AnimatedVisibility(
+            visible = audioInfoOpen && currentTrack != null,
+            enter = fadeIn(motionScheme.fastEffectsSpec()),
+            exit = fadeOut(motionScheme.fastEffectsSpec()),
+        ) {
+            val infoTrack = currentTrack ?: return@AnimatedVisibility
+            AudioInfoSheet(
+                track = infoTrack,
+                onDismiss = { audioInfoOpen = false },
+                onOpenPlaybackSettings = {
+                    audioInfoOpen = false
+                    controller.closeNowPlaying()
+                    controller.closeQueue()
+                    while (controller.handleBack()) {
+                    }
+                    controller.selectTab(KaoriTab.Settings)
+                    controller.openSettingsSection(SettingsSection.Playback)
+                },
+                animatedVisibilityScope = this,
+            )
+        }
+
         TopErrorMessageHost(
             message = state.playbackError,
             onDismiss = controller::clearPlaybackError,
@@ -1249,13 +1392,21 @@ fun KaoriShell(
 }
 
 @Composable
-private fun NarrowScaffold(
+private fun PrimaryScaffold(
     state: KaoriUiState,
     controller: KaoriAppController,
     searchFocusRequest: Int,
+    onSearchFocusRequestConsumed: () -> Unit,
+    onSearchDismissInput: () -> Unit,
+    wide: Boolean,
+    widePlayerBarHeight: Dp,
 ) {
-    val contentBottomPadding = mainBottomBarBottomInset() +
-        if (state.currentTrack != null) CompactBottomBarClearance else 0.dp
+    val playerBarClearance = if (state.currentTrack != null) {
+        if (wide) widePlayerBarHeight + 8.dp else CompactBottomBarClearance
+    } else {
+        0.dp
+    }
+    val contentBottomPadding = mainBottomBarBottomInset() + playerBarClearance
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1269,152 +1420,10 @@ private fun NarrowScaffold(
                 state = state,
                 controller = controller,
                 searchFocusRequest = searchFocusRequest,
+                onSearchFocusRequestConsumed = onSearchFocusRequestConsumed,
+                onSearchDismissInput = onSearchDismissInput,
             )
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun WideScaffold(
-    state: KaoriUiState,
-    controller: KaoriAppController,
-    searchFocusRequest: Int,
-    activeSecondary: SecondaryPage?,
-    backdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
-    secondaryStateProvider: (SecondaryPage) -> KaoriUiState,
-) {
-    val contentBottomPadding = if (state.currentTrack != null) 126.dp else 24.dp
-    Row(modifier = Modifier.fillMaxSize()) {
-        NavigationRail(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(96.dp)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
-                .padding(vertical = 12.dp),
-            containerColor = Color.Transparent,
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            header = {
-                BrandMark()
-                Spacer(Modifier.height(14.dp))
-            },
-        ) {
-            KaoriTab.entries.forEach { tab ->
-                val selected = tab == state.selectedTab
-                NavigationRailItem(
-                    selected = selected,
-                    onClick = { controller.selectTab(tab) },
-                    icon = {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        )
-                    },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryFixed,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryFixedDim,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .layerBackdrop(backdrop),
-        ) {
-            CompositionLocalProvider(LocalKaoriContentBottomPadding provides contentBottomPadding) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
-                        )
-                        .padding(top = 14.dp),
-                ) {
-                    PrimaryTabContent(
-                        state = state,
-                        controller = controller,
-                        searchFocusRequest = searchFocusRequest,
-                    )
-                }
-
-                AnimatedContent(
-                    targetState = activeSecondary,
-                    transitionSpec = {
-                        fadeForwardsContentTransform(
-                            reverse = targetState == null && initialState != null,
-                        )
-                    },
-                    label = "WideSecondaryContent",
-                ) { page ->
-                    if (page != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(AppSurfaces.pageContainerColor)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {},
-                                ),
-                        ) {
-                            SecondaryPageContent(
-                                page = page,
-                                state = secondaryStateProvider(page),
-                                controller = controller,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BrandMark() {
-    val scheme = MaterialTheme.colorScheme
-    val paletteId = LocalKaoriResolvedTheme.current.palette.id
-    val petalColor = if (paletteId == KaoriPaletteId.Sakura || paletteId == KaoriPaletteId.Orchid) {
-        AppAccents.onFill.copy(alpha = 0.65f)
-    } else {
-        KaoriLogoSakuraPink
-    }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(AppAccents.fill, RoundedCornerShape(15.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            KaoriBrandLogo(
-                modifier = Modifier.size(30.dp),
-                primaryColor = AppAccents.onFill,
-                petalColor = petalColor,
-                contentDescription = "Kaori",
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Kaori",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
-        )
     }
 }
 
@@ -1424,6 +1433,8 @@ private fun PrimaryTabContent(
     state: KaoriUiState,
     controller: KaoriAppController,
     searchFocusRequest: Int,
+    onSearchFocusRequestConsumed: () -> Unit,
+    onSearchDismissInput: () -> Unit,
 ) {
     val motionScheme = MaterialTheme.motionScheme
     AnimatedContent(
@@ -1447,6 +1458,8 @@ private fun PrimaryTabContent(
                 state = state,
                 controller = controller,
                 focusRequest = searchFocusRequest,
+                onFocusRequestConsumed = onSearchFocusRequestConsumed,
+                onDismissInput = onSearchDismissInput,
             )
             KaoriTab.Settings -> SettingsScreen(state = state, controller = controller)
         }

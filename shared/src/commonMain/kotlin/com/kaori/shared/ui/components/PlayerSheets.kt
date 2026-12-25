@@ -66,11 +66,14 @@ import androidx.compose.ui.unit.sp
 import com.kaori.shared.core.model.ArtistRef
 import com.kaori.shared.core.model.Playlist
 import com.kaori.shared.core.model.Track
+import com.kaori.shared.core.model.formatSampleRate
 import com.kaori.shared.core.playback.PlaybackSource
 import com.kaori.shared.core.playback.RepeatMode
 import com.kaori.shared.theme.AppAccents
 import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal fun trackArtistCandidates(track: Track): List<ArtistRef> {
     val idols = track.creditGroups().idols
@@ -1126,5 +1129,167 @@ fun ArtistPickerSheet(
                 }
             }
         }
+    }
+}
+
+internal data class AudioInfoRowData(
+    val label: String,
+    val value: String,
+)
+
+internal fun buildAudioInfoRows(track: Track): List<AudioInfoRowData> {
+    val rows = mutableListOf<AudioInfoRowData>()
+    track.suffix?.trim()?.takeIf { it.isNotEmpty() }?.uppercase()?.let { format ->
+        rows += AudioInfoRowData("格式", format)
+    }
+    track.bitRate?.takeIf { it > 0 }?.let { bitRate ->
+        rows += AudioInfoRowData("码率", "$bitRate kbps")
+    }
+    track.sampleRate?.takeIf { it > 0 }?.let { sampleRate ->
+        rows += AudioInfoRowData("采样率", formatSampleRate(sampleRate))
+    }
+    track.bitDepth?.takeIf { it > 0 }?.let { bitDepth ->
+        rows += AudioInfoRowData("位深", "$bitDepth-bit")
+    }
+    val gain = track.replayGain
+    if (gain != null) {
+        val parts = buildList {
+            gain.trackGain?.let { add("曲目 ${formatSignedDb(it)}") }
+            gain.albumGain?.let { add("专辑 ${formatSignedDb(it)}") }
+        }
+        if (parts.isNotEmpty()) {
+            rows += AudioInfoRowData("回放增益", parts.joinToString(" · "))
+        }
+    }
+    return rows
+}
+
+private fun formatSignedDb(db: Double): String {
+    val tenths = (db * 10.0).roundToInt()
+    val sign = when {
+        tenths > 0 -> "+"
+        tenths < 0 -> "-"
+        else -> ""
+    }
+    val absTenths = abs(tenths)
+    return "$sign${absTenths / 10}.${absTenths % 10} dB"
+}
+
+@Composable
+fun AudioInfoSheet(
+    track: Track,
+    onDismiss: () -> Unit,
+    onOpenPlaybackSettings: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val rows = remember(track) { buildAudioInfoRows(track) }
+    BottomSheetOverlay(
+        onDismiss = onDismiss,
+        modifier = modifier,
+        animatedVisibilityScope = animatedVisibilityScope,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "音频信息",
+                style = MaterialTheme.typography.titleLarge.comfortableLineHeight(28.sp),
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KaoriIcons.Close,
+                    contentDescription = "关闭",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.25f))
+
+        if (rows.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                Text(
+                    text = "源文件",
+                    style = MaterialTheme.typography.labelLarge.comfortableLineHeight(18.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+                rows.forEach { row ->
+                    AudioInfoFieldRow(label = row.label, value = row.value)
+                }
+                Text(
+                    text = "源文件信息，播放时可能经过转码",
+                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(18.sp),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 6.dp, bottom = 10.dp),
+                )
+            }
+        }
+
+        if (onOpenPlaybackSettings != null) {
+            if (rows.isNotEmpty()) {
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.2f))
+            }
+            SheetActionRow(
+                icon = KaoriIcons.Tune,
+                label = "播放设置",
+                iconTint = scheme.primary,
+                onClick = {
+                    onDismiss()
+                    onOpenPlaybackSettings()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioInfoFieldRow(
+    label: String,
+    value: String,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.comfortableLineHeight(20.sp),
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.width(84.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.comfortableLineHeight(20.sp),
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

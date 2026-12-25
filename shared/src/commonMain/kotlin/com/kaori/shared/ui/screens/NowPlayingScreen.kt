@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -61,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -74,6 +77,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -160,6 +165,7 @@ fun NowPlayingScreen(
     dragDismissEnabled: Boolean = false,
     onDismissDrag: (Float) -> Float = { 0f },
     onDismissDragEnd: (Float) -> Boolean = { false },
+    onOpenAudioInfo: () -> Unit = {},
 ) {
     val track = state.currentTrack ?: return
     val scheme = MaterialTheme.colorScheme
@@ -325,7 +331,8 @@ fun NowPlayingScreen(
                 onClick = {},
             ),
     ) {
-        val wide = maxWidth >= NowPlayingWideBreakpoint
+        val wide = maxWidth >= NowPlayingWideBreakpoint || (maxWidth >= 640.dp && maxWidth > maxHeight)
+        val shortWindow = maxHeight < 480.dp
         DynamicMeshBackground(
             artworkSeedArgb = state.artworkSeedArgb,
             enabled = !pureBlack && lyricsPrefs.artworkDynamicColorEnabled,
@@ -336,7 +343,10 @@ fun NowPlayingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 8.dp),
+                .padding(
+                    horizontal = if (wide && !shortWindow) 28.dp else 20.dp,
+                    vertical = if (shortWindow) 2.dp else 8.dp,
+                ),
         ) {
             NowPlayingTopBar(
                 playbackSource = state.playbackSource,
@@ -366,7 +376,15 @@ fun NowPlayingScreen(
                     }
                 },
             )
-            Spacer(Modifier.height(if (wide) 14.dp else 6.dp))
+            Spacer(
+                Modifier.height(
+                    if (wide) {
+                        if (shortWindow) 4.dp else 14.dp
+                    } else {
+                        6.dp
+                    },
+                ),
+            )
 
             if (wide) {
                 WideNowPlayingBody(
@@ -389,6 +407,7 @@ fun NowPlayingScreen(
                     durationMillisProvider = durationMillisProvider,
                     controller = controller,
                     onArtistClick = onArtistClick,
+                    onOpenQualityInfo = onOpenAudioInfo,
                     artworkSharedModifier = artworkSharedModifier,
                     titleSharedModifier = titleSharedModifier,
                     artistSharedModifier = artistSharedModifier,
@@ -417,6 +436,7 @@ fun NowPlayingScreen(
                     durationMillisProvider = durationMillisProvider,
                     controller = controller,
                     onArtistClick = onArtistClick,
+                    onOpenQualityInfo = onOpenAudioInfo,
                     artworkSharedModifier = artworkSharedModifier,
                     titleSharedModifier = titleSharedModifier,
                     artistSharedModifier = artistSharedModifier,
@@ -559,7 +579,7 @@ private fun NowPlayingTopBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun LyricsOptionsMenu(
     source: LyricsSourceKind?,
@@ -573,12 +593,18 @@ private fun LyricsOptionsMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Box {
         RoundIconAction(
             icon = KaoriIcons.Tune,
             contentDescription = "歌词选项",
             tint = scheme.onSurface,
-            onClick = { expanded = true },
+            onClick = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                expanded = true
+            },
             size = 42.dp,
             iconSize = 22.dp,
         )
@@ -662,6 +688,7 @@ private fun WideNowPlayingBody(
     durationMillisProvider: () -> Long,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
+    onOpenQualityInfo: () -> Unit,
     artworkSharedModifier: Modifier = Modifier,
     titleSharedModifier: Modifier = Modifier,
     artistSharedModifier: Modifier = Modifier,
@@ -671,66 +698,112 @@ private fun WideNowPlayingBody(
     val scheme = MaterialTheme.colorScheme
     val topContributors = remember(track) { buildTopContributors(track) }
 
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 1140.dp)
-                .fillMaxWidth()
-                .fillMaxHeight()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(44.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(modifier = modifier) {
+        val denseVertical = maxHeight < 620.dp
+        val ultraDense = maxHeight < 430.dp
+        val artworkMaxWidth = when {
+            ultraDense -> (maxHeight * 0.30f).coerceIn(88.dp, 380.dp)
+            denseVertical -> (maxHeight * 0.42f).coerceIn(96.dp, 380.dp)
+            else -> 380.dp
+        }
+        val coverSpacerHeight = when {
+            ultraDense -> 4.dp
+            denseVertical -> 10.dp
+            else -> 20.dp
+        }
+        val headerSpacerHeight = when {
+            ultraDense -> 4.dp
+            denseVertical -> 8.dp
+            else -> 12.dp
+        }
+        val seekSpacerHeight = when {
+            ultraDense -> 2.dp
+            denseVertical -> 4.dp
+            else -> 8.dp
+        }
+        val transportSpacerHeight = when {
+            ultraDense -> 2.dp
+            denseVertical -> 4.dp
+            else -> 10.dp
+        }
+
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier.weight(0.45f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 1140.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = when {
+                            ultraDense -> 0.dp
+                            denseVertical -> 2.dp
+                            else -> 6.dp
+                        },
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(if (ultraDense) 28.dp else 44.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoverArtDisplay(
-                    track = track,
-                    modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
-                    sharedModifier = artworkSharedModifier,
-                )
-                Spacer(Modifier.height(20.dp))
-                TrackMetadataHeader(
-                    track = track,
-                    onArtistClick = onArtistClick,
-                    onStarToggle = controller::toggleCurrentTrackStar,
-                    titleSharedModifier = titleSharedModifier,
-                    artistSharedModifier = artistSharedModifier,
-                )
-                Spacer(Modifier.height(12.dp))
-                SeekProgressBlock(
-                    track = track,
-                    positionMillisProvider = positionMillisProvider,
-                    durationMillisProvider = durationMillisProvider,
-                    onSeekTo = controller::seekTo,
-                )
-                Spacer(Modifier.height(8.dp))
-                TransportControls(
-                    isPlaying = isPlaying,
-                    isLoading = isLoading,
-                    shuffleEnabled = shuffleEnabled,
-                    repeatMode = repeatMode,
-                    onToggleShuffle = controller::toggleShuffle,
-                    onPrevious = controller::previousTrack,
-                    onPlayToggle = controller::togglePlayback,
-                    onNext = controller::nextTrack,
-                    onCycleRepeatMode = controller::cycleRepeatMode,
-                    playSharedModifier = playSharedModifier,
-                )
-                Spacer(Modifier.height(10.dp))
-                WideBottomActions(
-                    track = track,
-                    userVolume = userVolume,
-                    queueOpen = queueOpen,
-                    onVolumeChange = controller::setVolume,
-                    onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
-                )
-            }
+                BoxWithConstraints(
+                    modifier = Modifier.weight(0.45f).fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = if (denseVertical) {
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = if (denseVertical) Arrangement.Top else Arrangement.Center,
+                    ) {
+                        CoverArtDisplay(
+                            track = track,
+                            modifier = Modifier.widthIn(max = artworkMaxWidth).fillMaxWidth(),
+                            sharedModifier = artworkSharedModifier,
+                        )
+                        Spacer(Modifier.height(coverSpacerHeight))
+                        TrackMetadataHeader(
+                            track = track,
+                            onArtistClick = onArtistClick,
+                            onStarToggle = controller::toggleCurrentTrackStar,
+                            titleSharedModifier = titleSharedModifier,
+                            artistSharedModifier = artistSharedModifier,
+                        )
+                        Spacer(Modifier.height(headerSpacerHeight))
+                        SeekProgressBlock(
+                            track = track,
+                            positionMillisProvider = positionMillisProvider,
+                            durationMillisProvider = durationMillisProvider,
+                            onSeekTo = controller::seekTo,
+                        )
+                        Spacer(Modifier.height(seekSpacerHeight))
+                        TransportControls(
+                            isPlaying = isPlaying,
+                            isLoading = isLoading,
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode,
+                            onToggleShuffle = controller::toggleShuffle,
+                            onPrevious = controller::previousTrack,
+                            onPlayToggle = controller::togglePlayback,
+                            onNext = controller::nextTrack,
+                            onCycleRepeatMode = controller::cycleRepeatMode,
+                            playSharedModifier = playSharedModifier,
+                        )
+                        Spacer(Modifier.height(transportSpacerHeight))
+                        WideBottomActions(
+                            track = track,
+                            userVolume = userVolume,
+                            queueOpen = queueOpen,
+                            onVolumeChange = controller::setVolume,
+                            onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
+                            onOpenQualityInfo = onOpenQualityInfo,
+                        )
+                    }
+                }
 
             Column(
                 modifier = Modifier.weight(0.55f).fillMaxHeight(),
@@ -795,6 +868,7 @@ private fun WideNowPlayingBody(
         }
     }
 }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -819,6 +893,7 @@ private fun CompactNowPlayingBody(
     durationMillisProvider: () -> Long,
     controller: KaoriAppController,
     onArtistClick: () -> Unit,
+    onOpenQualityInfo: () -> Unit,
     artworkSharedModifier: Modifier = Modifier,
     titleSharedModifier: Modifier = Modifier,
     artistSharedModifier: Modifier = Modifier,
@@ -934,65 +1009,82 @@ private fun CompactNowPlayingBody(
                     queueOpen = queueOpen,
                     onToggleLyrics = { controller.setNowPlayingLyricsOpen(false) },
                     onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
+                    onOpenQualityInfo = onOpenQualityInfo,
                 )
             }
         } else {
             val topContributors = remember(track) { buildTopContributors(track) }
             val primaryArtist = remember(track) { trackArtistCandidates(track).firstOrNull() }
-            LazyColumn(
-                modifier = bodyDragModifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item(key = "player") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Spacer(Modifier.height(8.dp))
-                        CoverArtDisplay(
-                            track = track,
-                            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
-                            sharedModifier = artworkSharedModifier,
-                        )
-                        Spacer(Modifier.height(24.dp))
-                        TrackMetadataHeader(
-                            track = track,
-                            onArtistClick = onArtistClick,
-                            onStarToggle = controller::toggleCurrentTrackStar,
-                            titleSharedModifier = titleSharedModifier,
-                            artistSharedModifier = artistSharedModifier,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        SeekProgressBlock(
-                            track = track,
-                            positionMillisProvider = positionMillisProvider,
-                            durationMillisProvider = durationMillisProvider,
-                            onSeekTo = controller::seekTo,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        TransportControls(
-                            isPlaying = isPlaying,
-                            isLoading = isLoading,
-                            shuffleEnabled = shuffleEnabled,
-                            repeatMode = repeatMode,
-                            onToggleShuffle = controller::toggleShuffle,
-                            onPrevious = controller::previousTrack,
-                            onPlayToggle = controller::togglePlayback,
-                            onNext = controller::nextTrack,
-                            onCycleRepeatMode = controller::cycleRepeatMode,
-                            playSharedModifier = playSharedModifier,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        CompactBottomStrip(
-                            track = track,
-                            lyricsOpen = false,
-                            queueOpen = queueOpen,
-                            onToggleLyrics = { controller.setNowPlayingLyricsOpen(true) },
-                            onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
-                        )
-                    }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val denseVertical = maxHeight < 680.dp
+                val coverMaxWidth = if (denseVertical) {
+                    (maxHeight * 0.48f).coerceIn(140.dp, 360.dp)
+                } else {
+                    360.dp
                 }
+                val topSpacerHeight = if (denseVertical) 2.dp else 8.dp
+                val coverSpacerHeight = if (denseVertical) 12.dp else 24.dp
+                val headerSpacerHeight = if (denseVertical) 6.dp else 12.dp
+                val seekSpacerHeight = if (denseVertical) 2.dp else 8.dp
+                val transportSpacerHeight = if (denseVertical) 2.dp else 10.dp
+                LazyColumn(
+                    modifier = bodyDragModifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = if (denseVertical) 4.dp else 6.dp,
+                        bottom = 28.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (denseVertical) 12.dp else 16.dp),
+                ) {
+                    item(key = "player") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Spacer(Modifier.height(topSpacerHeight))
+                            CoverArtDisplay(
+                                track = track,
+                                modifier = Modifier.widthIn(max = coverMaxWidth).fillMaxWidth(),
+                                sharedModifier = artworkSharedModifier,
+                            )
+                            Spacer(Modifier.height(coverSpacerHeight))
+                            TrackMetadataHeader(
+                                track = track,
+                                onArtistClick = onArtistClick,
+                                onStarToggle = controller::toggleCurrentTrackStar,
+                                titleSharedModifier = titleSharedModifier,
+                                artistSharedModifier = artistSharedModifier,
+                            )
+                            Spacer(Modifier.height(headerSpacerHeight))
+                            SeekProgressBlock(
+                                track = track,
+                                positionMillisProvider = positionMillisProvider,
+                                durationMillisProvider = durationMillisProvider,
+                                onSeekTo = controller::seekTo,
+                            )
+                            Spacer(Modifier.height(seekSpacerHeight))
+                            TransportControls(
+                                isPlaying = isPlaying,
+                                isLoading = isLoading,
+                                shuffleEnabled = shuffleEnabled,
+                                repeatMode = repeatMode,
+                                onToggleShuffle = controller::toggleShuffle,
+                                onPrevious = controller::previousTrack,
+                                onPlayToggle = controller::togglePlayback,
+                                onNext = controller::nextTrack,
+                                onCycleRepeatMode = controller::cycleRepeatMode,
+                                playSharedModifier = playSharedModifier,
+                            )
+                            Spacer(Modifier.height(transportSpacerHeight))
+                            CompactBottomStrip(
+                                track = track,
+                                lyricsOpen = false,
+                                queueOpen = queueOpen,
+                                onToggleLyrics = { controller.setNowPlayingLyricsOpen(true) },
+                                onOpenQueue = { if (!queueOpen) controller.toggleQueue() },
+                                onOpenQualityInfo = onOpenQualityInfo,
+                            )
+                        }
+                    }
 
                 if (topContributors.isNotEmpty()) {
                     item(key = "credits-card") {
@@ -1042,6 +1134,7 @@ private fun CompactNowPlayingBody(
         }
     }
 }
+}
 
 @Composable
 private fun CompactBottomStrip(
@@ -1050,6 +1143,7 @@ private fun CompactBottomStrip(
     queueOpen: Boolean,
     onToggleLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenQualityInfo: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -1057,7 +1151,7 @@ private fun CompactBottomStrip(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        QualityPill(track = track)
+        QualityPill(track = track, onClick = onOpenQualityInfo)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1083,7 +1177,10 @@ private fun CompactBottomStrip(
 }
 
 @Composable
-private fun QualityPill(track: Track) {
+private fun QualityPill(
+    track: Track,
+    onClick: () -> Unit,
+) {
     val label = remember(track.id, track.suffix, track.bitRate) { compactQualityLabel(track) }
     if (label == null) {
         Spacer(Modifier.width(1.dp))
@@ -1091,6 +1188,7 @@ private fun QualityPill(track: Track) {
     }
     val scheme = MaterialTheme.colorScheme
     Surface(
+        onClick = onClick,
         shape = CircleShape,
         color = AppSurfaces.insetContainerColor,
         contentColor = scheme.onSurfaceVariant,
@@ -1703,6 +1801,7 @@ private fun WideBottomActions(
     queueOpen: Boolean,
     onVolumeChange: (Float) -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenQualityInfo: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val muted = userVolume <= 0.001f
@@ -1710,7 +1809,7 @@ private fun WideBottomActions(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        QualityPill(track = track)
+        QualityPill(track = track, onClick = onOpenQualityInfo)
         Spacer(Modifier.width(8.dp))
         RoundIconAction(
             icon = if (muted) KaoriIcons.VolumeOff else KaoriIcons.VolumeUp,

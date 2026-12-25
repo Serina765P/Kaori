@@ -44,6 +44,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -87,9 +89,13 @@ fun SearchScreen(
     state: KaoriUiState,
     controller: KaoriAppController,
     focusRequest: Int = 0,
+    onFocusRequestConsumed: () -> Unit = {},
+    onDismissInput: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val contentBottomPadding = LocalKaoriContentBottomPadding.current
     val query = state.searchQuery
@@ -128,7 +134,29 @@ fun SearchScreen(
     LaunchedEffect(focusRequest) {
         if (focusRequest > 0) {
             runCatching { focusRequester.requestFocus() }
+            onFocusRequestConsumed()
         }
+    }
+
+    val playSearchResult: (Track) -> Unit = { track ->
+        if (onDismissInput != null) {
+            onDismissInput()
+        } else {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+        controller.recordSearch(
+            query = track.title,
+            itemType = SearchHistoryEntry.TYPE_TRACK,
+            itemId = track.id,
+            subtitle = track.outerArtist,
+            coverArtId = track.coverArtId,
+        )
+        controller.playTrack(
+            track,
+            allPlayableTracks,
+            source = PlaybackSource(PlaybackSourceType.Search, trimmed, trimmed),
+        )
     }
 
     val coverUrlLookup = remember(
@@ -353,20 +381,7 @@ fun SearchScreen(
                                     subtitle = buildTrackSearchSubtitle("歌曲", track.outerArtist),
                                     active = state.currentTrack?.id == track.id,
                                     isPlaying = state.isPlaying,
-                                    onClick = {
-                                        controller.recordSearch(
-                                            query = track.title,
-                                            itemType = SearchHistoryEntry.TYPE_TRACK,
-                                            itemId = track.id,
-                                            subtitle = track.outerArtist,
-                                            coverArtId = track.coverArtId,
-                                        )
-                                        controller.playTrack(
-                                            track,
-                                            allPlayableTracks,
-                                            source = PlaybackSource(PlaybackSourceType.Search, trimmed, trimmed),
-                                        )
-                                    },
+                                    onClick = { playSearchResult(track) },
                                     onToggleStar = { controller.toggleTrackStar(track) },
                                     onMore = { controller.openTrackActions(track) },
                                 )
@@ -499,20 +514,7 @@ fun SearchScreen(
                                             subtitle = buildTrackSearchSubtitle("歌曲", track.outerArtist),
                                             active = state.currentTrack?.id == track.id,
                                             isPlaying = state.isPlaying,
-                                            onClick = {
-                                                controller.recordSearch(
-                                                    query = track.title,
-                                                    itemType = SearchHistoryEntry.TYPE_TRACK,
-                                                    itemId = track.id,
-                                                    subtitle = track.outerArtist,
-                                                    coverArtId = track.coverArtId,
-                                                )
-                                                controller.playTrack(
-                                                    track,
-                                                    allPlayableTracks,
-                                                    source = PlaybackSource(PlaybackSourceType.Search, trimmed, trimmed),
-                                                )
-                                            },
+                                            onClick = { playSearchResult(track) },
                                             onToggleStar = { controller.toggleTrackStar(track) },
                                             onMore = { controller.openTrackActions(track) },
                                         )
@@ -597,20 +599,7 @@ fun SearchScreen(
                                             subtitle = detail,
                                             active = state.currentTrack?.id == track.id,
                                             isPlaying = state.isPlaying,
-                                            onClick = {
-                                                controller.recordSearch(
-                                                    query = track.title,
-                                                    itemType = SearchHistoryEntry.TYPE_TRACK,
-                                                    itemId = track.id,
-                                                    subtitle = track.outerArtist,
-                                                    coverArtId = track.coverArtId,
-                                                )
-                                                controller.playTrack(
-                                                    track,
-                                                    allPlayableTracks,
-                                                    source = PlaybackSource(PlaybackSourceType.Search, trimmed, trimmed),
-                                                )
-                                            },
+                                            onClick = { playSearchResult(track) },
                                             onToggleStar = { controller.toggleTrackStar(track) },
                                             onMore = { controller.openTrackActions(track) },
                                         )

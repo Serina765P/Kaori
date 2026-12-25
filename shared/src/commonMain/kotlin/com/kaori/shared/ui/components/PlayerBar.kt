@@ -67,6 +67,10 @@ import com.kaori.shared.theme.AppSurfaces
 import com.kaori.shared.ui.icons.KaoriIcons
 import com.kyant.backdrop.Backdrop
 
+internal val PlayerBarCompactHeight: Dp = 64.dp
+internal val PlayerBarExpandedHeight: Dp = 84.dp
+internal val PlayerBarDenseHeight: Dp = 112.dp
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 val PlayerSharedBoundsTransform: BoundsTransform = BoundsTransform { _, _ ->
     spring(
@@ -103,10 +107,15 @@ fun PlayerBar(
     userVolume: Float = playback.volume,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    dense: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape: Shape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
-    val barHeight = if (expanded) 84.dp else 64.dp
+    val barHeight = when {
+        expanded && dense -> PlayerBarDenseHeight
+        expanded -> PlayerBarExpandedHeight
+        else -> PlayerBarCompactHeight
+    }
     val durationMillis = playback.durationMillis.takeIf { it > 0L }
         ?: track.durationSeconds.coerceAtLeast(0).toLong() * 1000L
     val rawPositionMillis = if (playback.durationMillis > 0L || playback.status != PlaybackStatus.Idle) {
@@ -208,82 +217,72 @@ fun PlayerBar(
             .height(barHeight),
         fallbackColor = AppSurfaces.modalContainerColor,
         shadowElevation = 12.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (expanded) 6.dp else 8.dp),
+        contentPadding = PaddingValues(
+            horizontal = 14.dp,
+            vertical = when {
+                expanded && dense -> 8.dp
+                expanded -> 6.dp
+                else -> 8.dp
+            },
+        ),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val outerArtist = track.outerArtist
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(if (expanded) 14.dp else 24.dp))
-                    .clickable(onClick = onOpenNowPlaying),
-                verticalAlignment = Alignment.CenterVertically,
+        val outerArtist = track.outerArtist
+        if (expanded && dense) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                ArtworkTile(
-                    track = track,
-                    modifier = artworkSharedModifier,
-                    size = if (expanded) 52.dp else 44.dp,
-                    cornerRadius = if (expanded) 14.dp else 24.dp,
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleSmall.comfortableLineHeight(20.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = titleSharedModifier,
-                    )
-                    if (outerArtist.isNotBlank() || track.album.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (outerArtist.isNotBlank()) {
-                                Text(
-                                    text = outerArtist,
-                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .then(artistSharedModifier),
-                                )
-                            }
-                            if (track.album.isNotBlank()) {
-                                Text(
-                                    text = if (outerArtist.isNotBlank()) " · ${track.album}" else track.album,
-                                    style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            }
-                        }
-                    }
-                    if (!expanded) {
-                        Spacer(Modifier.height(4.dp))
-                        ProgressBar(
-                            progress = fraction,
-                            modifier = Modifier.fillMaxWidth(),
-                            activeColor = scheme.primary,
-                        )
-                    }
-                }
-            }
-
-            if (expanded) {
-                Spacer(Modifier.width(12.dp))
                 Row(
-                    modifier = Modifier.weight(1.25f),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayerBarTrackInfo(
+                        track = track,
+                        outerArtist = outerArtist,
+                        expanded = true,
+                        denseLayout = true,
+                        progress = fraction,
+                        artworkSharedModifier = artworkSharedModifier,
+                        titleSharedModifier = titleSharedModifier,
+                        artistSharedModifier = artistSharedModifier,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenNowPlaying,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    PlayerIconButton(
+                        icon = KaoriIcons.SkipPrevious,
+                        contentDescription = "上一首",
+                        tint = scheme.onSurface,
+                        onClick = onPrevious,
+                        size = 34.dp,
+                        iconSize = 20.dp,
+                    )
+                    PlayPauseButton(
+                        isPlaying = isPlaying,
+                        loading = isLoading,
+                        onClick = onPlayToggle,
+                        modifier = playSharedModifier,
+                    )
+                    PlayerIconButton(
+                        icon = KaoriIcons.SkipNext,
+                        contentDescription = "下一首",
+                        tint = scheme.onSurface,
+                        onClick = onNext,
+                        size = 34.dp,
+                        iconSize = 20.dp,
+                    )
+                    PlayerIconButton(
+                        icon = KaoriIcons.QueueMusic,
+                        contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
+                        tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
+                        onClick = onQueueToggle,
+                        size = 34.dp,
+                        iconSize = 20.dp,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -320,68 +319,214 @@ fun PlayerBar(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                PlayerIconButton(
-                    icon = KaoriIcons.Shuffle,
-                    contentDescription = "随机播放",
-                    tint = if (shuffleEnabled) scheme.primary else scheme.onSurfaceVariant,
-                    onClick = onToggleShuffle,
-                    size = 34.dp,
-                    iconSize = 20.dp,
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlayerBarTrackInfo(
+                    track = track,
+                    outerArtist = outerArtist,
+                    expanded = expanded,
+                    denseLayout = false,
+                    progress = fraction,
+                    artworkSharedModifier = artworkSharedModifier,
+                    titleSharedModifier = titleSharedModifier,
+                    artistSharedModifier = artistSharedModifier,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenNowPlaying,
                 )
-                PlayerIconButton(
-                    icon = KaoriIcons.SkipPrevious,
-                    contentDescription = "上一首",
-                    tint = scheme.onSurface,
-                    onClick = onPrevious,
-                    size = 36.dp,
-                )
-                PlayPauseButton(
-                    isPlaying = isPlaying,
-                    loading = isLoading,
-                    onClick = onPlayToggle,
-                    modifier = playSharedModifier,
-                )
-                PlayerIconButton(
-                    icon = KaoriIcons.SkipNext,
-                    contentDescription = "下一首",
-                    tint = scheme.onSurface,
-                    onClick = onNext,
-                    size = 36.dp,
-                )
-                RepeatButton(
-                    repeatMode = repeatMode,
-                    onClick = onCycleRepeatMode,
-                )
-                val muted = userVolume <= 0.001f
-                PlayerIconButton(
-                    icon = if (muted) KaoriIcons.VolumeOff else KaoriIcons.VolumeUp,
-                    contentDescription = if (muted) "取消静音" else "静音",
-                    tint = if (muted) scheme.primary else scheme.onSurfaceVariant,
-                    onClick = { onVolumeChange(if (muted) 1f else 0f) },
-                    size = 34.dp,
-                    iconSize = 20.dp,
-                )
-                PlayerIconButton(
-                    icon = KaoriIcons.QueueMusic,
-                    contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
-                    tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
-                    onClick = onQueueToggle,
-                    size = 36.dp,
-                )
-            } else {
-                Spacer(Modifier.width(8.dp))
-                PlayPauseButton(
-                    isPlaying = isPlaying,
-                    loading = isLoading,
-                    onClick = onPlayToggle,
-                    modifier = playSharedModifier,
-                )
-                PlayerIconButton(
-                    icon = KaoriIcons.QueueMusic,
-                    contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
-                    tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
-                    onClick = onQueueToggle,
+
+                if (expanded) {
+                    Spacer(Modifier.width(12.dp))
+                    Row(
+                        modifier = Modifier.weight(1.25f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatPlaybackTime(displayPositionMillis),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Slider(
+                            value = if (durationMillis > 0L) {
+                                (displayPositionMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            },
+                            onValueChange = { value ->
+                                if (durationMillis > 0L) {
+                                    dragPositionMillis = (value * durationMillis)
+                                        .toLong()
+                                        .coerceIn(0L, durationMillis)
+                                }
+                            },
+                            onValueChangeFinished = {
+                                val target = dragPositionMillis
+                                dragPositionMillis = null
+                                if (target != null) onSeekTo(target)
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = durationMillis > 0L,
+                            valueRange = 0f..1f,
+                            colors = AppAccents.sliderColors(),
+                        )
+                        Text(
+                            text = formatPlaybackTime(durationMillis),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    PlayerIconButton(
+                        icon = KaoriIcons.Shuffle,
+                        contentDescription = "随机播放",
+                        tint = if (shuffleEnabled) scheme.primary else scheme.onSurfaceVariant,
+                        onClick = onToggleShuffle,
+                        size = 34.dp,
+                        iconSize = 20.dp,
+                    )
+                    PlayerIconButton(
+                        icon = KaoriIcons.SkipPrevious,
+                        contentDescription = "上一首",
+                        tint = scheme.onSurface,
+                        onClick = onPrevious,
+                        size = 36.dp,
+                    )
+                    PlayPauseButton(
+                        isPlaying = isPlaying,
+                        loading = isLoading,
+                        onClick = onPlayToggle,
+                        modifier = playSharedModifier,
+                    )
+                    PlayerIconButton(
+                        icon = KaoriIcons.SkipNext,
+                        contentDescription = "下一首",
+                        tint = scheme.onSurface,
+                        onClick = onNext,
+                        size = 36.dp,
+                    )
+                    RepeatButton(
+                        repeatMode = repeatMode,
+                        onClick = onCycleRepeatMode,
+                    )
+                    val muted = userVolume <= 0.001f
+                    PlayerIconButton(
+                        icon = if (muted) KaoriIcons.VolumeOff else KaoriIcons.VolumeUp,
+                        contentDescription = if (muted) "取消静音" else "静音",
+                        tint = if (muted) scheme.primary else scheme.onSurfaceVariant,
+                        onClick = { onVolumeChange(if (muted) 1f else 0f) },
+                        size = 34.dp,
+                        iconSize = 20.dp,
+                    )
+                    PlayerIconButton(
+                        icon = KaoriIcons.QueueMusic,
+                        contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
+                        tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
+                        onClick = onQueueToggle,
+                        size = 36.dp,
+                    )
+                } else {
+                    Spacer(Modifier.width(8.dp))
+                    PlayPauseButton(
+                        isPlaying = isPlaying,
+                        loading = isLoading,
+                        onClick = onPlayToggle,
+                        modifier = playSharedModifier,
+                    )
+                    PlayerIconButton(
+                        icon = KaoriIcons.QueueMusic,
+                        contentDescription = if (queueOpen) "收起播放队列" else "展开播放队列",
+                        tint = if (queueOpen) scheme.primary else scheme.onSurfaceVariant,
+                        onClick = onQueueToggle,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerBarTrackInfo(
+    track: Track,
+    outerArtist: String,
+    expanded: Boolean,
+    denseLayout: Boolean,
+    progress: Float,
+    artworkSharedModifier: Modifier,
+    titleSharedModifier: Modifier,
+    artistSharedModifier: Modifier,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(if (expanded) 14.dp else 24.dp))
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkTile(
+            track = track,
+            modifier = artworkSharedModifier,
+            size = when {
+                denseLayout -> 40.dp
+                expanded -> 52.dp
+                else -> 44.dp
+            },
+            cornerRadius = when {
+                denseLayout -> 12.dp
+                expanded -> 14.dp
+                else -> 24.dp
+            },
+        )
+        Spacer(Modifier.width(if (denseLayout) 8.dp else 12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleSmall.comfortableLineHeight(20.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = titleSharedModifier,
+            )
+            if (outerArtist.isNotBlank() || track.album.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (outerArtist.isNotBlank()) {
+                        Text(
+                            text = outerArtist,
+                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .then(artistSharedModifier),
+                        )
+                    }
+                    if (track.album.isNotBlank()) {
+                        Text(
+                            text = if (outerArtist.isNotBlank()) " · ${track.album}" else track.album,
+                            style = MaterialTheme.typography.bodySmall.comfortableLineHeight(16.sp),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+            }
+            if (!expanded) {
+                Spacer(Modifier.height(4.dp))
+                ProgressBar(
+                    progress = progress,
+                    modifier = Modifier.fillMaxWidth(),
+                    activeColor = scheme.primary,
                 )
             }
         }
